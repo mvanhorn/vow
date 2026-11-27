@@ -1,0 +1,10 @@
+// spec: 8.3, 16.1
+import fs
+
+fn load(path: Str) -> Result[Str, fs.FsError] {
+    fs.read(path) // error: E0404
+}
+
+fn main() uses io {
+    print(load("a.txt"))
+}

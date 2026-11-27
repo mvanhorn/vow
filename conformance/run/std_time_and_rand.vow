@@ -1,0 +1,15 @@
+// spec: 15.8, 15.19
+import rand
+import time
+
+fn main() uses io {
+    let d = time.seconds(90) + time.ms(500)
+    print(d.as_ms())
+    var rng = rand.Rng.seeded(7)
+    let a = rng.int(0..100)
+    var rng2 = rand.Rng.seeded(7)
+    print(a == rng2.int(0..100))
+    let t = time.DateTime.parse_rfc3339("2026-11-27T10:00:00Z").unwrap()
+    let z = time.zone("America/Los_Angeles").unwrap()
+    print(t.in_zone(z).format("%Y-%m-%d %H:%M"))
+}

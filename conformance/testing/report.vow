@@ -1,0 +1,23 @@
+// spec: 14.1, 14.2, 14.3
+// mode: test
+// exit: 1
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+test "double" {
+    assert_eq(double(4), 8)
+}
+
+test "double is wrong" {
+    print("checking")
+    assert_eq(double(2), 5)
+}
+
+test "parse" -> Result[(), Str] {
+    let n = "12".parse_int().ok_or("not a number")?
+    assert_eq(n, 12)
+    Ok(())
+}
+
+fn main() {}

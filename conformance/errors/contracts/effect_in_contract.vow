@@ -1,0 +1,15 @@
+// spec: 8.7, 9.3
+fn f(n: Int) -> Int
+    requires print_true(n) // error: E0406
+{
+    n
+}
+
+fn print_true(n: Int) -> Bool uses io {
+    print(n)
+    true
+}
+
+fn main() uses io {
+    print(f(1))
+}

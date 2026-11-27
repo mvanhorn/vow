@@ -1,0 +1,24 @@
+// spec: 13.5
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](1)
+    let r = select {
+        recv(rx) -> v => "got {v}",
+        default => "nothing ready",
+    }
+    print(r)
+    tx.send(7)
+    let r2 = select {
+        recv(rx) -> Some(v) => "got {v}",
+        recv(rx) -> None => "closed",
+        default => "nothing ready",
+    }
+    print(r2)
+    tx.close()
+    let r3 = select {
+        recv(rx) -> None => "closed",
+        recv(rx) -> Some(_) => "value",
+    }
+    print(r3)
+}

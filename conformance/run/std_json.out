@@ -1,0 +1,5 @@
+Some(Str("vow"))
+{"name":"vow","tags":[1,2],"ok":true}
+Ok(Item { name: "pen", qty: 3 })
+{"name":"pad","qty":1}
+true

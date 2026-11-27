@@ -1,0 +1,20 @@
+// spec: 13.4
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Str](0)
+    task.scope(fn(s) {
+        s.spawn(fn() {
+            for w in ["a", "b", "c"] {
+                tx.send(w)
+            }
+            tx.close()
+        })
+        var got: [Str] = []
+        for w in rx {
+            got.push(w)
+        }
+        print(got)
+        print(rx.recv())
+    })
+}

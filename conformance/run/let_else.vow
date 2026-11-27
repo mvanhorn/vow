@@ -1,0 +1,12 @@
+// spec: 4.12, 5.8
+fn first_even(xs: [Int]) -> Str {
+    let Some(x) = xs.find(fn(x) => x % 2 == 0) else {
+        return "none"
+    }
+    "found {x}"
+}
+
+fn main() uses io {
+    print(first_even([1, 4, 5]))
+    print(first_even([1, 3]))
+}

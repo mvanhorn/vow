@@ -1,0 +1,20 @@
+// spec: 2.10, 15.2
+fn half(n: Int) -> Int? {
+    if n % 2 == 0 { Some(n / 2) } else { None }
+}
+
+fn main() uses io {
+    print(half(4))
+    print(half(3))
+    print(half(3).or(0))
+    print(half(8).map(fn(x) => x + 1))
+    let r: Result[Int, Str] = Err("bad")
+    print(r)
+    print(r.is_err())
+    print(r.ok())
+    let good: Result[Int, Str] = Ok(2)
+    print(good.map(fn(x) => x * 10))
+    print(half(5).ok_or("odd"))
+    let nested: Int?? = Some(None)
+    print(nested)
+}

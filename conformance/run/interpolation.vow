@@ -1,0 +1,10 @@
+// spec: 1.8.2, 4.16
+fn main() uses io {
+    let name = "vow"
+    let xs = [1, 2]
+    print("hello {name}")
+    print("{1 + 2} items, first {xs[0]}")
+    print("list {xs} and str in list {["a"]}")
+    print("nested {"inner {name}"}")
+    print("a } alone")
+}

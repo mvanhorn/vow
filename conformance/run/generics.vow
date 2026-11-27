@@ -1,0 +1,98 @@
+// spec: 7.1, 7.2, 7.4
+interface Shape {
+    fn area(self) -> Float
+    fn name(self) -> Str
+}
+
+struct Sq {
+    side: Float,
+}
+
+struct Circ {
+    r: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+    fn name(self) -> Str {
+        "square"
+    }
+}
+
+impl Shape for Circ {
+    fn area(self) -> Float {
+        3.0 * self.r * self.r
+    }
+    fn name(self) -> Str {
+        "circle"
+    }
+}
+
+fn describe[T: Shape](s: T) -> Str {
+    "{s.name()} with area {s.area()}"
+}
+
+fn largest[T: Ord](xs: [T]) -> T? {
+    var best: T? = None
+    for x in xs {
+        best = match best {
+            None => Some(x),
+            Some(b) => if x > b { Some(x) } else { Some(b) },
+        }
+    }
+    best
+}
+
+struct Stack[T] {
+    items: [T],
+}
+
+impl[T] Stack[T] {
+    fn new() -> Stack[T] {
+        Stack { items: [] }
+    }
+    fn push(inout self, x: T) {
+        self.items.push(x)
+    }
+    fn pop(inout self) -> T? {
+        self.items.pop()
+    }
+    fn size(self) -> Int {
+        self.items.len()
+    }
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+fn swap[A, B](p: Pair[A, B]) -> Pair[B, A] {
+    Pair { first: p.second, second: p.first }
+}
+
+fn main() uses io {
+    print(describe(Sq { side: 2.0 }))
+    print(describe(Circ { r: 1.0 }))
+    print(largest([3, 9, 2]))
+    print(largest(["b", "c", "a"]))
+    let empty: [Int] = []
+    print(largest(empty))
+    var s: Stack[Str] = Stack.new()
+    s.push("a")
+    s.push("b")
+    print(s.size())
+    print(s.pop())
+    print(s.pop())
+    print(s.pop())
+    let p = swap(Pair { first: 1, second: "one" })
+    print("{p.first} {p.second}")
+    print(p)
+    print(parse_or_zero[Int]("4"))
+}
+
+fn parse_or_zero[T: Default](s: Str) -> Int {
+    s.parse_int().or(0)
+}

@@ -1,0 +1,7 @@
+// spec: 2.12
+struct Node { // error: E0212
+    value: Int,
+    next: Node,
+}
+
+fn main() {}

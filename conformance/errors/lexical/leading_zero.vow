@@ -1,0 +1,4 @@
+// spec: 1.6
+fn main() uses io {
+    print(007) // error: E0102
+}

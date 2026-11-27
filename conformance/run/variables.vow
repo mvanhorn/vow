@@ -1,0 +1,13 @@
+// spec: 3.2
+fn main() uses io {
+    let x = 1
+    let x = x + 1
+    print(x)
+    var label: Str
+    if x > 1 {
+        label = "big"
+    } else {
+        label = "small"
+    }
+    print(label)
+}

@@ -1,0 +1,5 @@
+// spec: 1.10, 2.10
+fn main() uses io {
+    let x: Int? = null // error: E0227
+    print(x)
+}

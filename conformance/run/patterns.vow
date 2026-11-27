@@ -1,0 +1,56 @@
+// spec: 5.2, 5.3, 5.4, 5.5, 5.6, 5.7
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn classify(p: Point) -> Str {
+    match p {
+        Point { x: 0, y: 0 } => "origin",
+        Point { x: 0, .. } => "on y axis",
+        Point { x, y } if x == y => "diagonal",
+        _ => "elsewhere",
+    }
+}
+
+fn digits(n: Int) -> Str {
+    match n {
+        d @ 0..=9 => "one digit {d}",
+        10..100 => "two digits",
+        _ => "more",
+    }
+}
+
+fn shape(xs: [Int]) -> Str {
+    match xs {
+        [] => "empty",
+        [x] => "one {x}",
+        [first, .., last] if first == last => "same ends",
+        [head, ..tail] => "head {head} tail {tail}",
+    }
+}
+
+fn main() uses io {
+    print(classify(Point { x: 0, y: 0 }))
+    print(classify(Point { x: 0, y: 5 }))
+    print(classify(Point { x: 3, y: 3 }))
+    print(classify(Point { x: 1, y: 2 }))
+    print(digits(7))
+    print(digits(42))
+    print(digits(100))
+    print(shape([]))
+    print(shape([4]))
+    print(shape([1, 2, 1]))
+    print(shape([1, 2, 3]))
+    let pair = (1, "one")
+    let (num, word) = pair
+    print("{num} {word}")
+    match Some((2, "b")) {
+        Some((1, _)) | None => print("no"),
+        Some((n, s)) => print("{n}{s}"),
+    }
+    match "b" {
+        "a"..="c" => print("early letter"),
+        _ => print("late"),
+    }
+}

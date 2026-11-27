@@ -1,0 +1,12 @@
+square with area 4.0
+circle with area 3.0
+Some(9)
+Some("c")
+None
+2
+Some("b")
+Some("a")
+None
+one 1
+Pair { first: "one", second: 1 }
+4

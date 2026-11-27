@@ -1,0 +1,8 @@
+// spec: 1.4, 2.16
+struct point { // error: E0201
+    x: Int,
+}
+
+fn main() uses io {
+    print(point { x: 1 })
+}

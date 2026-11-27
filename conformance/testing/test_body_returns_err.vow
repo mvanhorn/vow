@@ -1,0 +1,6 @@
+// spec: 14.1
+// mode: test
+// exit: 1
+test "bad config" -> Result[(), Str] {
+    Err("missing key")
+}

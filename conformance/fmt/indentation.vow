@@ -1,0 +1,9 @@
+// spec: 17.2
+fn  main( )uses io{
+	let x=1+2*3
+  if x>2{print( x )}else{
+print(-x)
+      }
+	let r=0 .. x
+   print(!true)
+}

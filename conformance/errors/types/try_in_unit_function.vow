@@ -1,0 +1,9 @@
+// spec: 10.3
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn main() uses io {
+    let n = parse("1")? // error: E0309
+    print(n)
+}

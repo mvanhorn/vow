@@ -1,0 +1,10 @@
+// spec: 18.4
+// exit: 101
+// stderr: panic: string contains a NUL byte
+extern {
+    fn strlen(s: ffi.CStr) -> ffi.CSize uses ffi
+}
+
+fn main() uses io, ffi {
+    print(strlen("a\u{0}b"))
+}

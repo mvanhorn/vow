@@ -1,0 +1,27 @@
+// spec: 15.2
+struct E {
+    name: Str,
+    n: Int,
+}
+
+fn main() uses io {
+    let es = [E { name: "b", n: 2 }, E { name: "a", n: 2 }, E { name: "c", n: 5 }]
+    print(es.sorted_by_key(fn(e) => (-e.n, e.name)).map(fn(e) => e.name))
+    print(es.max_by_key(fn(e) => e.n))
+    print(es.min_by_key(fn(e) => e.name))
+    print([3, 1, 2].group_by(fn(x) => x % 2))
+    print([1, 2, 3, 4].windows(2))
+    print([1, 2, 3, 4, 5].chunks(2))
+    var m: Map[Str, Int] = {}
+    m.update("x", 0, fn(v) => v + 1)
+    m.update("x", 0, fn(v) => v + 1)
+    print(m)
+    print([1, 1, 2, 2, 1].dedup())
+    print([1, 2, 3].sum())
+    print(List.repeat(0, 3))
+    var q = [1, 2, 3]
+    print(q.remove_at(0))
+    q.insert(0, 9)
+    print(q)
+    print(["b", "a"].sorted())
+}

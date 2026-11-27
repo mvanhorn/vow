@@ -1,0 +1,8 @@
+// spec: 7.4, 7.7
+impl Show for Int { // error: E0232
+    fn show(self) -> Str {
+        "int"
+    }
+}
+
+fn main() {}

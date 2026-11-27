@@ -1,0 +1,17 @@
+// spec: 1.8.3, 1.8.4
+fn main() uses io {
+    print(r"no \n escapes {here}")
+    print(r#"say "hi""#)
+    let doc = """
+        {
+          "name": "vow"
+        }
+        done
+        """
+    print(doc)
+    let n = 2
+    let s = """
+        n is {n}
+        """
+    print(s)
+}

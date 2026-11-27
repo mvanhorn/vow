@@ -1,0 +1,8 @@
+// spec: 14.1
+test "same" {
+    assert(true)
+}
+
+test "same" { // error: E0202
+    assert(true)
+}

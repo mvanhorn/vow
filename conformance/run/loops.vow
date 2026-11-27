@@ -1,0 +1,37 @@
+// spec: 4.11
+fn main() uses io {
+    var n = 0
+    while n < 5 {
+        n += 2
+    }
+    print(n)
+    let found = loop {
+        n -= 1
+        if n % 4 == 0 {
+            break n
+        }
+    }
+    print(found)
+    var pairs: [(Int, Int)] = []
+    outer: for i in 0..3 {
+        for j in 0..3 {
+            if j > i {
+                continue outer
+            }
+            if i == 2 {
+                break outer
+            }
+            pairs.push((i, j))
+        }
+    }
+    print(pairs)
+    var stack = [1, 2, 3]
+    while let Some(top) = stack.pop() {
+        print(top)
+    }
+    var xs = [1, 2]
+    for x in xs {
+        xs.push(x * 10)
+    }
+    print(xs)
+}

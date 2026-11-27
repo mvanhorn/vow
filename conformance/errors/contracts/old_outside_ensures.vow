@@ -1,0 +1,8 @@
+// spec: 9.2
+fn f(n: Int) -> Int
+    requires old(n) > 0 // error: E0702
+{
+    n
+}
+
+fn main() {}

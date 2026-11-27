@@ -1,0 +1,10 @@
+// spec: 8.3, 6.6
+fn run_twice() {
+    let f = fn() => print("x")
+    f() // error: E0404
+    f() // error: E0404
+}
+
+fn main() uses io {
+    run_twice()
+}

@@ -1,0 +1,8 @@
+// spec: 3.6
+fn main() uses io {
+    var count = 1
+    let show = fn() => count
+    count = 5
+    print(show())
+    print(count)
+}

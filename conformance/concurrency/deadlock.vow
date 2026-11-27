@@ -1,0 +1,12 @@
+// spec: 13.10
+// exit: 101
+// stderr: panic: deadlock: every task is blocked
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](0)
+    print("waiting")
+    let v = rx.recv()
+    tx.send(1)
+    print(v)
+}

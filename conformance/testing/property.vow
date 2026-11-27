@@ -1,0 +1,12 @@
+// spec: 14.4, 7.7
+// mode: test
+test "reverse twice" for (xs: [Int]) {
+    assert_eq(xs.reversed().reversed(), xs)
+}
+
+test "sorted is ordered" for (xs: [Int]) {
+    let s = xs.sorted()
+    for i in 1..s.len() {
+        assert(s[i - 1] <= s[i])
+    }
+}

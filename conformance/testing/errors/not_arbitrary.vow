@@ -1,0 +1,6 @@
+// spec: 14.4
+import task
+
+test "channels" for (rx: task.Receiver[Int]) { // error: E1101
+    assert(true)
+}

@@ -1,0 +1,11 @@
+test no zeros ... FAILED
+
+failures:
+
+--- no zeros
+panic: assertion failed: !xs.contains(0)
+  at test "no zeros" (property_shrinks.vow:6:5)
+minimal input: xs = [0]
+seed: 5
+
+result: 0 passed, 1 failed

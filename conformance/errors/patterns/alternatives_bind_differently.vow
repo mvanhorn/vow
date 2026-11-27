@@ -1,0 +1,8 @@
+// spec: 5.6
+fn main() uses io {
+    let p = (1, 2)
+    match p {
+        (x, 0) | (0, y) => print("axis"), // error: E0503
+        _ => print("other"),
+    }
+}

@@ -1,0 +1,5 @@
+// spec: 17.9
+// exit: 1
+fn main( {
+  print(   1)
+}

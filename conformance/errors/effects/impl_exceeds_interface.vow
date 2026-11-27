@@ -1,0 +1,15 @@
+// spec: 8.6
+interface Greeter {
+    fn greet(self) -> Str
+}
+
+struct Loud {}
+
+impl Greeter for Loud {
+    fn greet(self) -> Str uses io { // error: E0408
+        print("HI")
+        "hi"
+    }
+}
+
+fn main() {}

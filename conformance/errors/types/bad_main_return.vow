@@ -1,0 +1,4 @@
+// spec: 6.9
+fn main() -> Int { // error: E0324
+    0
+}

@@ -1,0 +1,4 @@
+// spec: 6.9
+fn main(args: [Str]) uses io { // error: E0221
+    print(args)
+}

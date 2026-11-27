@@ -1,0 +1,17 @@
+// spec: 14.5, 15.8
+// mode: test
+import testing
+import time
+
+fn wait_and_stamp() -> Str uses clock {
+    time.sleep(time.seconds(90))
+    time.now().to_rfc3339()
+}
+
+test "sleep moves the fake clock" {
+    var clock = testing.FakeClock.at(time.DateTime.parse_rfc3339("2026-01-01T00:00:00Z").unwrap())
+    let stamp = testing.fake_clock(inout clock, fn() => wait_and_stamp())
+    assert_eq(stamp, "2026-01-01T00:01:30Z")
+    clock.advance(time.seconds(30))
+    assert_eq(clock.now().to_rfc3339(), "2026-01-01T00:02:00Z")
+}

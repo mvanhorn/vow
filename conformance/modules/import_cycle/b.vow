@@ -1,0 +1,5 @@
+import a // error: E0805
+
+pub fn two() -> Int {
+    2
+}

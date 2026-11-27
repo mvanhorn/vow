@@ -1,0 +1,6 @@
+// spec: 6.5
+fn area(self) -> Int { // error: E0214
+    1
+}
+
+fn main() {}

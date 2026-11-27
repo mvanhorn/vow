@@ -1,0 +1,11 @@
+// spec: 15.10
+import path
+
+fn main() uses io {
+    print(path.join("a/b", "c.txt"))
+    print(path.parent("a/b/c.txt"))
+    print(path.extension("a/b/c.txt"))
+    print(path.stem("archive.tar.gz"))
+    print(path.normalize("a/./b/../c"))
+    print(path.file_name("C:\\data\\x.csv"))
+}

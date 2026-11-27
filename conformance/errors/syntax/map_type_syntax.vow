@@ -1,0 +1,5 @@
+// spec: 2.9
+fn main() uses io {
+    let m: {Str: Int} = {} // error: E0116
+    print(m)
+}

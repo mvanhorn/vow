@@ -1,0 +1,25 @@
+// spec: 8.2, 8.4, 8.5
+fn each(xs: [Int], f: fn(Int) uses *) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn apply_all[F: fn(Int) -> Int](xs: [Int], f: F) -> [Int] {
+    var out: [Int] = []
+    for x in xs {
+        out.push(f(x))
+    }
+    out
+}
+
+fn shout(x: Int) -> Int uses io {
+    print("saw {x}")
+    x * 2
+}
+
+fn main() uses io {
+    each([1, 2], fn(x) => print(x))
+    print(apply_all([1, 2], fn(x) => x + 1))
+    print(apply_all([3], shout))
+}

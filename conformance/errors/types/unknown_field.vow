@@ -1,0 +1,9 @@
+// spec: 4.8
+struct P {
+    x: Int,
+}
+
+fn main() uses io {
+    let p = P { x: 1 }
+    print(p.y) // error: E0314
+}

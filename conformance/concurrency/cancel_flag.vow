@@ -1,0 +1,16 @@
+// spec: 13.6
+import task
+
+fn main() uses io, task {
+    task.scope(fn(s) {
+        let (tx, rx) = task.channel[Int](0)
+        let t = s.spawn(fn() {
+            let v = rx.recv()
+            "received {v}, cancelled {task.cancelled()}"
+        })
+        t.cancel()
+        print(t.join())
+        print(t.is_done())
+        tx.close()
+    })
+}

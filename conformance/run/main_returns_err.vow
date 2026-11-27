@@ -1,0 +1,13 @@
+// spec: 6.9, 10.7, 16.6
+// exit: 1
+// stderr: error: config missing
+fn load() -> Result[Int, Str] {
+    Err("config missing")
+}
+
+fn main() -> Result[(), Str] uses io {
+    print("start")
+    let n = load()?
+    print(n)
+    Ok(())
+}

@@ -1,0 +1,5 @@
+// spec: 11.5
+fn main() uses io {
+    let total = 3
+    print(totl) // error: E0227
+}

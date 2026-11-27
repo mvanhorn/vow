@@ -1,0 +1,6 @@
+// spec: 6.3
+fn add(a: Int, a: Int) -> Int { // error: E0213
+    a
+}
+
+fn main() {}

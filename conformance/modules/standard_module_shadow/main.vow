@@ -1,0 +1,6 @@
+// spec: 11.3, 11.6
+import json // error: E0812
+
+fn main() uses io {
+    print(json.version())
+}

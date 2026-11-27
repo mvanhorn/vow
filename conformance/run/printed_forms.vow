@@ -1,0 +1,21 @@
+// spec: 2.6, 2.17
+struct Marker {}
+
+fn noop() {}
+
+fn main() uses io {
+    print(())
+    print(noop())
+    print(Marker {})
+    print("raw")
+    print(["quoted", "esc\"q"])
+    print(Some("x"))
+    print(-12)
+    print(true)
+    print((1.0, 0.5))
+    print(noop)
+    let e: Map[Str, Int] = {}
+    print(e)
+    let s: Set[Int] = {}
+    print(s)
+}

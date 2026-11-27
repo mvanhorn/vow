@@ -1,0 +1,17 @@
+// spec: 2.3, 2.17
+fn main() uses io {
+    print(1.0)
+    print(0.1 + 0.2)
+    print(1.0 / 0.0)
+    print(-1.0 / 0.0)
+    let nan = 0.0 / 0.0
+    print(nan)
+    print(nan == nan)
+    print(2.5.to_int())
+    print((-2.5).to_int())
+    print(2.5.round())
+    print(1e21)
+    print(1.5e-8)
+    print(10.0 / 4.0)
+    print([3.0, 1.5].sorted())
+}

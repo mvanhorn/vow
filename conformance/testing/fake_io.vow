@@ -1,0 +1,17 @@
+// spec: 14.5, 15.21
+// mode: test
+import testing
+
+fn echo_upper() uses io {
+    for line in read_lines() {
+        print(line.to_upper())
+    }
+    eprint("done")
+}
+
+test "captures output" {
+    var term = testing.FakeIo.with_stdin("a\nb\n")
+    testing.fake_io(inout term, fn() => echo_upper())
+    assert_eq(term.stdout(), "A\nB\n")
+    assert_eq(term.stderr(), "done\n")
+}

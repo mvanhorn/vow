@@ -1,0 +1,8 @@
+// spec: 10.6
+// exit: 101
+// stderr: panic: assertion failed: left == right
+// stderr: left: [1, 2]
+// stderr: right: [2, 1]
+fn main() {
+    assert_eq([1, 2], [2, 1])
+}

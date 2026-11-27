@@ -1,0 +1,6 @@
+// spec: 13.2
+import task
+
+fn main() uses task {
+    let leaked = task.scope(fn(s) => s) // error: E0903
+}

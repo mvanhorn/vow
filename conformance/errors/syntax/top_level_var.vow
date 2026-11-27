@@ -1,0 +1,6 @@
+// spec: 3.2, 6.1
+var counter = 0 // error: E0111
+
+fn main() uses io {
+    print(counter)
+}

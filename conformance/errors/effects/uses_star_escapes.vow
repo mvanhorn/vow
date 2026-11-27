@@ -1,0 +1,10 @@
+// spec: 8.4
+fn keep(f: fn() uses *) -> fn() uses * { // error: E0402
+    f
+}
+
+fn store(f: fn() uses *) -> [fn() uses *] { // error: E0402
+    [f]
+}
+
+fn main() {}

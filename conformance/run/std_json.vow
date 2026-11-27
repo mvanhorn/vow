@@ -1,0 +1,21 @@
+// spec: 15.6
+import json
+
+struct Item {
+    name: Str,
+    qty: Int,
+}
+
+fn main() uses io {
+    match json.parse(r#"{"name": "vow", "tags": [1, 2], "ok": true}"#) {
+        Ok(v) => {
+            print(v.get("name"))
+            print(json.stringify(v))
+        }
+        Err(e) => print("bad json: {e}"),
+    }
+    let item: Result[Item, json.JsonError] = json.decode(r#"{"name": "pen", "qty": 3}"#)
+    print(item)
+    print(json.encode(Item { name: "pad", qty: 1 }))
+    print(json.parse("[1,").is_err())
+}

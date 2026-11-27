@@ -1,0 +1,5 @@
+Ok(42)
+Err(Parse("bad number: x"))
+Err(Range(500))
+Some(5)
+None

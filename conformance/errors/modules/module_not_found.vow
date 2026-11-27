@@ -1,0 +1,4 @@
+// spec: 11.3
+import jsn // error: E0803
+
+fn main() {}

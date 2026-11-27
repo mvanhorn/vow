@@ -1,0 +1,18 @@
+// spec: 13.6, 13.7
+// exit: 101
+// stderr: panic: worker failed
+// stderr: in task spawned at panic_cancels_siblings.vow:13:
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](0)
+    task.scope(fn(s) {
+        s.spawn(fn() {
+            print("waiter woke: {rx.recv()}")
+        })
+        s.spawn(fn() {
+            panic("worker failed")
+        })
+    })
+    tx.send(1)
+}

@@ -1,0 +1,6 @@
+// spec: 8.9, 12.1
+import env
+
+fn main() uses io, env {
+    print(env.args()) // error: E0801
+}

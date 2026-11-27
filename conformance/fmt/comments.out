@@ -1,0 +1,17 @@
+// spec: 17.4
+/// Adds two numbers.
+fn add(a: Int, b: Int) -> Int {
+    // explain the sum
+    a + b // trailing
+}
+
+fn scale(
+    // the value
+    x: Int,
+    factor: Int,
+) -> Int {
+    x * factor
+    // done
+}
+
+fn main() {}

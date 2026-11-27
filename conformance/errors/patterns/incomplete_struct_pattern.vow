@@ -1,0 +1,10 @@
+// spec: 5.4
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    let P { x } = P { x: 1, y: 2 } // error: E0505
+    print(x)
+}

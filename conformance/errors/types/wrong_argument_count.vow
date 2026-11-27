@@ -1,0 +1,8 @@
+// spec: 4.8
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    print(add(1)) // error: E0302
+}

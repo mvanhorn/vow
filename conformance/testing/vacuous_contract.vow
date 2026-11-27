@@ -1,0 +1,14 @@
+// spec: 14.8, 9.7
+// mode: test
+// args: --check-contracts --deny-vacuous
+// exit: 1
+// stderr: warning[W0005]
+fn abs(x: Int) -> Int
+    ensures result >= 0 || result < 0
+{
+    if x < 0 { -x } else { x }
+}
+
+test "abs" {
+    assert_eq(abs(-3), 3)
+}

@@ -1,0 +1,10 @@
+// spec: 3.4
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    let n = 1
+    bump(inout n) // error: E0606
+    print(n)
+}

@@ -1,0 +1,7 @@
+// spec: 14.3
+// mode: test
+// args: --filter zzz
+// exit: 1
+test "one" {
+    assert(true)
+}

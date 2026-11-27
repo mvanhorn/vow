@@ -1,0 +1,8 @@
+// spec: 12.1, 12.3, 11.3
+import kit
+import kit.strings
+
+fn main() uses io {
+    print(kit.answer())
+    print(strings.shout("hi"))
+}

@@ -1,0 +1,6 @@
+// spec: 11.7
+import a
+
+fn main() uses io {
+    print(a.one())
+}

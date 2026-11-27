@@ -1,0 +1,6 @@
+// spec: 10.2, 4.1
+import fs
+
+fn main() uses fs {
+    fs.write("out.txt", "x") // error: E0306
+}

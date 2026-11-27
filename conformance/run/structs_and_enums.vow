@@ -1,0 +1,50 @@
+// spec: 2.12, 2.13, 4.2, 6.5
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+impl Point {
+    fn origin() -> Point {
+        Point { x: 0, y: 0 }
+    }
+
+    fn dist2(self, other: Point) -> Int {
+        let dx = self.x - other.x
+        let dy = self.y - other.y
+        dx * dx + dy * dy
+    }
+
+    fn shift(inout self, dx: Int) {
+        self.x += dx
+    }
+}
+
+enum Shape {
+    Circle(Float),
+    Rect(Float, Float),
+    Empty,
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Circle(r) => 3.0 * r * r,
+        Rect(w, h) => w * h,
+        Empty => 0.0,
+    }
+}
+
+fn main() uses io {
+    var p = Point.origin()
+    p.shift(3)
+    print(p)
+    print(p.dist2(Point { x: 0, y: 4 }))
+    let x = 7
+    let y = 8
+    print(Point { x, y })
+    print(Point { y: 1, ..p })
+    print(area(Shape.Rect(2.0, 3.0)))
+    print(area(Circle(1.0)))
+    print(Shape.Empty)
+    print([Shape.Circle(0.5), Empty])
+}
