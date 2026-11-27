@@ -1132,6 +1132,111 @@ impl FnSig {
     }
 }
 
+/// The type parameters of `id` with function bounds whose values the body
+/// can run: those whose type appears in the type of a parameter binding the
+/// body mentions (8.5). A call performs the effects of what these are
+/// instantiated with, and no others. Found from the syntax, so it needs no
+/// other body's types; a function without a body runs all of them.
+#[salsa::tracked]
+pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
+    let sig = fn_sig(db, id).sig.clone();
+    let bounded: Vec<u32> = sig
+        .generics
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.bounds.iter().any(|b| matches!(b, Bound::Fn(_))))
+        .map(|(k, _)| k as u32)
+        .collect();
+    if bounded.is_empty() {
+        return Arc::new(Vec::new());
+    }
+    let Some(n) = syntax(db, id).filter(|_| sig.has_body) else {
+        return Arc::new(bounded);
+    };
+    let mentions = |t: &Ty| -> Vec<u32> {
+        let mut out = Vec::new();
+        t.walk(&mut |x| {
+            if let Ty::Param(o, k, _) = x {
+                if *o == id && bounded.contains(k) && !out.contains(k) {
+                    out.push(*k);
+                }
+            }
+        });
+        out
+    };
+    // Each name a parameter binds, with its type.
+    let mut binds: Vec<(String, Ty)> = Vec::new();
+    let pnodes: Vec<SyntaxNode> = n
+        .child(PARAM_LIST)
+        .map(|l| l.children_of(PARAM).collect())
+        .unwrap_or_default();
+    for (i, p) in sig.params.iter().enumerate() {
+        if !p.pattern {
+            binds.push((p.name.clone(), p.ty.clone()));
+            continue;
+        }
+        if let Some(pat) = pnodes
+            .get(i)
+            .and_then(|pn| pn.children().find(|c| crate::pats::is_pattern(c.kind())))
+        {
+            pattern_binds(&pat, &p.ty, &mut binds);
+        }
+    }
+    let used: std::collections::HashSet<String> = n
+        .descendants()
+        .filter(|d| d.kind() == PATH_EXPR)
+        .map(|d| d.text().trim().to_string())
+        .collect();
+    let mut out = Vec::new();
+    for (name, t) in &binds {
+        if used.contains(name) {
+            for k in mentions(t) {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+    }
+    out.sort();
+    Arc::new(out)
+}
+
+/// The names a parameter pattern binds, each with the part of `t` it holds.
+/// Where the pattern and type do not line up, a name gets all of `t`.
+fn pattern_binds(p: &SyntaxNode, t: &Ty, out: &mut Vec<(String, Ty)>) {
+    match (p.kind(), t) {
+        (BIND_PAT, _) => {
+            if let Some(name) = p.child_tokens().find(|t| t.kind() == IDENT) {
+                out.push((name.text().to_string(), t.clone()));
+            }
+            for c in p.children().filter(|c| crate::pats::is_pattern(c.kind())) {
+                pattern_binds(&c, t, out);
+            }
+        }
+        (TUPLE_PAT, Ty::Tuple(xs)) => {
+            let subs: Vec<SyntaxNode> = p
+                .children()
+                .filter(|c| crate::pats::is_pattern(c.kind()))
+                .collect();
+            if subs.len() == xs.len() && !subs.iter().any(|s| s.kind() == REST_PAT) {
+                for (s, x) in subs.iter().zip(xs.iter()) {
+                    pattern_binds(s, x, out);
+                }
+            } else {
+                for s in &subs {
+                    pattern_binds(s, t, out);
+                }
+            }
+        }
+        _ => {
+            for c in p.children() {
+                pattern_binds(&c, t, out);
+            }
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct SigResult {
     pub sig: FnSig,

@@ -26,6 +26,15 @@ pub struct Callee {
     pub effects: Effects,
     /// Parameters whose argument's effects the call performs.
     pub star: Vec<usize>,
+    /// Of `star`, those typed by a function-bounded type parameter: their
+    /// effects come from `forwarded` instead.
+    pub bound_star: Vec<usize>,
+    /// Function-bounded type parameters the callee can run (8.5): the call
+    /// performs the effects of the functions passed where they appear.
+    pub forwarded: Vec<usize>,
+    /// The callee and its declared parameter types, to find those functions
+    /// in the arguments.
+    pub decl: Option<(ItemId, Vec<Ty>)>,
     /// Bounds to check once the arguments are known: (type, interface,
     /// parameter name).
     pub bounds: Vec<(Ty, ItemId, String)>,
@@ -159,6 +168,15 @@ impl Infer<'_> {
             }
         }
         let star = sig.star_params();
+        let bound_star = star
+            .iter()
+            .copied()
+            .filter(|&i| matches!(sig.params[i].ty, Ty::Param(..)))
+            .collect();
+        let forwarded = crate::lower::reached_fn_params(self.db, id)
+            .iter()
+            .map(|&k| k as usize)
+            .collect();
         Callee {
             name,
             item: Some(id),
@@ -166,6 +184,9 @@ impl Infer<'_> {
             ret,
             effects: sig.effects,
             star,
+            bound_star,
+            forwarded,
+            decl: Some((id, sig.params.iter().map(|p| p.ty.clone()).collect())),
             bounds,
             eqs,
             discardable: sig.discardable,
@@ -238,6 +259,9 @@ impl Infer<'_> {
             ret: f.ret.clone(),
             effects: f.effects,
             star: Vec::new(),
+            bound_star: Vec::new(),
+            forwarded: Vec::new(),
+            decl: None,
             bounds: Vec::new(),
             eqs: Vec::new(),
             discardable: false,
@@ -328,6 +352,9 @@ impl Infer<'_> {
                     ret: ety,
                     effects: Effects::NONE,
                     star: Vec::new(),
+                    bound_star: Vec::new(),
+                    forwarded: Vec::new(),
+                    decl: None,
                     bounds: Vec::new(),
                     eqs: Vec::new(),
                     discardable: false,
@@ -504,6 +531,7 @@ impl Infer<'_> {
             self.err(d);
         }
         let mut need = c.effects;
+        let mut forwarded_effects = Effects::NONE;
         // Places passed `inout`, and places each argument reads (3.5).
         let mut inout_places: Vec<(usize, Place, Span)> = Vec::new();
         let mut reads: Vec<(usize, Place, Span)> = Vec::new();
@@ -544,6 +572,9 @@ impl Infer<'_> {
                 }
             }
             let is_star = c.star.contains(&i);
+            // A function-bounded argument's effects are charged below, once
+            // the type parameters are known, and only if the callee runs it.
+            let charge_arg = is_star && !c.bound_star.contains(&i);
             let pty_r = self.shallow(&pty);
             // A closure passed to a C function pointer must not capture.
             let ffi_fnptr = match &pty_r {
@@ -600,7 +631,7 @@ impl Infer<'_> {
                 };
                 let (t, _) = self.closure(&e, wf.clone());
                 if let (Ty::Fn(cf), Some(wf)) = (&t, &wf) {
-                    if is_star || wf.star {
+                    if charge_arg || (wf.star && !is_star) {
                         need = need.union(cf.effects);
                     } else {
                         let extra = cf.effects.minus(wf.effects);
@@ -629,7 +660,7 @@ impl Infer<'_> {
                 } else {
                     self.check(&e, &pty)
                 };
-                if is_star {
+                if charge_arg {
                     if let Ty::Fn(f) = self.shallow(&t) {
                         need = need.union(f.effects);
                     }
@@ -637,7 +668,13 @@ impl Infer<'_> {
                 t
             };
             self.star_ok = false;
-            let _ = at;
+            if let Some((owner, decl)) = &c.decl {
+                if let Some(d) = decl.get(i) {
+                    let actual = self.resolve(&at);
+                    forwarded_effects =
+                        forwarded_effects.union(fn_effects_at(d, &actual, *owner, &c.forwarded));
+                }
+            }
             // `inout` arguments (3.4).
             if pinout {
                 if !has_inout {
@@ -720,6 +757,13 @@ impl Infer<'_> {
             // The instantiated operations' effects (8.5).
             need = need.union(self.instance_effects(&t, *iface, 0));
         }
+        // The functions the callee's bounded type parameters stand for (8.5).
+        for &k in &c.forwarded {
+            if let Some(Ty::Fn(f)) = c.generic_args.get(k).map(|t| self.resolve(t)) {
+                need = need.union(f.effects);
+            }
+        }
+        need = need.union(forwarded_effects);
         if !c.star_value {
             let shown = c.name.clone();
             self.perform(need, span, &shown);
@@ -1332,6 +1376,9 @@ impl Infer<'_> {
                     ret: ety,
                     effects: Effects::NONE,
                     star: Vec::new(),
+                    bound_star: Vec::new(),
+                    forwarded: Vec::new(),
+                    decl: None,
                     bounds: Vec::new(),
                     eqs: Vec::new(),
                     discardable: false,
@@ -2481,4 +2528,21 @@ const METHOD_ALIASES: &[(&str, &str)] = &[
 /// An associated constant's type, with `Self` the type it was read from.
 pub fn replace_self(t: &Ty, s: &Ty) -> Ty {
     t.subst(&|_, i| if i == u32::MAX { Some(s.clone()) } else { None })
+}
+
+/// The effects of the functions in `actual` at the places where `decl`, a
+/// declared parameter type of `owner`, has one of the type parameters
+/// `ks` (8.5).
+fn fn_effects_at(decl: &Ty, actual: &Ty, owner: ItemId, ks: &[usize]) -> Effects {
+    match (decl, actual) {
+        (Ty::Param(o, k, _), Ty::Fn(f)) if *o == owner && ks.contains(&(*k as usize)) => f.effects,
+        (Ty::Tuple(xs), Ty::Tuple(ys)) | (Ty::Named(_, xs), Ty::Named(_, ys))
+            if xs.len() == ys.len() =>
+        {
+            xs.iter().zip(ys.iter()).fold(Effects::NONE, |e, (x, y)| {
+                e.union(fn_effects_at(x, y, owner, ks))
+            })
+        }
+        _ => Effects::NONE,
+    }
 }

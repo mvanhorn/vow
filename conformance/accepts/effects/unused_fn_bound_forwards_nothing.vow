@@ -1,0 +1,11 @@
+// spec: 8.5, 7.2
+// mode: check
+// A function-bounded parameter the body never mentions forwards no effects.
+fn ignore[F: fn()](_f: F) {}
+fn loud() uses io {
+    print(1)
+}
+fn quiet() {
+    ignore(loud)
+}
+fn main() {}

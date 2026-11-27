@@ -1,0 +1,13 @@
+// spec: 8.5, 7.2
+// A function-bounded type parameter reached through a destructured tuple
+// parameter still forwards the effects of the function passed for it.
+fn run[F: fn()]((f, _): (F, Bool)) {
+    f()
+}
+fn loud() uses io {
+    print(1)
+}
+fn quiet() {
+    run((loud, true)) // error: E0404 @5-22
+}
+fn main() {}
