@@ -2,5 +2,5 @@
 import env
 
 fn main() uses io, env {
-    print(env.args()) // error: E0801
+    print(env.args()) // error: E0801 @11-21
 }

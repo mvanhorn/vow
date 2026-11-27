@@ -5,6 +5,6 @@ enum Shape {
 
 fn main() uses io {
     match Shape.Rect(1.0, 2.0) {
-        Rect(w) => print(w), // error: E0504
+        Rect(w) => print(w), // error: E0504 @9-16
     }
 }

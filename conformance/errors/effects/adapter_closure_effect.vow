@@ -6,7 +6,7 @@ fn shout(x: Int) -> Int uses io {
 }
 
 fn quiet(xs: [Int]) -> Int {
-    xs.iter().map(shout).sum() // error: E0404
+    xs.iter().map(shout).sum() // error: E0404 @5-25
 }
 
 fn main() uses io {

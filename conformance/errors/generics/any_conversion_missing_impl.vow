@@ -9,6 +9,6 @@ struct Sq {
 }
 
 fn main() uses io {
-    let s: any Shape = Sq { side: 1.0 } // error: E0301
+    let s: any Shape = Sq { side: 1.0 } // error: E0301 @24-40
     print(s.area())
 }

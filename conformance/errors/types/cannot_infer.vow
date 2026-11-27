@@ -1,5 +1,5 @@
 // spec: 2.8, 2.15
 fn main() uses io {
-    let xs = [] // error: E0308
+    let xs = [] // error: E0308 @9-11
     print(xs.len())
 }

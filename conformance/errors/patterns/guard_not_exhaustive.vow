@@ -1,7 +1,7 @@
 // spec: 5.7, 5.9
 // A guarded arm does not count toward exhaustiveness.
 fn sign(b: Bool) -> Int {
-    match b { // error: E0506
+    match b { // error: E0506 @5-10
         true => 1,
         false if 1 > 0 => 0,
     }

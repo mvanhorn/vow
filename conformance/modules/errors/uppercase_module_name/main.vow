@@ -1,5 +1,5 @@
 // spec: 11.1
 // `Helpers.vow` is not a valid module name, so it cannot be imported.
-import Helpers // error: E0803
+import Helpers // error: E0803 @8-15
 
 fn main() {}

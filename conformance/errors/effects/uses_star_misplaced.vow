@@ -1,4 +1,4 @@
 // spec: 8.4
-fn main() uses * { // error: E0402
+fn main() uses * { // error: E0402 @16-17
     print("x")
 }

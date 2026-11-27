@@ -6,7 +6,7 @@ struct Counter {
 
 impl Counter {
     fn zero() -> Int {
-        self.count // error: E0224
+        self.count // error: E0224 @9-13
     }
 }
 

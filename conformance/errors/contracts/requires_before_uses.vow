@@ -2,7 +2,7 @@
 // Clauses come after the effects, not before them.
 fn f(n: Int) -> Int
     requires n > 0
-    uses io // error: E0110
+    uses io // error: E0110 @5-9
 {
     print(n)
     n

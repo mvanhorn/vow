@@ -1,6 +1,6 @@
 // spec: 6.4
 fn fail(msg: Str) -> Never {
-    print_nothing(msg) // error: E0305
+    print_nothing(msg) // error: E0305 @5-23
 }
 
 fn print_nothing(msg: Str) {}

@@ -2,7 +2,7 @@
 fn main() uses io {
     let a = true
     let b = false
-    if a and b { // error: E0122
+    if a and b { // error: E0122 @10-13
         print("both")
     }
 }

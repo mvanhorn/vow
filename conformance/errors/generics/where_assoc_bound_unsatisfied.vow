@@ -5,5 +5,5 @@ fn count_keys[I](it: I) -> Int where I: Iterator, I.Item: Hash {
 
 fn main() uses io {
     let fs = [fn() => 1]
-    print(count_keys(fs.iter())) // error: E0307
+    print(count_keys(fs.iter())) // error: E0307 @11-32
 }

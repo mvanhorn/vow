@@ -1,7 +1,7 @@
 // spec: 11.3
 // Both imports introduce the name `text`.
 import text
-import util.text // error: E0236
+import util.text // error: E0236 @13-17
 
 fn main() uses io {
     print(text.name())

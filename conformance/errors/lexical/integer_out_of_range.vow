@@ -1,5 +1,5 @@
 // spec: 1.6
 fn main() uses io {
-    let big = 9223372036854775808 // error: E0102
+    let big = 9223372036854775808 // error: E0102 @15-34
     print(big)
 }

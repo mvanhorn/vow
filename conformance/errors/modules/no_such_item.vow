@@ -1,4 +1,4 @@
 // spec: 11.3
-import json.{parsee} // error: E0229
+import json.{parsee} // error: E0229 @14-20
 
 fn main() {}

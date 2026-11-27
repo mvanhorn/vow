@@ -7,7 +7,7 @@ interface Keyed {
 struct Job {}
 
 impl Keyed for Job {
-    type Key = fn() -> Int // error: E0307
+    type Key = fn() -> Int // error: E0307 @16-27
     fn key(self) -> fn() -> Int {
         fn() => 1
     }

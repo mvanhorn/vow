@@ -1,6 +1,6 @@
 // spec: 6.8
 // @link applies only to extern blocks.
-@link("m") // error: E0238
+@link("m") // error: E0238 @2-6
 fn f() -> Int {
     1
 }

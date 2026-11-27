@@ -18,7 +18,7 @@ impl Iterator for Ticks {
 
 fn total() -> Int {
     var t = 0
-    for x in Ticks { n: 2 } { // error: E0404
+    for x in Ticks { n: 2 } { // error: E0404 @14-28
         t += x
     }
     t

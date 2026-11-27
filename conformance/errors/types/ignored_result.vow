@@ -2,5 +2,5 @@
 import fs
 
 fn main() uses fs {
-    fs.write("out.txt", "x") // error: E0306
+    fs.write("out.txt", "x") // error: E0306 @5-29
 }

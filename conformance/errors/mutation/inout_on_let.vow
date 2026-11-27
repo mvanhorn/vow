@@ -5,6 +5,6 @@ fn bump(inout n: Int) {
 
 fn main() uses io {
     let n = 1
-    bump(inout n) // error: E0606
+    bump(inout n) // error: E0606 @16-17
     print(n)
 }

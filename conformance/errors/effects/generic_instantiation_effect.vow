@@ -22,7 +22,7 @@ fn count[I: Iterator](it: I) -> Int {
 }
 
 fn quiet() -> Int {
-    count(Ticks { n: 1 }) // error: E0404
+    count(Ticks { n: 1 }) // error: E0404 @5-26
 }
 
 fn main() uses io {

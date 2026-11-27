@@ -3,7 +3,7 @@
 fn f(n: Int) -> Int
     ensures result >= n
 {
-    let m = old(n) // error: E0702
+    let m = old(n) // error: E0702 @13-19
     m
 }
 

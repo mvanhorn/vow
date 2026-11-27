@@ -7,7 +7,7 @@ struct Box {}
 
 impl Sized for Box {
     fn size(self, scale: Int) -> Int
-        requires scale > 0 // error: E0704
+        requires scale > 0 // error: E0704 @9-27
     {
         scale
     }

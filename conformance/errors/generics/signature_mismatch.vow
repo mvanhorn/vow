@@ -8,7 +8,7 @@ struct Sq {
 }
 
 impl Shape for Sq {
-    fn area(self) -> Int { // error: E0218
+    fn area(self) -> Int { // error: E0218 @19-25
         1
     }
 }

@@ -95,13 +95,83 @@ impl Kind {
     }
 }
 
-/// An error the compiler must report: `code` on `line` of `file`. `file` is
+/// A diagnostic the compiler must report: `code` with its primary span
+/// from `line`:`column` to `end_line`:`end_column`, in `file`. `file` is
 /// relative to the test directory, or the file name for a single-file test.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExpectedError {
     pub file: String,
     pub line: u32,
     pub code: String,
+    pub column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+    /// `error` or `warning`.
+    pub severity: &'static str,
+}
+
+impl ExpectedError {
+    fn describe(&self) -> String {
+        format!(
+            "{} {} on {}",
+            self.severity,
+            self.code,
+            span_text(
+                &self.file,
+                self.line,
+                self.column,
+                self.end_line,
+                self.end_column
+            )
+        )
+    }
+}
+
+fn span_text(file: &str, line: u32, column: u32, end_line: u32, end_column: u32) -> String {
+    if end_line == line {
+        format!("{file}:{line}:{column}-{end_column}")
+    } else {
+        format!("{file}:{line}:{column}-{end_line}:{end_column}")
+    }
+}
+
+/// Parses the codes of an `// error:` or `// warning:` directive on `line`:
+/// `CODE @COL-ENDCOL`, or `CODE @COL-ENDLINE:ENDCOL` for a span that ends on
+/// a later line, separated by commas.
+fn parse_expected(
+    value: &str,
+    line: u32,
+    file: &str,
+    severity: &'static str,
+) -> Result<Vec<ExpectedError>, String> {
+    let mut out = Vec::new();
+    for item in value.split(',').map(str::trim).filter(|c| !c.is_empty()) {
+        let (code, span) = match item.split_once('@') {
+            Some((c, s)) => (c.trim(), s.trim()),
+            None => {
+                return Err(format!(
+                    "{file}:{line}: `{item}` needs its full span, as `{item} @COLUMN-END_COLUMN`"
+                ))
+            }
+        };
+        let bad = || format!("{file}:{line}: cannot read the span `@{span}` of `{code}`");
+        let (col, end) = span.split_once('-').ok_or_else(bad)?;
+        let column: u32 = col.parse().map_err(|_| bad())?;
+        let (end_line, end_column) = match end.split_once(':') {
+            Some((l, c)) => (l.parse().map_err(|_| bad())?, c.parse().map_err(|_| bad())?),
+            None => (line, end.parse().map_err(|_| bad())?),
+        };
+        out.push(ExpectedError {
+            file: file.to_string(),
+            line,
+            code: code.to_string(),
+            column,
+            end_line,
+            end_column,
+            severity,
+        });
+    }
+    Ok(out)
 }
 
 /// One conformance test and everything its directives ask for.
@@ -428,19 +498,19 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
             file_name(file)
         };
         for (i, line) in src.lines().enumerate() {
-            if let Some(v) = directive(line, "error") {
-                for code in v.split(',').map(str::trim).filter(|c| !c.is_empty()) {
-                    errors.push(ExpectedError {
-                        file: rel.clone(),
-                        line: i as u32 + 1,
-                        code: code.to_string(),
-                    });
+            for severity in ["error", "warning"] {
+                if let Some(v) = directive(line, severity) {
+                    match parse_expected(v, i as u32 + 1, &rel, severity) {
+                        Ok(v) => errors.extend(v),
+                        Err(e) => problems.push(format!("{id}: {e}")),
+                    }
                 }
             }
         }
     }
     errors.sort();
 
+    let has_error = errors.iter().any(|e| e.severity == "error");
     let kind = if category == "fmt" {
         if !errors.is_empty() {
             problems.push(format!(
@@ -450,7 +520,7 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
         Kind::Fmt
     } else if !errors.is_empty() || mode_check {
         Kind::Check
-    } else if category == "errors" {
+    } else if category == "errors" && !has_error {
         problems.push(format!(
             "{id}: tests under errors/ need at least one `// error: CODE` directive"
         ));
@@ -1194,6 +1264,9 @@ struct Diagnostic {
 struct Location {
     file: String,
     line: u32,
+    column: u32,
+    end_line: u32,
+    end_column: u32,
 }
 
 fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<(), String> {
@@ -1203,23 +1276,29 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<(), 
             stderr_note(out)
         )
     })?;
+    // Warnings are compared only in tests that expect one.
+    let warnings = test.errors.iter().any(|e| e.severity == "warning");
     let mut got: Vec<&Diagnostic> = parsed
         .diagnostics
         .iter()
-        .filter(|d| d.severity == "error")
+        .filter(|d| d.severity == "error" || (warnings && d.severity == "warning"))
         .collect();
     let mut missing = Vec::new();
     for want in &test.errors {
         let found = got.iter().position(|d| {
             d.code == want.code
+                && d.severity == want.severity
                 && d.primary.line == want.line
+                && d.primary.column == want.column
+                && d.primary.end_line == want.end_line
+                && d.primary.end_column == want.end_column
                 && path_matches(&d.primary.file, &want.file)
         });
         match found {
             Some(i) => {
                 got.remove(i);
             }
-            None => missing.push(format!("{} on {}:{}", want.code, want.file, want.line)),
+            None => missing.push(want.describe()),
         }
     }
     if missing.is_empty() && got.is_empty() {
@@ -1230,10 +1309,13 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<(), 
         let _ = writeln!(msg, "expected {m}, not reported");
     }
     for d in &got {
+        let p = &d.primary;
         let _ = writeln!(
             msg,
-            "unexpected {} on {}:{}",
-            d.code, d.primary.file, d.primary.line
+            "unexpected {} {} on {}",
+            d.severity,
+            d.code,
+            span_text(&p.file, p.line, p.column, p.end_line, p.end_column)
         );
     }
     Err(msg.trim_end().to_string())
@@ -1319,6 +1401,15 @@ mod tests {
         );
         assert_eq!(directive("// spec: 4.2, 5.1", "spec"), Some("4.2, 5.1"));
         assert_eq!(directive("let s = \"no directive\"", "spec"), None);
+    }
+
+    #[test]
+    fn expected_diagnostics_need_full_spans() {
+        let e = parse_expected("E0601 @5-6, E0603 @2-4:1", 3, "a.vow", "error").unwrap();
+        assert_eq!((e[0].column, e[0].end_line, e[0].end_column), (5, 3, 6));
+        assert_eq!((e[1].column, e[1].end_line, e[1].end_column), (2, 4, 1));
+        assert!(parse_expected("E0601", 3, "a.vow", "error").is_err());
+        assert!(parse_expected("E0601 @x-2", 3, "a.vow", "error").is_err());
     }
 
     #[test]

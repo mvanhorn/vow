@@ -5,5 +5,5 @@ fn key_of[T: Eq + Hash](x: T) -> Int {
 }
 
 fn main() uses io {
-    print(key_of(fn() => 1)) // error: E0307
+    print(key_of(fn() => 1)) // error: E0307 @11-28
 }

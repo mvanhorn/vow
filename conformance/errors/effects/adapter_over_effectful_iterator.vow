@@ -13,7 +13,7 @@ impl Iterator for Ticks {
 }
 
 fn doubled() -> [Int] {
-    Ticks { n: 1 }.map(fn(x) => x * 2).collect() // error: E0404
+    Ticks { n: 1 }.map(fn(x) => x * 2).collect() // error: E0404 @5-39
 }
 
 fn main() uses io {

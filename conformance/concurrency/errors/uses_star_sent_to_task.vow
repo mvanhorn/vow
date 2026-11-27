@@ -4,7 +4,7 @@ import task
 
 fn run(f: fn() -> Int uses *) -> Int uses task {
     task.scope(fn(s) {
-        s.spawn(fn() => f()).join() // error: E0407
+        s.spawn(fn() => f()).join() // error: E0407 @17-28
     })
 }
 

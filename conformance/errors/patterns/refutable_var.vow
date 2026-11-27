@@ -1,6 +1,6 @@
 // spec: 5.8
 fn main() uses io {
-    var Some(x) = [1].first() // error: E0501
+    var Some(x) = [1].first() // error: E0501 @9-16
     x += 1
     print(x)
 }

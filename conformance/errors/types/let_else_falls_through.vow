@@ -1,6 +1,6 @@
 // spec: 4.12
 fn main() uses io {
-    let Some(x) = [1].first() else { // error: E0323
+    let Some(x) = [1].first() else { // error: E0323 @31-5:6
         print("none")
     }
     print(x)

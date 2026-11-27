@@ -1,6 +1,6 @@
 // spec: 9.1
 fn f(n: Int) -> Int
-    requires n + 1 // error: E0703
+    requires n + 1 // error: E0703 @14-19
 {
     n
 }

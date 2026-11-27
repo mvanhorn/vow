@@ -2,6 +2,6 @@
 // `let f` gives no expected type, so `x` needs an annotation; a later call
 // does not supply one.
 fn main() uses io {
-    let f = fn(x) => x // error: E0308
+    let f = fn(x) => x // error: E0308 @16-17
     print(f(1))
 }

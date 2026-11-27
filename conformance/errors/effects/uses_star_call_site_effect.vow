@@ -7,7 +7,7 @@ fn each(xs: [Int], f: fn(Int) uses *) {
 }
 
 fn quiet() {
-    each([1, 2], fn(x) => print(x)) // error: E0404
+    each([1, 2], fn(x) => print(x)) // error: E0404 @5-36
 }
 
 fn main() uses io {

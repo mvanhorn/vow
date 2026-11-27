@@ -13,7 +13,7 @@ impl Logger for Loud {
 }
 
 fn quiet() {
-    Loud {}.log("x") // error: E0404
+    Loud {}.log("x") // error: E0404 @5-21
 }
 
 fn main() uses io {

@@ -1,5 +1,5 @@
 // spec: 4.1
 fn main() uses io {
-    42 // error: E0310
+    42 // error: E0310 @5-7
     print("done")
 }

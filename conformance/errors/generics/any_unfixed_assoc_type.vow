@@ -6,6 +6,6 @@ interface Source {
 }
 
 fn main() uses io {
-    let xs: [any Source] = [] // error: E0233
+    let xs: [any Source] = [] // error: E0233 @18-24
     print(xs.len())
 }

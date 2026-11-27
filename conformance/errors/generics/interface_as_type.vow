@@ -3,7 +3,7 @@ interface Shape {
     fn area(self) -> Float
 }
 
-fn total(shapes: [Shape]) -> Float { // error: E0207
+fn total(shapes: [Shape]) -> Float { // error: E0207 @19-24
     0.0
 }
 

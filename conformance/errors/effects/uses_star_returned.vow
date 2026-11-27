@@ -4,7 +4,7 @@ struct Holder {
 }
 
 fn wrap(f: fn() uses *) -> Holder {
-    Holder { f: f } // error: E0407
+    Holder { f: f } // error: E0407 @17-18
 }
 
 fn main() {}

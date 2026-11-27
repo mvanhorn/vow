@@ -10,7 +10,7 @@ interface Titled: Named {
 
 struct Job {}
 
-impl Titled for Job { // error: E0307
+impl Titled for Job { // error: E0307 @1-20
     fn title(self) -> Str {
         "t"
     }

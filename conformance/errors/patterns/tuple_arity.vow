@@ -1,5 +1,5 @@
 // spec: 5.4
 fn main() uses io {
-    let (a, b) = (1, 2, 3) // error: E0504
+    let (a, b) = (1, 2, 3) // error: E0504 @9-15
     print(a + b)
 }

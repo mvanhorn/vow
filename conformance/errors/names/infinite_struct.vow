@@ -1,5 +1,5 @@
 // spec: 2.12
-struct Node { // error: E0212
+struct Node { // error: E0212 @8-12
     value: Int,
     next: Node,
 }

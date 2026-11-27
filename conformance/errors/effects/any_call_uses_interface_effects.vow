@@ -12,7 +12,7 @@ impl Logger for Silent {
 }
 
 fn quiet(l: any Logger) {
-    l.log("x") // error: E0404
+    l.log("x") // error: E0404 @5-15
 }
 
 fn main() uses io {

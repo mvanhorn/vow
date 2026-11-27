@@ -1,7 +1,7 @@
 // spec: 2.12
 struct P {
     x: Int,
-    x: Int, // error: E0210
+    x: Int, // error: E0210 @5-6
 }
 
 fn main() {}

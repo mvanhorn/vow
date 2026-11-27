@@ -1,5 +1,5 @@
 // spec: 8.4
 fn main() {
-    let f: fn() uses * = fn() {} // error: E0402
+    let f: fn() uses * = fn() {} // error: E0402 @22-23
     f()
 }

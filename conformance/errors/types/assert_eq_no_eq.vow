@@ -10,5 +10,5 @@ fn twice(n: Int) -> Int {
 
 fn main() {
     let h = Handler { run: twice }
-    assert_eq(h, h) // error: E0307
+    assert_eq(h, h) // error: E0307 @5-20
 }

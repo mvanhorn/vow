@@ -20,5 +20,5 @@ fn sum[C: Container](c: C) -> Int where C.Item == Int {
 }
 
 fn main() uses io {
-    print(sum(Names { all: ["a"] })) // error: E0301
+    print(sum(Names { all: ["a"] })) // error: E0301 @11-36
 }

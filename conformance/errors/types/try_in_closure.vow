@@ -5,7 +5,7 @@ fn parse(s: Str) -> Result[Int, Str] {
 }
 
 fn total(xs: [Str]) -> Result[Int, Str] {
-    let ns = xs.map(fn(s) => parse(s)? + 1) // error: E0309
+    let ns = xs.map(fn(s) => parse(s)? + 1) // error: E0309 @38-39
     Ok(ns.len())
 }
 

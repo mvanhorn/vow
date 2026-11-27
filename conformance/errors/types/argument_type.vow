@@ -4,5 +4,5 @@ fn twice(n: Int) -> Int {
 }
 
 fn main() uses io {
-    print(twice("2")) // error: E0301
+    print(twice("2")) // error: E0301 @17-20
 }

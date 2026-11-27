@@ -1,5 +1,5 @@
 // spec: 1.10, 2.16
-fn first<T>(xs: [T]) -> T? { // error: E0117
+fn first<T>(xs: [T]) -> T? { // error: E0117 @9-12
     xs.first()
 }
 

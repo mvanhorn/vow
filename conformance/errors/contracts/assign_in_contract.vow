@@ -2,7 +2,7 @@
 // A contract may not assign.
 fn f(inout xs: [Int]) -> Int
     ensures if xs.is_empty() {
-        xs = [1] // error: E0406
+        xs = [1] // error: E0406 @9-17
         true
     } else {
         true

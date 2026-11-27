@@ -2,7 +2,7 @@
 fn f(n: Int) -> Int
     ensures result >= n
 {
-    result + n // error: E0701
+    result + n // error: E0701 @5-11
 }
 
 fn main() {}

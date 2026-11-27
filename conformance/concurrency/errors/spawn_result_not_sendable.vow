@@ -12,7 +12,7 @@ fn open_conn() -> Conn uses ffi {
 
 fn run() uses task, ffi {
     task.scope(fn(s) {
-        let _ = s.spawn(fn() => open_conn()) // error: E0901
+        let _ = s.spawn(fn() => open_conn()) // error: E0901 @25-44
     })
 }
 

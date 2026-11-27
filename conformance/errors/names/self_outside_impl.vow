@@ -1,5 +1,5 @@
 // spec: 6.5
-fn area(self) -> Int { // error: E0214
+fn area(self) -> Int { // error: E0214 @9-13
     1
 }
 

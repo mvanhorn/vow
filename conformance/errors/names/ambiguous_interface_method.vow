@@ -25,5 +25,5 @@ impl Titled for Dog {
 
 fn main() uses io {
     let d = Dog { age: 3 }
-    print(d.name()) // error: E0222
+    print(d.name()) // error: E0222 @11-19
 }

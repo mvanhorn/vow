@@ -6,6 +6,6 @@ fn double(x: Int) -> Int {
 }
 
 fn main() uses io {
-    double(4) // error: E0310
+    double(4) // error: E0310 @5-14
     print("done")
 }

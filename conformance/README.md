@@ -47,9 +47,10 @@ Directives are comments of the form `// key: value`, read from anywhere in the t
 | `// stderr: text` | standard error must contain `text`; repeatable |
 | `// args: ...` | extra compiler arguments |
 | `// mode: test` | run through `vow test` instead of `vow run` |
-| `// mode: check` | only type-check: the test passes when `vow check` reports exactly the `// error:` directives, none for a program the compiler must accept |
+| `// mode: check` | only type-check: the test passes when `vow check` reports exactly the `// error:` (and any `// warning:`) directives, none for a program the compiler must accept |
 | `// timeout: N` | seconds before the test is killed (default 60) |
-| `// error: E0404` | on the line where the diagnostic must point; several codes may be listed with commas |
+| `// error: E0404 @9-14` | on the line where the diagnostic's primary span starts: the code, then `@` and the span's first and end columns. A span that ends on a later line is written `@9-12:3` (end line 12, end column 3). Several may be listed with commas. A directive without its span is rejected |
+| `// warning: W0002 @19-22` | the same, for a warning. A test with no `// warning:` directive ignores warnings; a test with one must list every warning |
 
 Sidecar files sit next to the main file with the same stem: `<stem>.out` holds the expected standard output and `<stem>.in` the standard input. Output is compared after converting `\r\n` to `\n`.
 

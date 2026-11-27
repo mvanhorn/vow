@@ -11,7 +11,7 @@ impl Shape for Sq {
     fn area(self) -> Float {
         self.side * self.side
     }
-    fn perimeter(self) -> Float { // error: E0219
+    fn perimeter(self) -> Float { // error: E0219 @8-17
         4.0 * self.side
     }
 }

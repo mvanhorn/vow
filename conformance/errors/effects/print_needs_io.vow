@@ -1,6 +1,6 @@
 // spec: 8.3
 fn greet(name: Str) {
-    print("hi {name}") // error: E0404
+    print("hi {name}") // error: E0404 @5-23
 }
 
 fn main() uses io {

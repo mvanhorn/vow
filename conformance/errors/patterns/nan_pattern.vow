@@ -5,7 +5,7 @@ const NOT_A_NUMBER: Float = 0.0 / 0.0
 fn main() uses io {
     let x = 1.0
     match x {
-        NOT_A_NUMBER => print("nan"), // error: E0502
+        NOT_A_NUMBER => print("nan"), // error: E0502 @9-21
         _ => print("number"),
     }
 }

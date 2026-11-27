@@ -6,5 +6,5 @@ struct Money {
 fn main() uses io {
     let a = Money { cents: 1 }
     let b = Money { cents: 2 }
-    print(a + b) // error: E0307
+    print(a + b) // error: E0307 @11-16
 }

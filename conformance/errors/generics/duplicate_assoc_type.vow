@@ -3,7 +3,7 @@ struct Ones {}
 
 impl Iterator for Ones {
     type Item = Int
-    type Item = Int // error: E0202
+    type Item = Int // error: E0202 @10-14
     fn next(inout self) -> Int? {
         Some(1)
     }

@@ -1,5 +1,5 @@
 // spec: 6.7
-const maxRetries: Int = 5 // error: E0201
+const maxRetries: Int = 5 // error: E0201 @7-17
 
 fn main() uses io {
     print(maxRetries)

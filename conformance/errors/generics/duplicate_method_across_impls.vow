@@ -11,7 +11,7 @@ impl Counter {
 }
 
 impl Counter {
-    fn get(self) -> Int { // error: E0216
+    fn get(self) -> Int { // error: E0216 @8-11
         0
     }
 }

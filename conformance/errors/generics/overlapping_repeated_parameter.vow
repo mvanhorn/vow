@@ -15,7 +15,7 @@ impl[T] Shape for Pair[T, T] {
     }
 }
 
-impl Shape for Pair[Int, Int] { // error: E0232
+impl Shape for Pair[Int, Int] { // error: E0232 @1-30
     fn area(self) -> Float {
         1.0
     }

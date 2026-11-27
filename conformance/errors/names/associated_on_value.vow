@@ -11,5 +11,5 @@ impl Counter {
 
 fn main() uses io {
     let c = Counter.new()
-    print(c.new()) // error: E0231
+    print(c.new()) // error: E0231 @13-16
 }

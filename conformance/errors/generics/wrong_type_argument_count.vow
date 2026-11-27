@@ -1,5 +1,5 @@
 // spec: 7.1
 fn main() uses io {
-    let m: Map[Str] = {} // error: E0228
+    let m: Map[Str] = {} // error: E0228 @12-20
     print(m)
 }

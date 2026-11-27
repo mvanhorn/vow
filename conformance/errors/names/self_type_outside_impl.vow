@@ -1,5 +1,5 @@
 // spec: 6.5
-fn make() -> Self { // error: E0204
+fn make() -> Self { // error: E0204 @14-18
     make()
 }
 

@@ -1,4 +1,4 @@
-import a // error: E0805
+import a // error: E0805 @1-9
 
 pub fn two() -> Int {
     2

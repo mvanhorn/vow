@@ -5,6 +5,6 @@ struct Pair[A, B] {
 }
 
 fn main() uses io {
-    let p: Pair[Int] = Pair { first: 1, second: 2 } // error: E0228
+    let p: Pair[Int] = Pair { first: 1, second: 2 } // error: E0228 @12-21
     print(p.first)
 }

@@ -4,6 +4,6 @@ fn parse(s: Str) -> Result[Int, Str] {
 }
 
 fn main() uses io {
-    let n = parse("1")? // error: E0309
+    let n = parse("1")? // error: E0309 @23-24
     print(n)
 }

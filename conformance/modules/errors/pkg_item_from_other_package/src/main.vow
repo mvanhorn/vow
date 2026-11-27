@@ -4,5 +4,5 @@ import kit
 
 fn main() uses io {
     print(kit.answer())
-    print(kit.internal()) // error: E0807
+    print(kit.internal()) // error: E0807 @15-23
 }

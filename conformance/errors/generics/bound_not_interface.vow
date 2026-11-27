@@ -1,6 +1,6 @@
 // spec: 7.2
 struct Thing {}
 
-fn f[T: Thing](x: T) {} // error: E0209
+fn f[T: Thing](x: T) {} // error: E0209 @9-14
 
 fn main() {}

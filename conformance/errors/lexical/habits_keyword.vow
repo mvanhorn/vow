@@ -1,6 +1,6 @@
 // spec: 1.5, 1.10
 fn main() uses io {
-    def helper() { // error: E0123
+    def helper() { // error: E0123 @5-8
         print("x")
     }
 }

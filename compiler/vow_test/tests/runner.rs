@@ -139,6 +139,38 @@ fn run_tests_pass_the_backend_and_compare_exit_code_and_stderr() {
 }
 
 #[test]
+fn an_error_directive_without_its_span_fails_the_lint() {
+    let src = "// spec: 3.2\nfn main() {\n    x = 2 // error: E0601\n}\n";
+    let root = suite("no_span", &[("errors/bare.vow", src)]);
+    let report = conformance::run(&config(&root), &Fake(|_: &Invocation| ok(""))).unwrap();
+    assert!(!report.ok());
+    assert!(
+        report
+            .lint
+            .iter()
+            .any(|l| l.contains("needs its full span")),
+        "{:?}",
+        report.lint
+    );
+}
+
+#[test]
+fn an_error_on_the_right_line_with_the_wrong_columns_fails() {
+    let src = "// spec: 3.2\nfn main() {\n    x = 2 // error: E0601 @5-6\n}\n";
+    let root = suite("wrong_columns", &[("errors/cols.vow", src)]);
+    let fake = Fake(|_: &Invocation| diagnostics(&[("error", "E0601", "cols.vow", 3)]));
+    let report = conformance::run(&config(&root), &fake).unwrap();
+    assert!(!report.ok());
+    assert!(
+        report
+            .render()
+            .contains("expected error E0601 on cols.vow:3:5-6"),
+        "{}",
+        report.render()
+    );
+}
+
+#[test]
 fn a_test_without_a_spec_tag_fails_the_lint() {
     let root = suite("no_spec", &[("run/untagged.vow", "fn main() {}\n")]);
     let report = conformance::run(&config(&root), &Fake(|_: &Invocation| ok(""))).unwrap();
@@ -155,7 +187,7 @@ fn a_test_without_a_spec_tag_fails_the_lint() {
 
 #[test]
 fn an_error_test_passes_only_when_that_code_is_reported_on_that_line() {
-    let src = "// spec: 3.2\nfn main() {\n    let x = 1\n    x = 2 // error: E0601\n}\n";
+    let src = "// spec: 3.2\nfn main() {\n    let x = 1\n    x = 2 // error: E0601 @1-2\n}\n";
     let root = suite("error_line", &[("errors/immutable.vow", src)]);
     let cfg = config(&root);
 
@@ -174,11 +206,11 @@ fn an_error_test_passes_only_when_that_code_is_reported_on_that_line() {
     let wrong_line = Fake(|_: &Invocation| diagnostics(&[("error", "E0601", "immutable.vow", 3)]));
     let text = conformance::run(&cfg, &wrong_line).unwrap().render();
     assert!(
-        text.contains("expected E0601 on immutable.vow:4, not reported"),
+        text.contains("expected error E0601 on immutable.vow:4:1-2, not reported"),
         "{text}"
     );
     assert!(
-        text.contains("unexpected E0601 on immutable.vow:3"),
+        text.contains("unexpected error E0601 on immutable.vow:3:1-2"),
         "{text}"
     );
 
@@ -193,7 +225,7 @@ fn an_error_test_passes_only_when_that_code_is_reported_on_that_line() {
     });
     let text = conformance::run(&cfg, &extra).unwrap().render();
     assert!(
-        text.contains("unexpected E0227 on immutable.vow:2"),
+        text.contains("unexpected error E0227 on immutable.vow:2:1-2"),
         "{text}"
     );
 
@@ -208,7 +240,7 @@ fn an_error_test_passes_only_when_that_code_is_reported_on_that_line() {
 #[test]
 fn errors_in_any_file_of_a_directory_test_are_expected_in_that_file() {
     let main = "// spec: 11.3\nimport util\nfn main() {\n    util.hidden()\n}\n";
-    let util = "fn hidden() {} // error: E0807\n";
+    let util = "fn hidden() {} // error: E0807 @1-2\n";
     let root = suite(
         "dir_errors",
         &[
@@ -251,7 +283,7 @@ fn a_package_directory_is_one_test_with_its_entry_in_src() {
             ("packages/bad/kit/vow.toml", kit_manifest),
             (
                 "packages/bad/kit/src/lib.vow",
-                "pub fn load() uses fs {\n    fs.remove(\"x\") // error: E0808\n}\n",
+                "pub fn load() uses fs {\n    fs.remove(\"x\") // error: E0808 @1-2\n}\n",
             ),
         ],
     );
@@ -287,7 +319,7 @@ fn bless_rewrites_expected_outputs_and_changes_nothing_else() {
             ("run/b.out", "keep\n"),
             (
                 "errors/e.vow",
-                "// spec: 3.2\nfn main() { x } // error: E0227\n",
+                "// spec: 3.2\nfn main() { x } // error: E0227 @1-2\n",
             ),
             ("fmt/f.vow", "// spec: 17.1\nfn main() {}\n"),
             ("fmt/f.out", "// spec: 17.1\nfn main() {}\n"),

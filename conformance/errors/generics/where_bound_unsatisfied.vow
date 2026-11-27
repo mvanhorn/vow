@@ -12,5 +12,5 @@ fn describe[T](s: T) -> Float where T: Shape {
 }
 
 fn main() uses io {
-    print(describe(Sq { side: 1.0 })) // error: E0307
+    print(describe(Sq { side: 1.0 })) // error: E0307 @11-37
 }

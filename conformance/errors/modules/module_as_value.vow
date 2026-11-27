@@ -2,5 +2,5 @@
 import json
 
 fn main() uses io {
-    print(json) // error: E0226
+    print(json) // error: E0226 @11-15
 }

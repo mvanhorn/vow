@@ -7,6 +7,6 @@ enum Val {
 
 fn main() uses io {
     match Val.I(1) {
-        I(v) | S(v) => print(v), // error: E0503
+        I(v) | S(v) => print(v), // error: E0503 @18-19
     }
 }

@@ -5,5 +5,5 @@ fn largest[T: Ord](xs: [T]) -> T? {
 
 fn main() uses io {
     let m: Map[Str, Int] = {}
-    print(largest([m])) // error: E0307
+    print(largest([m])) // error: E0307 @11-23
 }

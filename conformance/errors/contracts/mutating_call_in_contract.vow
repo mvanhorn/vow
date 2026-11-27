@@ -1,6 +1,6 @@
 // spec: 9.3
 fn f(inout xs: [Int]) -> Int
-    ensures xs.push(1) == () // error: E0406
+    ensures xs.push(1) == () // error: E0406 @13-23
 {
     xs.len()
 }

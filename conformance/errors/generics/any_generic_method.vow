@@ -4,6 +4,6 @@ interface Sink {
 }
 
 fn main() uses io {
-    let xs: [any Sink] = [] // error: E0233
+    let xs: [any Sink] = [] // error: E0233 @18-22
     print(xs.len())
 }

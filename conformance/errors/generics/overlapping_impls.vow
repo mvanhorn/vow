@@ -13,7 +13,7 @@ impl[T] Shape for Boxed[T] {
     }
 }
 
-impl Shape for Boxed[Int] { // error: E0232
+impl Shape for Boxed[Int] { // error: E0232 @1-26
     fn area(self) -> Float {
         2.0
     }

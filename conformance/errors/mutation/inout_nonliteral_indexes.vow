@@ -10,6 +10,6 @@ fn main() uses io {
     var xs = [1, 2]
     let i = 0
     let j = 1
-    swap(inout xs[i], inout xs[j]) // error: E0605
+    swap(inout xs[i], inout xs[j]) // error: E0605 @29-34
     print(xs)
 }

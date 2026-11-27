@@ -1,5 +1,5 @@
 // spec: 6.8
-@inline_always // error: E0238
+@inline_always // error: E0238 @2-15
 fn f() -> Int {
     1
 }

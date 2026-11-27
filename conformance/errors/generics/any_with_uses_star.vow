@@ -1,5 +1,5 @@
 // spec: 7.10, 8.6
 fn main() uses io {
-    let xs: [any Iterator] = [] // error: E0233
+    let xs: [any Iterator] = [] // error: E0233 @18-26
     print(xs.len())
 }

@@ -2,7 +2,7 @@
 // A private type cannot be named from another module.
 import shapes
 
-fn area(s: shapes.Square) -> Int { // error: E0807
+fn area(s: shapes.Square) -> Int { // error: E0807 @19-25
     0
 }
 

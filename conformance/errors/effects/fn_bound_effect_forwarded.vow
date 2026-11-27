@@ -11,7 +11,7 @@ fn shout(x: Int) -> Int uses io {
 }
 
 fn quiet() -> Int {
-    apply(shout) // error: E0404
+    apply(shout) // error: E0404 @5-17
 }
 
 fn main() uses io {

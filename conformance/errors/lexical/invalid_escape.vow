@@ -1,4 +1,4 @@
 // spec: 1.8.1
 fn main() uses io {
-    print("bad \q escape") // error: E0105
+    print("bad \q escape") // error: E0105 @16-18
 }

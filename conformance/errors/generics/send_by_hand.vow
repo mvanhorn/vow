@@ -3,6 +3,6 @@ struct Job {
     id: Int,
 }
 
-impl Send for Job {} // error: E0232
+impl Send for Job {} // error: E0232 @1-18
 
 fn main() {}

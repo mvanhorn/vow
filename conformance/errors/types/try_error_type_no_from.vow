@@ -10,7 +10,7 @@ fn parse(s: Str) -> Result[Int, Str] {
 }
 
 fn checked(s: Str) -> Result[Int, AppError] {
-    let n = parse(s)? // error: E0309
+    let n = parse(s)? // error: E0309 @21-22
     Ok(n)
 }
 

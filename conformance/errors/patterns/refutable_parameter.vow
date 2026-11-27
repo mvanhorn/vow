@@ -1,5 +1,5 @@
 // spec: 5.8, 6.3
-fn first(Some(x): Int?) -> Int { // error: E0501
+fn first(Some(x): Int?) -> Int { // error: E0501 @10-17
     x
 }
 

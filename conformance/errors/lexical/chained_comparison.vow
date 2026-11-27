@@ -1,5 +1,5 @@
 // spec: 4.3
 fn main() uses io {
     let x = 5
-    print(0 < x < 10) // error: E0121
+    print(0 < x < 10) // error: E0121 @11-18
 }

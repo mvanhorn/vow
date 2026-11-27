@@ -10,5 +10,5 @@ impl Counter {
 }
 
 fn main() uses io {
-    print(Counter.get()) // error: E0230
+    print(Counter.get()) // error: E0230 @11-24
 }

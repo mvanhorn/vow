@@ -11,7 +11,7 @@ fn use_conn(c: Conn) -> Int {
 
 fn run(c: Conn) uses task {
     task.scope(fn(s) {
-        let _ = s.spawn(fn() => use_conn(c)) // error: E0901
+        let _ = s.spawn(fn() => use_conn(c)) // error: E0901 @25-44
     })
 }
 

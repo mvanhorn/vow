@@ -3,7 +3,7 @@ fn main() uses io {
     let n = 3
     let v = match n {
         0 => "zero",
-        _ => 1, // error: E0301
+        _ => 1, // error: E0301 @14-15
     }
     print(v)
 }

@@ -5,5 +5,5 @@ fn apply[F: fn(Int) -> Int](f: F) -> Int {
 }
 
 fn main() uses io {
-    print(apply(fn(s: Str) => s.len())) // error: E0301
+    print(apply(fn(s: Str) => s.len())) // error: E0301 @17-38
 }

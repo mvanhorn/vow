@@ -4,7 +4,7 @@ struct Bag {}
 
 impl Iterable for Bag {
     type Item = Int
-    type Iter = Iter[Str] // error: E0301
+    type Iter = Iter[Str] // error: E0301 @17-26
     fn iter(self) -> Iter[Str] {
         ["a"].iter()
     }

@@ -1,7 +1,7 @@
 // spec: 5.5
 fn main() uses io {
     match [1, 2, 3] {
-        [.., x, ..] => print(x), // error: E0507
+        [.., x, ..] => print(x), // error: E0507 @17-19
         _ => print("none"),
     }
 }

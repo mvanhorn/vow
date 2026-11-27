@@ -12,6 +12,6 @@ enum Paint {
 fn main() uses io {
     let l: Light = Light.Red
     print(l)
-    let x = Red // error: E0222
+    let x = Red // error: E0222 @13-16
     print(x)
 }

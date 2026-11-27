@@ -4,6 +4,6 @@ fn helper() -> Int {
     1
 }
 
-import helpers // error: E0110
+import helpers // error: E0110 @1-7
 
 fn main() {}

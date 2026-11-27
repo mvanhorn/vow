@@ -4,6 +4,6 @@ interface Same {
 }
 
 fn main() uses io {
-    let xs: [any Same] = [] // error: E0233
+    let xs: [any Same] = [] // error: E0233 @18-22
     print(xs.len())
 }

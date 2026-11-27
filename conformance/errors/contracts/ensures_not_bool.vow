@@ -1,6 +1,6 @@
 // spec: 9.1, 9.2
 fn f(n: Int) -> Int
-    ensures result + 1 // error: E0703
+    ensures result + 1 // error: E0703 @13-23
 {
     n
 }

@@ -10,5 +10,5 @@ fn same[T: Eq](a: T, b: T) -> Bool {
 
 fn main() uses io {
     let j = Job { run: fn() => 1 }
-    print(same(j, j)) // error: E0307
+    print(same(j, j)) // error: E0307 @11-21
 }

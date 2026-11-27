@@ -1,7 +1,7 @@
 // spec: 5.2
 fn main() uses io {
     match 5 {
-        9..=1 => print("never"), // error: E0502
+        9..=1 => print("never"), // error: E0502 @9-14
         _ => print("other"),
     }
 }

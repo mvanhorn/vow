@@ -1,6 +1,6 @@
 // spec: 4.9
 fn main() uses io {
     let n = 3
-    let v = if n > 0 { "pos" } else { 0 } // error: E0301
+    let v = if n > 0 { "pos" } else { 0 } // error: E0301 @39-40
     print(v)
 }

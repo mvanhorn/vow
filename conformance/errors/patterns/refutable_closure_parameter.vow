@@ -1,5 +1,5 @@
 // spec: 5.8, 6.6
 fn main() uses io {
-    let f = fn(Some(x): Int?) => x // error: E0501
+    let f = fn(Some(x): Int?) => x // error: E0501 @16-23
     print(f(Some(1)))
 }
