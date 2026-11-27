@@ -1,0 +1,4 @@
+/target
+/.vow-cache
+*.o
+/bench/out
