@@ -1,0 +1,6 @@
+fn main() uses io {
+    let original = [1, 2, 3]
+    var draft = original
+    draft[0] = 99
+    print(original[0])
+}

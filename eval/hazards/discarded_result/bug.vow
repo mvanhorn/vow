@@ -1,0 +1,5 @@
+fn main() uses io {
+    var name = "  Ada  "
+    name.trim()
+    print("[{name}]")
+}

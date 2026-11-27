@@ -1254,6 +1254,30 @@ impl<'a> Parser<'a> {
                     let span = e.span.to(sp);
                     e = self.mk(ExprKind::Try(Box::new(e)), span);
                 }
+                Tok::Ident(ref kw) if kw == "as" && matches!(self.peek_at(1), Tok::Ident(_)) => {
+                    // `x as Float`: Vow converts with methods.
+                    let as_sp = self.bump().span;
+                    let ty_tok = self.bump();
+                    let tname = match &ty_tok.tok {
+                        Tok::Ident(n) => n.clone(),
+                        _ => String::new(),
+                    };
+                    let whole = as_sp.to(ty_tok.span);
+                    let method = match tname.as_str() {
+                        "Float" | "f64" | "f32" | "float" | "double" => Some("to_float"),
+                        "Int" | "i64" | "i32" | "usize" | "u64" | "int" => Some("to_int"),
+                        "Str" | "String" | "str" => Some("to_str"),
+                        _ => None,
+                    };
+                    let mut d = Diagnostic::error("E0123", whole, "Vow has no `as` casts");
+                    if let Some(m) = method {
+                        let fix_sp = Span::new(e.span.file, e.span.hi, ty_tok.span.hi);
+                        d = d.fix(format!("convert with `.{m}()`"), fix_sp, format!(".{m}()"));
+                    } else {
+                        d = d.help("convert with a method: `.to_float()`, `.to_int()`, `.to_str()`");
+                    }
+                    self.diags.push(d);
+                }
                 Tok::LBrace if is_type_path(&e) && (!self.no_struct || (matches!(self.peek_at(1), Tok::Ident(_)) && *self.peek_at(2) == Tok::Colon)) => {
                     e = self.parse_struct_lit(e)?;
                 }
@@ -1627,11 +1651,20 @@ impl<'a> Parser<'a> {
             toks.push(Token { tok: Tok::Eof, span: eof_span });
         }
         let mut sub = Parser { toks, pos: 0, file: self.file, diags: self.diags, next_id: self.next_id, no_struct: false, errors_here: 0 };
-        let e = sub.parse_expr()?;
+        // Errors inside one interpolation stay local to it, so the rest of the file still parses.
+        let Ok(e) = sub.parse_expr() else {
+            return Ok(sub.mk(ExprKind::Error, eof_span));
+        };
         if !sub.at(&Tok::Eof) {
             let sp = sub.span();
-            sub.diags.push(Diagnostic::error("E0106", sp, "unexpected tokens in string interpolation").help("interpolate one expression: \"{a + b}\""));
-            return Err(());
+            let mut d = Diagnostic::error("E0106", sp, "unexpected tokens in string interpolation");
+            d = if sub.at(&Tok::Colon) {
+                d.help("Vow has no format specifiers: use `{x.fixed(2)}` for decimals, `{x.to_str().pad_left(5, \" \")}` for width")
+            } else {
+                d.help("interpolate one expression: \"{a + b}\"")
+            };
+            sub.diags.push(d);
+            return Ok(sub.mk(ExprKind::Error, sp));
         }
         Ok(e)
     }

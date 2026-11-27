@@ -1,0 +1,9 @@
+// Habits from other languages get a targeted diagnostic.
+fn main() uses io {
+    let s = "abc"
+    let f = s.len() as Float // error: E0123
+    let x = "5".parse_int().unwrap_or(0) // error: E0316
+    print("{x:>5}") // error: E0106
+    let ys = [1].iter() // error: E0316
+    print(f)
+}

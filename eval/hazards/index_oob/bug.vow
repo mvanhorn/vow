@@ -1,0 +1,10 @@
+fn main() uses io {
+    let xs = [1, 2, 3]
+    var i = 0
+    var sum = 0
+    while i <= xs.len() {
+        sum += xs[i]
+        i += 1
+    }
+    print(sum)
+}

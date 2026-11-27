@@ -143,6 +143,21 @@ impl[T] Option[T] {
             None => Err(err),
         }
     }
+
+    // Chain an optional step: `v.get("a").and_then(fn(x) => x.as_int())`.
+    pub fn and_then[U](self, f: fn(T) -> U? uses *) -> U? {
+        match self {
+            Some(x) => f(x),
+            None => None,
+        }
+    }
+
+    pub fn filter(self, keep: fn(T) -> Bool uses *) -> T? {
+        match self {
+            Some(x) => if keep(x) { Some(x) } else { None },
+            None => None,
+        }
+    }
 }
 
 // ---------------------------------------------------------------- Result
@@ -205,6 +220,13 @@ impl[T, E] Result[T, E] {
         match self {
             Ok(x) => Ok(x),
             Err(e) => Err(f(e)),
+        }
+    }
+
+    pub fn and_then[U](self, f: fn(T) -> Result[U, E] uses *) -> Result[U, E] {
+        match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
         }
     }
 }

@@ -1,0 +1,55 @@
+{
+ "absent_value": {
+  "vow": "compile",
+  "go": "silent",
+  "rs": "compile"
+ },
+ "aliasing": {
+  "vow": "prevented",
+  "go": "silent",
+  "rs": "compile"
+ },
+ "bad_parse": {
+  "vow": "compile",
+  "go": "silent",
+  "rs": "compile"
+ },
+ "discarded_result": {
+  "vow": "compile",
+  "go": "silent",
+  "rs": "silent"
+ },
+ "hidden_effect": {
+  "vow": "compile",
+  "go": "silent",
+  "rs": "silent"
+ },
+ "ignored_error": {
+  "vow": "compile",
+  "go": "silent",
+  "rs": "silent"
+ },
+ "index_oob": {
+  "vow": "runtime",
+  "go": "runtime",
+  "rs": "runtime"
+ },
+ "map_order": {
+  "vow": "prevented",
+  "go": "silent",
+  "rs": "silent"
+ },
+ "missing_case": {
+  "vow": "compile",
+  "go": "silent",
+  "rs": "compile"
+ },
+ "overflow": {
+  "vow": "runtime",
+  "go": "silent",
+  "rs": "silent"
+ }
+}
+vow 18 / 20
+go 1 / 20
+rs 9 / 20

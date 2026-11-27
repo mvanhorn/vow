@@ -1,0 +1,11 @@
+fn main() uses io {
+    var m: Map[Str, Int] = {}
+    for w in ["pear", "apple", "fig", "kiwi", "plum", "lime", "date", "nut"] {
+        m[w] = w.len()
+    }
+    var out: [Str] = []
+    for (k, v) in m {
+        out.push(k)
+    }
+    print(out.join(","))
+}
