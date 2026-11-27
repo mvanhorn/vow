@@ -5,6 +5,7 @@
 //! cannot be known is `Ty::Error`, which unifies with everything and is
 //! never reported again, so one mistake gives one diagnostic.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use vow_db::Db;
@@ -140,7 +141,9 @@ pub struct Infer<'a> {
     /// Bindings already reported as unused.
     pub reported_unused: Vec<Span>,
     pub last_call_effects: Effects,
-    pub last_captures: Vec<(String, Ty)>,
+    /// The first capture of each closure checked so far that cannot cross
+    /// tasks, by the closure's span (3.8, 13.8).
+    pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
@@ -195,7 +198,7 @@ impl<'a> Infer<'a> {
             last_call_discardable: false,
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
-            last_captures: Vec::new(),
+            closure_unsendable: HashMap::new(),
             discard_tail: false,
             rec: None,
         }

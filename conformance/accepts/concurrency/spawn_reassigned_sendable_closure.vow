@@ -1,0 +1,24 @@
+// spec: 13.8, 3.8
+// mode: check
+// After a sendable closure replaces one that captured a handle, the
+// variable can be spawned; parentheses around a sendable closure are fine.
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn use_conn(c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn) uses task {
+    var job = fn() => use_conn(c)
+    job = fn() => 0
+    task.scope(fn(s) {
+        let _ = s.spawn(job)
+        let _ = s.spawn((fn() => 1))
+    })
+}
+
+fn main() {}

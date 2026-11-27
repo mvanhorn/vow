@@ -1098,16 +1098,7 @@ impl Infer<'_> {
             return;
         };
         let Some(e) = exprs(&a).next() else { return };
-        let bad = match e.kind() {
-            CLOSURE_EXPR => {
-                let caps = self.last_captures.clone();
-                self.unsendable_capture(&caps)
-            }
-            PATH_EXPR => self
-                .find_local(e.text().trim())
-                .and_then(|at| self.local(at).unsendable.clone()),
-            _ => None,
-        };
+        let bad = self.value_unsendable(&e);
         if let Some((name, ts)) = bad {
             if ts.ends_with(STAR_PARAM) {
                 let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
@@ -1139,16 +1130,7 @@ impl Infer<'_> {
     /// E0407: a returned closure that captures a `uses *` parameter would
     /// outlive the call (8.4).
     pub fn star_escape(&mut self, e: &SyntaxNode) {
-        let bad = match e.kind() {
-            CLOSURE_EXPR => {
-                let caps = self.last_captures.clone();
-                self.unsendable_capture(&caps)
-            }
-            PATH_EXPR => self
-                .find_local(e.text().trim())
-                .and_then(|at| self.local(at).unsendable.clone()),
-            _ => None,
-        };
+        let bad = self.value_unsendable(e);
         if let Some((name, why)) = bad {
             if why.ends_with(STAR_PARAM) {
                 let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {why}, which cannot outlive the call"))
@@ -1156,6 +1138,38 @@ impl Infer<'_> {
                     .note("a `uses *` parameter may only be called or passed on during the call (8.4); give the parameter a function type with explicit effects to return a closure over it");
                 self.err(d);
             }
+        }
+    }
+
+    /// For a value that is a closure capturing something that cannot cross
+    /// tasks, that capture and why (3.8, 13.8). Follows parentheses, block
+    /// tails, `if` and `match` branches and named locals to the closures the
+    /// value can be.
+    pub fn value_unsendable(&self, e: &SyntaxNode) -> Option<(String, String)> {
+        match e.kind() {
+            CLOSURE_EXPR => {
+                let sp = e.trimmed_span();
+                self.closure_unsendable.get(&(sp.start, sp.end)).cloned()
+            }
+            PATH_EXPR => self
+                .find_local(e.text().trim())
+                .and_then(|at| self.local(at).unsendable.clone()),
+            PAREN_EXPR => exprs(e).next().and_then(|x| self.value_unsendable(&x)),
+            BLOCK => crate::stmt::block_tail(e).and_then(|x| self.value_unsendable(&x)),
+            IF_EXPR => e
+                .children()
+                .filter(|c| matches!(c.kind(), BLOCK | IF_EXPR))
+                .find_map(|c| self.value_unsendable(&c)),
+            MATCH_EXPR => e
+                .children()
+                .filter(|c| c.kind() == MATCH_ARM_LIST)
+                .flat_map(|l| l.children_of(MATCH_ARM).collect::<Vec<_>>())
+                .find_map(|arm| {
+                    arm.children()
+                        .last()
+                        .and_then(|x| self.value_unsendable(&x))
+                }),
+            _ => None,
         }
     }
 
@@ -2250,7 +2264,10 @@ impl Infer<'_> {
             })
             .map(|(n, _)| n.clone())
             .collect();
-        self.last_captures = cx.captures.clone();
+        if let Some(bad) = self.unsendable_capture(&cx.captures) {
+            let sp = n.trimmed_span();
+            self.closure_unsendable.insert((sp.start, sp.end), bad);
+        }
         let f = FnTy {
             params: ptys,
             ret,

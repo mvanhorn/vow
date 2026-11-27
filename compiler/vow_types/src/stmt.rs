@@ -184,16 +184,7 @@ impl Infer<'_> {
             let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
             // A closure that captures something not sendable stays so when
             // it is named (3.8).
-            let unsendable = match value.as_ref().map(|v| (v.kind(), v)) {
-                Some((CLOSURE_EXPR, _)) => {
-                    let caps = self.last_captures.clone();
-                    self.unsendable_capture(&caps)
-                }
-                Some((PATH_EXPR, v)) => self
-                    .find_local(v.text().trim())
-                    .and_then(|at| self.local(at).unsendable.clone()),
-                _ => None,
-            };
+            let unsendable = value.as_ref().and_then(|v| self.value_unsendable(v));
             self.bind_pattern(p, &t, mutable, value.is_some());
             if unsendable.is_some() && p.kind() == BIND_PAT {
                 if let Some(sc) = self.scopes.last_mut() {
@@ -298,6 +289,7 @@ impl Infer<'_> {
                         let lt = l.ty.clone();
                         self.rec_use(name.span(), l.span);
                         self.check(value, &lt);
+                        self.assign_unsendable(target, value);
                         if !l.mutable {
                             self.not_mutable(target, &l);
                         }
@@ -323,6 +315,24 @@ impl Infer<'_> {
             }
         } else {
             self.check(value, &tt);
+            self.assign_unsendable(target, value);
+        }
+    }
+
+    /// `x = v` gives `x` what `v` captures: a closure that captures
+    /// something not sendable makes `x` one too, and in straight-line code a
+    /// sendable value replaces what `x` held (13.8).
+    fn assign_unsendable(&mut self, target: &SyntaxNode, value: &SyntaxNode) {
+        if target.kind() != PATH_EXPR {
+            return;
+        }
+        let Some(at) = self.find_local(target.text().trim()) else {
+            return;
+        };
+        match self.value_unsendable(value) {
+            Some(bad) => self.local_mut(at).unsendable = Some(bad),
+            None if self.unconditional() => self.local_mut(at).unsendable = None,
+            None => {}
         }
     }
 

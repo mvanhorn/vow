@@ -1,0 +1,24 @@
+// spec: 13.8, 3.8
+// Assigning a closure to a `var` carries what it captures.
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn use_conn(c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn) uses task {
+    var job = fn() => 0
+    job = fn() => use_conn(c)
+    var later: fn() -> Int
+    later = fn() => use_conn(c)
+    task.scope(fn(s) {
+        let _ = s.spawn(job) // error: E0901 @25-28
+        let _ = s.spawn(later) // error: E0901 @25-30
+    })
+}
+
+fn main() {}

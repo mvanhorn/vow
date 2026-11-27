@@ -1,0 +1,23 @@
+// spec: 13.8, 3.8
+// Parentheses, a block or a branch around the closure do not hide what it
+// captures.
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn use_conn(c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn, flag: Bool) uses task {
+    let job = fn() => use_conn(c)
+    task.scope(fn(s) {
+        let _ = s.spawn((job)) // error: E0901 @25-30
+        let _ = s.spawn((fn() => use_conn(c))) // error: E0901 @25-46
+        let _ = s.spawn(if flag { job } else { fn() => 0 }) // error: E0901 @25-59
+    })
+}
+
+fn main() {}
