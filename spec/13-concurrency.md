@@ -107,7 +107,7 @@ When several tasks of a scope panic, the first panic to be observed is reported.
 
 Values cross between tasks in exactly three places: the closure passed to `spawn` and its captures, values sent over channels, and task results returned through `join`. Each requires `Send` (3.8, 7.7) and is rejected otherwise (E0901), naming the captured variable or field that is not sendable.
 
-A value sent is copied unless the sender does not use it again, in which case it is moved. The two are indistinguishable to the program (3.10). A move never copies the value's elements (3.11); marking its cells shared (3.10) is the only work that grows with its size.
+A value sent is copied unless the sender does not use it again, in which case it is moved. The two are indistinguishable to the program (3.10). A move never copies the value's elements (3.11); marking its cells shared (3.10, 3.12) is the only work that grows with its size, and a copy marks them the same way.
 
 ## 13.9 Park points and scheduling
 

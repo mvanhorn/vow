@@ -5,12 +5,18 @@
 # reason in the eval ledger, and a vector measured under an earlier
 # definition is measured again under the new one.
 #
+# Amended 2026-11-27, still before any measurement, to close loopholes an
+# independent review found: hidden-verified green, matched and controlled
+# hazard sets, a pilot for floor and ceiling effects, pinned toolchains and
+# timing procedures, counted shipped libraries, and frozen step counting.
+# Every change makes a win harder, never easier.
+#
 # SCORECARD.md is generated from these definitions and the latest
 # measurements. Vow must win every vector against both Rust and Go; a tie or
 # a loss is a failing row.
 
 [scorecard]
-version = 1
+version = 2
 frozen = "2026-11-27"
 languages = ["vow", "rust", "go"]
 operating_systems = ["linux", "macos", "windows"]
@@ -18,10 +24,40 @@ operating_systems = ["linux", "macos", "windows"]
 # Toolchains under test, unless a vector says otherwise:
 #   vow:  the release in the commit being scored, `vow build --release`, with
 #         contracts checked (no `--unchecked-contracts`)
-#   rust: latest stable rustc and cargo, `cargo build --release`, default profile
-#   go:   latest stable go, `go build`, default flags
+#   rust: rustc and cargo stable, `cargo build --release`, default profile
+#   go:   go stable, `go build`, default flags
 # Agent vectors use the agent-lang-eval harness with the tools and context of
 # its preregistered headline condition.
+
+[toolchains]
+# Each scoring run pins exact versions before it starts and records them with
+# its results: the Vow commit, the rustc and cargo versions with their host
+# triple, the go version, the C toolchain each one uses, the runner image of
+# every OS (below) and the CPU model. "Stable" means the newest stable release
+# on the day the run's pins are written. Every timed row in one scorecard
+# comes from one run under one set of pins; when any pin changes, every timed
+# row is measured again for all three languages, never for one language alone.
+pinning = "exact versions written before the run and recorded with its results; any pin change re-measures every timed row for all three languages"
+# Runner images are frozen by digest or image version for the run and
+# recorded: GitHub-hosted ubuntu-24.04, macos-15 and windows-2025, with
+# nothing installed beyond the image unless a vector's procedure installs it.
+runner_images = ["ubuntu-24.04", "macos-15", "windows-2025"]
+# Timed rows run on a dedicated machine per OS, with no other jobs, CPU
+# frequency scaling set to a fixed governor where the OS allows it, and the
+# same machine for all three languages.
+machine = "one dedicated machine per OS, shared by all three languages, no concurrent jobs"
+
+[pilot]
+# Before the frozen measurement of any eval_ci or exact vector, a pilot runs
+# the vector's workload on a separate pilot split that is never scored. The
+# workload is revised, re-frozen and recorded in the eval ledger before
+# scoring when the pilot shows a floor or ceiling effect, such as: zero
+# silent-wrong trials for every language, a success rate of 0 or 1 for every
+# language, a baseline (Rust or Go) that catches every hazard or no hazard,
+# or a diagnostic set that every language fixes in every trial. A vector
+# cannot be scored until its pilot passes.
+required = true
+checks = "no vector whose result is at a floor or ceiling for every language, and no hazard or concurrency set that a baseline catches entirely or not at all"
 
 [rules]
 # How a win is decided. Each vector names one of these.
@@ -31,24 +67,33 @@ operating_systems = ["linux", "macos", "windows"]
 #   of Vow's lead over the other language lies wholly on the winning side of
 #   zero. Judged for each of the four models separately; Vow must win for all
 #   four.
-# timed: each measurement is repeated at least 10 times after one warm-up
-#   run; the score is the median. Vow wins when its median beats the other
-#   language's by at least 2% and the two interquartile ranges do not
-#   overlap. Anything closer is a tie.
+# timed: each measurement is one untimed warm-up run followed by exactly 15
+#   timed runs, all three languages interleaved run by run (Vow, Rust, Go,
+#   then again) so drift affects them alike. The score is the median of the
+#   15, and the IQR is their 25th to 75th percentile range (linear
+#   interpolation). Vow wins when its median beats the other language's by
+#   at least 2% and the two interquartile ranges do not overlap. Anything
+#   closer is a tie, and a tie is a loss. Wall time is measured by the
+#   harness with a monotonic clock, from just before it starts the measured
+#   process to just after that process exits; output goes to a pipe the
+#   harness drains, never a terminal. Suite vectors (runtime, peak memory)
+#   take one sample per complete suite run: a suite run runs every benchmark
+#   once, the sample is the geometric mean over the suite, and the median
+#   and IQR are taken over 15 complete suite runs.
 # exact: the metric is a count with no measurement noise. Vow wins when its
 #   count is strictly better.
 # os_dependent: a vector marked os_dependent = true is measured on each of
 #   the three operating systems, and Vow wins the row only when it wins on
 #   all three. Other vectors are measured once, on Linux.
 eval_ci = "95% bootstrap CI of the paired lead excludes zero, for every model"
-timed = "median of >= 10 runs beats by >= 2% with non-overlapping IQRs"
+timed = "median of 15 interleaved runs after a warm-up beats by >= 2% with non-overlapping IQRs; suite vectors sample whole suite runs"
 exact = "strictly better count"
 os_dependent = "must win on linux, macos and windows separately"
 
 [[vector]]
 id = "agent_success"
 name = "Agent success"
-metric = "pass^5: share of tasks an agent solves in all five trials, hidden tests included"
+metric = "pass^5: share of tasks an agent solves in all five trials, where solved means the final state passes the visible and hidden tests with the visible test files unchanged from the task"
 unit = "fraction"
 better = "higher"
 workload = "agent-lang-eval held-out split, change-request, bug-fix and refactor families, four models, k = 5"
@@ -59,7 +104,7 @@ source = "agent-lang-eval results ledger"
 [[vector]]
 id = "silent_wrong"
 name = "Silent-wrong rate"
-metric = "share of trials whose visible tests pass and hidden tests fail"
+metric = "share of all trials whose final state passes the visible tests and fails the hidden tests; the row is reported next to the completion rate (share of trials whose final state passes the visible tests) and also fails when Vow's completion rate is below the other language's, so failing early can never buy a lower silent-wrong rate"
 unit = "fraction"
 better = "lower"
 workload = "agent-lang-eval held-out split, all families, four models, k = 5"
@@ -70,7 +115,7 @@ source = "agent-lang-eval results ledger"
 [[vector]]
 id = "agent_turns"
 name = "Agent turns to green"
-metric = "median assistant turns from the task prompt to the first run with all visible tests passing; a trial that never reaches green counts as the full turn budget, so every trial stays in the pairing"
+metric = "median assistant turns from the task prompt to hidden-verified green: the first test run after which the harness, running the hidden tests on that snapshot, finds visible and hidden tests passing with the visible test files unchanged from the task; a trial that never reaches hidden-verified green counts as the full turn budget, so every trial stays in the pairing"
 unit = "turns"
 better = "lower"
 workload = "agent-lang-eval held-out split, all families, four models, k = 5"
@@ -81,7 +126,7 @@ source = "agent-lang-eval results ledger"
 [[vector]]
 id = "agent_tokens"
 name = "Agent tokens to green"
-metric = "median input plus output tokens from the task prompt to the first green run; a trial that never reaches green counts as the full token budget, so every trial stays in the pairing"
+metric = "median input plus output tokens from the task prompt to hidden-verified green (as for agent_turns); a trial that never reaches it counts as the full token budget, so every trial stays in the pairing"
 unit = "tokens"
 better = "lower"
 workload = "agent-lang-eval held-out split, all families, four models, k = 5"
@@ -95,7 +140,7 @@ name = "Compile-time bug catching"
 metric = "hazards rejected at compile time, out of the hazard suite"
 unit = "hazards"
 better = "higher"
-workload = "the hazard suite: each hazard is a known bug class with one idiomatic program per language that contains it, written before the Vow version; a hazard counts when the default build or check rejects the program"
+workload = "the hazard suite: each hazard is a known bug class, preregistered with its matched bug (the same defect at the same place in each language's idiomatic program) and a clean control (the same program with the bug fixed), all written before the Vow version; a hazard counts for a language only when the default build or check rejects the buggy program with a diagnostic whose location or message identifies the preregistered bug, and the clean control builds, passes its tests and draws no such diagnostic; a port whose control fails is a broken port and counts as not caught"
 win = "exact"
 os_dependent = false
 source = "hazard suite results"
@@ -106,7 +151,7 @@ name = "Diagnostic quality"
 metric = "share of trials in which an agent, shown only the compiler's output and the failing file, produces an edit that compiles and passes the program's tests in one turn"
 unit = "fraction"
 better = "higher"
-workload = "a frozen set of compile-error programs, at least 40 per language, covering type mismatches, missing cases, wrong arguments, unhandled errors, effect or ownership violations and misspelled names; four models, k = 5"
+workload = "a frozen set of at least 40 matched compile-error programs: each is one program ported to all three languages with the same preregistered mistake, which must be a compile error in all three, plus its clean control, which must compile and pass its tests in all three; covering type mismatches, missing cases, wrong arguments, unhandled errors, effect or ownership violations and misspelled names; the bootstrap pairs trials by program, model and trial index; four models, k = 5"
 win = "eval_ci"
 os_dependent = false
 source = "agent-lang-eval results ledger"
@@ -114,7 +159,7 @@ source = "agent-lang-eval results ledger"
 [[vector]]
 id = "fresh_build"
 name = "Fresh build time"
-metric = "wall time of a clean development build and run of the project, caches emptied"
+metric = "wall time, under the timed rule's boundaries, of one command that does a clean development build and runs the project, with dependency sources already downloaded and every cache the toolchain fills on a first build emptied before each run: the cargo target directory, GOCACHE and Vow's build cache; precompiled artifacts shipped in the toolchain's own release stay; no sccache, ccache or other shared build cache"
 unit = "seconds"
 better = "lower"
 workload = "the 10k-line benchmark project, ported to each language; vow run, cargo run (debug), go run"
@@ -125,7 +170,7 @@ source = "bench/ results"
 [[vector]]
 id = "incremental_rebuild"
 name = "One-function rebuild time"
-metric = "wall time to rebuild after changing the body of one function, from save to a runnable binary"
+metric = "wall time, under the timed rule's boundaries, of the build command after changing the body of one function, from its start to a runnable binary, starting from a warm incremental build of the unchanged project; each run alternates between two fixed versions of the function body so every run rebuilds"
 unit = "milliseconds"
 better = "lower"
 workload = "the 10k-line benchmark project; the same function edited in each language, development builds"
@@ -141,16 +186,17 @@ unit = "seconds"
 better = "lower"
 workload = "the benchmark suite: the four ported prototype benchmarks, string building, JSON parsing, HTTP request handling and a concurrent pipeline"
 win = "timed"
-# For the geometric mean, the timed rule compares the geometric means of
-# per-benchmark medians and their interquartile ranges, computed from the
-# same runs.
+# The geometric mean is judged as a suite vector: 15 complete suite runs,
+# each giving one geometric mean; the median and IQR are over those 15. The
+# per-benchmark checks (1.10x Rust, win against Go) use each benchmark's
+# 15 run times from the same suite runs.
 os_dependent = true
 source = "bench/ results"
 
 [[vector]]
 id = "peak_memory"
 name = "Peak memory"
-metric = "geometric mean of peak resident set size across the benchmark suite, release builds"
+metric = "geometric mean of peak resident set size across the benchmark suite, release builds, read from the OS for the whole process tree (getrusage maxrss on Linux and macOS, PeakWorkingSetSize on Windows); judged as a suite vector, from 15 complete suite runs"
 unit = "bytes"
 better = "lower"
 workload = "the runtime benchmark suite"
@@ -166,7 +212,7 @@ source = "bench/ results"
 [[vector]]
 id = "binary_size"
 name = "Binary size"
-metric = "geometric mean of the stripped release executable size across the benchmark suite, statically linked as each toolchain does by default"
+metric = "geometric mean, across the benchmark suite, of the shipped size: the stripped release executable plus every library it needs at run time that the OS base install does not provide (such as a Vow runtime library, Rust's libstd dylib or a C library linked dynamically), each counted at its stripped size; built as each toolchain does by default"
 unit = "bytes"
 better = "lower"
 workload = "the runtime benchmark suite"
@@ -182,10 +228,10 @@ source = "bench/ results"
 [[vector]]
 id = "startup"
 name = "Startup time"
-metric = "wall time from exec to exit of a release-build program that prints one line"
+metric = "wall time from exec to exit of a release-build program that prints one line; one measurement is 100 launches, each timed separately under the timed rule's boundaries, reduced to the median of the 100 per-launch times; the timed rule then takes 15 such measurements"
 unit = "milliseconds"
 better = "lower"
-workload = "hello world, release build, run 100 times per measurement"
+workload = "hello world, release build, launched 100 times per measurement after one untimed launch, from the same directory with the file cache warm"
 win = "timed"
 # Staged gate margin: from the group that first measures this vector, the
 # benchmark gate fails when Vow exceeds the Rust or Go figure by more than
@@ -201,7 +247,7 @@ name = "Concurrency safety"
 metric = "seeded data races and deadlocks reported by the compiler, or by the language's standard test command in every one of 10 runs, out of the concurrency hazard set"
 unit = "bugs"
 better = "higher"
-workload = "a frozen set of concurrent programs, each with one seeded race or deadlock, written per language before the Vow version; tests run with the language's standard test command and its usual race tooling (cargo test, go test -race, vow test)"
+workload = "a frozen set of concurrent programs, each preregistered with one matched seeded race or deadlock (the same defect at the same place in each language) and a clean control, written before the Vow version; tests run with the language's standard test command and its usual race tooling (cargo test, go test -race, vow test); a bug counts only when the report identifies the seeded race or deadlock and the clean control passes all 10 runs with no report"
 win = "exact"
 os_dependent = false
 source = "hazard suite results"
@@ -209,10 +255,10 @@ source = "hazard suite results"
 [[vector]]
 id = "cross_compile"
 name = "Cross-compile setup steps"
-metric = "commands and installs needed, on a fresh machine with only the toolchain installed, before a release binary for each other OS builds and runs there"
+metric = "steps needed, on a fresh machine with only the toolchain installed, before a release binary for each other OS builds and is verified there; a step is one shell command (each command of a chain, script, Makefile or wrapper written for the measurement counts separately, so wrappers never collapse steps), one install or download of a package, SDK, toolchain or target, or one edit of an environment variable or configuration file; tools that ship in the toolchain's own official release archive or installer count as zero steps, and any other tool (a C cross toolchain, zig used as a C compiler, cross, cargo-zigbuild, mingw) counts every step of its installation; the cross-built binary is copied to a runner of its target OS, run there, and must fetch the URL over TLS and print the expected crc32, or the attempt fails and the language loses the row"
 unit = "steps"
 better = "lower"
-workload = "the cross-build program: a small HTTPS client that fetches a URL over TLS and hashes the body through a linked C library (zlib's crc32), written idiomatically per language; built from each OS for the other two following each toolchain's official documentation, so Go needs cgo and a C cross toolchain and Rust needs a C toolchain per target"
+workload = "the cross-build program: a small HTTPS client that fetches a URL over TLS and hashes the body through a linked C library (zlib's crc32), written idiomatically per language; built from each OS for the other two following each toolchain's official documentation, so Go needs cgo and a C cross toolchain and Rust needs a C toolchain per target; fresh machines use the frozen runner images in [toolchains]"
 win = "exact"
 os_dependent = true
 source = "scripted fresh-machine runs in CI"
@@ -220,10 +266,10 @@ source = "scripted fresh-machine runs in CI"
 [[vector]]
 id = "install"
 name = "Install steps"
-metric = "commands and downloads from a clean machine to building and running the cross-build program for the host OS"
+metric = "steps, counted as for cross_compile, from a clean machine to building the cross-build program for the host OS and verifying it fetches the URL over TLS and prints the expected crc32"
 unit = "steps"
 better = "lower"
-workload = "clean CI runner image with no compilers or SDKs added; Vow is installed from its release archive, Rust and Go from their official installers, each following its official instructions; steps that only grant access to the private Vow repository are not counted"
+workload = "the frozen runner images in [toolchains] with no compilers or SDKs added; Vow is installed from its release archive, Rust and Go from their official installers, each following its official instructions; steps that only grant access to the private Vow repository are not counted"
 win = "exact"
 os_dependent = true
 source = "scripted fresh-machine runs in CI"
@@ -231,7 +277,7 @@ source = "scripted fresh-machine runs in CI"
 [[vector]]
 id = "effect_fake"
 name = "Steps to fake an effect in a test"
-metric = "median steps an agent takes to get a passing test of a function that reads a file, the clock and an environment variable under fakes, where a step is one edit to a file or one install; production code may be changed and its edits count"
+metric = "median steps an agent takes to get an accepted test of a function that reads a file, the clock and an environment variable under fakes; steps are counted from the final diff against the starting tree, not from tool calls, so batching edits saves nothing: one step per changed hunk of a zero-context unified diff, one per new file, and one per dependency install; production code may be changed and its edits count; a test is accepted only when hidden checks rerun it with each of the three faked values varied in turn and the function's result follows each change, and the test makes no real effect, which the harness enforces by running it with the real file absent and unreadable, the real clock set to a sentinel date and the real environment variable set to a sentinel value, any of which reaching the result fails the trial; a trial with no accepted test counts as the step budget"
 unit = "steps"
 better = "lower"
 workload = "a frozen function per language with the same behavior, the idiomatic approach each language's documentation recommends; four models, k = 5"

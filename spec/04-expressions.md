@@ -87,7 +87,7 @@ On float types the operators follow IEEE 754 (2.3); `%` is the IEEE remainder wi
 
 `xs[i]` reads element `i` of a list, counting from zero, and panics with `index i out of bounds for length n` when `i` is negative or not below the length. `xs.get(i)` returns `T?` instead.
 
-`xs[a..b]` and `xs[a..=b]` return a list holding that part of `xs`. It is an independent value, but it shares storage with `xs` until either is written, so slicing copies no elements (3.11). The range must lie within `0..=xs.len()` and must not be decreasing, or the expression panics with `slice a..b out of bounds for length n`.
+`xs[a..b]` and `xs[a..=b]` return a list holding that part of `xs`. It is an independent value, but it shares storage with `xs` until either is written, so slicing copies no elements, unless the element type contains a handle, in which case the selected elements are copied (3.11). The range must lie within `0..=xs.len()` and must not be decreasing, or the expression panics with `slice a..b out of bounds for length n`.
 
 `s[a..b]` on a `Str` slices by byte offset (2.5) with the same bounds rule, and additionally panics with `slice a..b is not on a character boundary` when either end splits a scalar value. `s[i]` with a single integer is rejected (E0318) with a fix suggesting `s.char_at(i)` or `s[i..i + 1]`.
 

@@ -1,0 +1,4 @@
+Post { title: "hi", tag: #vow, n: 2 }
+post Post { title: "hi", tag: #vow, n: 2 }
+[#vow, #vow]
+Post { title: "hi", tag: #vow, n: 2 }
