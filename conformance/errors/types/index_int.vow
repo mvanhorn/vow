@@ -1,0 +1,5 @@
+// spec: 4.7
+fn main() uses io {
+    let n = 12
+    print(n[0]) // error: E0318
+}

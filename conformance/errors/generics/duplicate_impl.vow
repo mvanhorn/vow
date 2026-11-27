@@ -1,0 +1,22 @@
+// spec: 7.4
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        1.0
+    }
+}
+
+impl Shape for Sq { // error: E0232
+    fn area(self) -> Float {
+        2.0
+    }
+}
+
+fn main() {}

@@ -1,0 +1,5 @@
+// spec: 4.5
+fn main() uses io {
+    let n = 1
+    print(n == 1.0) // error: E0304
+}

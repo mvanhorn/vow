@@ -1,0 +1,9 @@
+// spec: 11.3
+// Imports come before the other items of a file.
+fn helper() -> Int {
+    1
+}
+
+import helpers // error: E0110
+
+fn main() {}

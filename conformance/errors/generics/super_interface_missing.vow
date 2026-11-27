@@ -1,0 +1,25 @@
+// spec: 7.3
+// `Titled: Named` means every implementer must also implement `Named`.
+interface Named {
+    fn name(self) -> Str
+}
+
+interface Titled: Named {
+    fn title(self) -> Str
+}
+
+struct Job {}
+
+impl Titled for Job { // error: E0307
+    fn title(self) -> Str {
+        "t"
+    }
+}
+
+fn get[T: Titled](x: T) -> Str {
+    x.name()
+}
+
+fn main() uses io {
+    print(get(Job {}))
+}

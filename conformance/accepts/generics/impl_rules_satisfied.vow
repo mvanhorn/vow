@@ -1,0 +1,79 @@
+// spec: 4.8, 6.5, 7.3, 7.4
+// mode: check
+// The twins of errors/names/ambiguous_interface_method,
+// errors/generics/duplicate_method_across_impls, duplicate_impl,
+// overlapping_impls and super_interface_missing.
+interface Named {
+    fn name(self) -> Str
+}
+
+interface Titled: Named {
+    fn title(self) -> Str
+}
+
+interface Labeled {
+    fn name(self) -> Str
+}
+
+struct Dog {
+    age: Int,
+}
+
+impl Named for Dog {
+    fn name(self) -> Str {
+        "dog"
+    }
+}
+
+impl Titled for Dog {
+    fn title(self) -> Str {
+        "sir"
+    }
+}
+
+impl Labeled for Dog {
+    fn name(self) -> Str {
+        "label"
+    }
+}
+
+impl Dog {
+    fn age(self) -> Int {
+        self.age
+    }
+}
+
+impl Dog {
+    fn older(self) -> Dog {
+        Dog { age: self.age + 1 }
+    }
+}
+
+struct Boxed[T] {
+    value: T,
+}
+
+impl Named for Boxed[Int] {
+    fn name(self) -> Str {
+        "int box"
+    }
+}
+
+impl Named for Boxed[Str] {
+    fn name(self) -> Str {
+        "str box"
+    }
+}
+
+fn get[T: Titled](x: T) -> Str {
+    x.name() + x.title()
+}
+
+fn main() uses io {
+    let d = Dog { age: 3 }
+    print(Named.name(d))
+    print(Labeled.name(d))
+    print(get(d))
+    print(d.older().age())
+    print(Boxed { value: 1 }.name() + Boxed { value: "s" }.name())
+}

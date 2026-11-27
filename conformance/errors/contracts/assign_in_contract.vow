@@ -1,0 +1,14 @@
+// spec: 9.3
+// A contract may not assign.
+fn f(inout xs: [Int]) -> Int
+    ensures if xs.is_empty() {
+        xs = [1] // error: E0406
+        true
+    } else {
+        true
+    }
+{
+    xs.len()
+}
+
+fn main() {}

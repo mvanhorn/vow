@@ -1,0 +1,8 @@
+// spec: 9.2
+fn f(n: Int) -> Int
+    ensures result >= n
+{
+    result + n // error: E0701
+}
+
+fn main() {}

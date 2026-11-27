@@ -1,0 +1,21 @@
+// spec: 9.2, 9.3
+// mode: check
+// The twins of errors/contracts/assign_in_contract,
+// mutating_call_in_contract and result_in_body.
+fn f(inout xs: [Int]) -> Int
+    requires xs.len() < 100
+    ensures result == xs.len()
+    ensures xs.map(fn(x) {
+        var y = x
+        y += 1
+        y
+    }).len() == xs.len()
+{
+    let result_count = xs.len()
+    result_count
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    print(f(inout xs))
+}

@@ -1,0 +1,31 @@
+// spec: 5.2, 5.3, 5.6, 5.8
+// mode: check
+// The twins of errors/patterns/empty_range_pattern,
+// empty_exclusive_range_pattern, duplicate_binding,
+// alternatives_differ_in_type, nan_pattern and refutable_closure_parameter.
+enum Val {
+    I(Int),
+    J(Int),
+}
+
+const LIMIT: Float = 1.5
+
+fn main() uses io {
+    match 5 {
+        3..4 => print("three"),
+        5..=5 => print("five"),
+        _ => print("other"),
+    }
+    match (1, 2) {
+        (x, y) => print(x + y),
+    }
+    match Val.I(1) {
+        I(v) | J(v) => print(v),
+    }
+    match 2.0 {
+        LIMIT => print("limit"),
+        _ => print("other"),
+    }
+    let f = fn((a, b): (Int, Int)) => a + b
+    print(f((1, 2)))
+}

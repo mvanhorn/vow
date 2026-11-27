@@ -1,0 +1,7 @@
+// spec: 8.4
+// A closure capturing a `uses *` parameter may not outlive the call.
+fn later(f: fn() uses *) -> fn() {
+    fn() => f() // error: E0407
+}
+
+fn main() {}
