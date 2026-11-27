@@ -1,0 +1,61 @@
+capacity 4
+get a
+del c
+get d
+put b 65
+dump
+put c 96
+get b
+get b
+dump
+get e
+get c
+get d
+get b
+del b
+del f
+get b
+del b
+del a
+dump
+put e 44
+dump
+get c
+put e 46
+dump
+get e
+put c 91
+dump
+put f 63
+put e 68
+put a 28
+put a 39
+put a 12
+put c 2
+del f
+get a
+put a 34
+get c
+put a 51
+del f
+del b
+put f 49
+del d
+put c 43
+get e
+get c
+put f 45
+dump
+del d
+put e 85
+put d 50
+put a 4
+get c
+del c
+put e 1
+put c 14
+dump
+del e
+del e
+put c 52
+get a

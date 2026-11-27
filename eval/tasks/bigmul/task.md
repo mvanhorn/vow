@@ -1,0 +1,2 @@
+# bigmul
+Each non-blank line of standard input is `A OP B` where A and B are integers of up to 300 decimal digits, optionally preceded by `-`, and OP is `+`, `-` or `*`, separated by single spaces. Print the exact result, one line per input line, with no leading zeros, a leading `-` for negative results, and `0` (never `-0`) for zero. Inputs may have leading zeros (e.g. `007`). The standard library's arbitrary-precision types (if any) must not be used: implement the arithmetic yourself.

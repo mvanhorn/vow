@@ -915,3 +915,94 @@ impl[T: Ord] Set[T] {
         self.to_list().sorted()
     }
 }
+
+// A min-heap priority queue. `pop` returns the smallest element.
+// For a max-heap, push negated keys or tuples like `(-priority, item)`.
+//     var h = Heap[(Int, Str)].new()
+//     h.push((3, "c"))
+//     h.pop()  // Some((3, "c"))
+pub struct Heap[T] {
+    items: [T],
+}
+
+impl[T: Ord] Heap[T] {
+    pub fn new() -> Heap[T] {
+        Heap { items: [] }
+    }
+
+    pub fn from_list(xs: [T]) -> Heap[T] {
+        var h = Heap { items: [] }
+        for x in xs {
+            h.push(x)
+        }
+        h
+    }
+
+    pub fn len(self) -> Int {
+        self.items.len()
+    }
+
+    pub fn is_empty(self) -> Bool {
+        self.items.len() == 0
+    }
+
+    // The smallest element without removing it.
+    pub fn peek(self) -> T? {
+        self.items.first()
+    }
+
+    pub fn push(inout self, value: T) {
+        self.items.push(value)
+        var i = self.items.len() - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if self.items[i] < self.items[parent] {
+                let t = self.items[i]
+                self.items[i] = self.items[parent]
+                self.items[parent] = t
+                i = parent
+            } else {
+                break
+            }
+        }
+    }
+
+    // Remove and return the smallest element, or None when empty.
+    pub fn pop(inout self) -> T? {
+        let n = self.items.len()
+        if n == 0 {
+            return None
+        }
+        let top = self.items[0]
+        let last = self.items.pop().unwrap()
+        if n > 1 {
+            self.items[0] = last
+            var i = 0
+            let m = n - 1
+            loop {
+                let l = 2 * i + 1
+                let r = l + 1
+                var smallest = i
+                if l < m && self.items[l] < self.items[smallest] {
+                    smallest = l
+                }
+                if r < m && self.items[r] < self.items[smallest] {
+                    smallest = r
+                }
+                if smallest == i {
+                    break
+                }
+                let t = self.items[i]
+                self.items[i] = self.items[smallest]
+                self.items[smallest] = t
+                i = smallest
+            }
+        }
+        Some(top)
+    }
+
+    // All elements in ascending order (the heap is unchanged).
+    pub fn to_sorted_list(self) -> [T] {
+        self.items.sorted()
+    }
+}

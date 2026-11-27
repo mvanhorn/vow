@@ -425,6 +425,8 @@ List methods: `len push pop insert remove_at clear truncate append reverse rever
 
 Sorting: `sort()` / `sorted()` use the natural order (tuples and structs compare field by field). For a custom order prefer a key: `people.sorted_by_key(fn(p) => (-p.age, p.name))` sorts by age descending, then name. `sort_by` takes a comparator returning a negative, zero or positive Int; `compare(a, b)` gives one for any ordered type.
 
+Priority queue: `Heap[T]` is a min-heap with `new push pop peek len is_empty from_list to_sorted_list`; push `(-priority, item)` tuples for max-first order.
+
 Map methods: `get get_or contains insert remove update keys values entries len is_empty clear`. Set methods: `add remove contains len union intersection difference is_subset any all filter sorted to_list`.
 
 String methods: `len char_count contains starts_with ends_with find split lines words chars bytes code_at trim trim_start trim_end to_upper to_lower replace repeat slice parse_int parse_float strip_prefix strip_suffix pad_left pad_right is_empty is_digit is_alpha is_alnum is_space is_upper is_lower`. Iterating a string (`for c in s`) or `s.chars()` yields one-character strings, and those compare with `<`: `c >= "a" && c <= "z"`. `s[a..b]` slices by byte offset.

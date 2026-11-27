@@ -1,0 +1,15 @@
+capacity 2
+put a 1
+put b 2
+get a
+put c 3
+get b
+dump
+put a 9
+get a
+del c
+del c
+dump
+frob
+get
+put x
