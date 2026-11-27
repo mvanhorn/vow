@@ -83,15 +83,17 @@ Not there yet: concurrency, a package manager, incremental compilation, a debugg
 
 On these tasks all three languages reach full marks, even when the agent may not run its code, so this eval does not separate them on correctness. It does show that an agent that has never seen Vow, working from `vow guide` alone, writes correct Vow on the first build as reliably as it writes Go and Rust, in about a quarter fewer lines.
 
-The languages differ in what happens when the agent gets something wrong. `eval/hazards/` seeds ten common agent mistakes (an enum case added but not handled, an ignored error, a missing map key used as a value, a parse result used unchecked, silent overflow, a "copy" that aliases, a side effect slipped into a helper, a discarded result of `trim`, map-order dependence, and an off-by-one index as a control) into the same small program in each language, builds in release mode, and records how each one surfaces:
+The languages differ in what happens when the agent gets something wrong. `eval/hazards/` seeds ten common agent mistakes (an enum case added but not handled, an ignored error, a missing map key used as a value, a parse result used unchecked, silent overflow, a "copy" that aliases, a side effect slipped into a helper, a discarded result of `trim`, map-order dependence, and an off-by-one index as a control) into the same small program in Vow, Go, Rust, Zig and C, builds in release mode, and records how each one surfaces:
 
-| | Vow | Go | Rust |
-| --- | --- | --- | --- |
-| Rejected at compile time | 6 | 0 | 4 |
-| Impossible by design | 2 | 0 | 0 |
-| Fails loudly at runtime | 2 | 1 | 1 |
-| Runs silently, wrong | 0 | 9 | 5 |
-| Score (2 / 2 / 1 / 0) | 18/20 | 1/20 | 9/20 |
+| | Vow | Go | Rust | Zig | C |
+| --- | --- | --- | --- | --- | --- |
+| Rejected at compile time | 6 | 0 | 4 | 5 | 0 |
+| Impossible by design | 2 | 0 | 0 | 0 | 0 |
+| Fails loudly at runtime | 2 | 1 | 1 | 2 | 0 |
+| Runs silently, wrong | 0 | 9 | 5 | 3 | 10 |
+| Score (2 / 2 / 1 / 0) | 18/20 | 1/20 | 9/20 | 12/20 | 0/20 |
+
+Zig is built with ReleaseSafe, which keeps its overflow and bounds checks (ReleaseFast removes them). C is built with `cc -O2` and no sanitizers.
 
 That suite was written to probe the hazards Vow targets, so read it as a description of the design rather than a neutral benchmark. The cases and the runner are in the repo.
 
@@ -99,16 +101,25 @@ Each round also fed fixes back into Vow (see the merged PRs): missing prelude he
 
 ## Performance
 
-Measured on an M-series Mac (`bench/`, best of three runs, release builds):
+Measured on an M-series Mac with `python3 bench/compare/run.py`: median of 5 trials, wall time including process start, and every trial's output checked against the expected answer. Toolchains: Go 1.26.5, Rust 1.97.1, Zig 0.16.0, Apple clang 21. Timings move by 20 to 40 percent between runs on a laptop, so treat small gaps as ties.
 
-| Benchmark | Vow | Go | Rust |
-| --- | --- | --- | --- |
-| fib(35) | 0.13s | 0.09s | 0.09s |
-| sort 2M ints | 0.12s | 0.39s | 0.08s |
-| 1M map updates with string keys | 0.08s | 0.11s | 0.30s |
-| binary trees, depth 16 x 20 | 0.14s | 0.19s | 0.19s |
+| Run (release build) | Vow | Go | Rust | Zig | C |
+| --- | --- | --- | --- | --- | --- |
+| fib(35) | 50 ms | 44 ms | 35 ms | 36 ms | 39 ms |
+| sort 2M ints | 49 ms | 263 ms | 57 ms | 184 ms | 187 ms |
+| 1M map updates with string keys | 56 ms | 62 ms | 83 ms | 43 ms | 71 ms |
+| binary trees, depth 16 x 20 | 65 ms | 59 ms | 60 ms | 55 ms | 54 ms |
 
-`vow check` on a generated 11,000-line program takes about 120 ms. A full build of a 150-line program (check, C generation, C compile) takes about 0.2s, against 0.7s for `go build` and 0.8s for `rustc` in debug mode. Builds are cached by content hash.
+Vow's sort uses a radix sort for `[Int]`; C uses `qsort` and Zig `std.mem.sort`. C has no standard hash map, so the C words program carries a small hand-written one.
+
+Each build starts from a copy of the source with a fresh comment, so no program-level cache can answer it. Toolchain standard-library caches stay warm, and Vow gets an empty cache every time:
+
+| Build, median of the 4 programs | Vow | Go | Rust | Zig | C |
+| --- | --- | --- | --- | --- | --- |
+| release | 135 ms | 187 ms | 194 ms | 4.1 s | 94 ms |
+| debug | 134 ms | 221 ms | 173 ms | 1.2 s | 116 ms |
+
+Most of a Vow build is the C compiler, so Vow lands just behind plain C and ahead of Go, Rust and Zig. `vow check` on a generated 11,000-line program takes about 120 ms.
 
 ## How it compares
 

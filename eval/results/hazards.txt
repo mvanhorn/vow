@@ -2,54 +2,76 @@
  "absent_value": {
   "vow": "compile",
   "go": "silent",
-  "rs": "compile"
+  "rs": "compile",
+  "zig": "compile",
+  "c": "silent"
  },
  "aliasing": {
   "vow": "prevented",
   "go": "silent",
-  "rs": "compile"
+  "rs": "compile",
+  "zig": "silent",
+  "c": "silent"
  },
  "bad_parse": {
   "vow": "compile",
   "go": "silent",
-  "rs": "compile"
+  "rs": "compile",
+  "zig": "compile",
+  "c": "silent"
  },
  "discarded_result": {
   "vow": "compile",
   "go": "silent",
-  "rs": "silent"
+  "rs": "silent",
+  "zig": "compile",
+  "c": "silent"
  },
  "hidden_effect": {
   "vow": "compile",
   "go": "silent",
-  "rs": "silent"
+  "rs": "silent",
+  "zig": "silent",
+  "c": "silent"
  },
  "ignored_error": {
   "vow": "compile",
   "go": "silent",
-  "rs": "silent"
+  "rs": "silent",
+  "zig": "compile",
+  "c": "silent"
  },
  "index_oob": {
   "vow": "runtime",
   "go": "runtime",
-  "rs": "runtime"
+  "rs": "runtime",
+  "zig": "runtime",
+  "c": "silent"
  },
  "map_order": {
   "vow": "prevented",
   "go": "silent",
-  "rs": "silent"
+  "rs": "silent",
+  "zig": "silent",
+  "c": "silent"
  },
  "missing_case": {
   "vow": "compile",
   "go": "silent",
-  "rs": "compile"
+  "rs": "compile",
+  "zig": "compile",
+  "c": "silent"
  },
  "overflow": {
   "vow": "runtime",
   "go": "silent",
-  "rs": "silent"
+  "rs": "silent",
+  "zig": "runtime",
+  "c": "silent"
  }
 }
 vow 18 / 20
 go 1 / 20
 rs 9 / 20
+zig 12 / 20
+c 0 / 20

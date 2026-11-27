@@ -2,3 +2,4 @@
 /.vow-cache
 *.o
 /bench/out
+bench/compare/out/
