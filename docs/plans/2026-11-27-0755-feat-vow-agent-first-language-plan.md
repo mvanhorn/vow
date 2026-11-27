@@ -12,11 +12,11 @@ deepened: 2026-11-27
 
 ## Goal Capsule
 
-- Objective: Coding agents ship correct software in Vow measurably more often, with fewer wasted turns and fewer silent bugs, than in Rust, Go, Zig, TypeScript or Python, shown by a preregistered multi-model eval whose tasks are authored blind to Vow. Teams can pick Vow over Rust or Go for real projects on Windows, macOS and Linux without missing a capability they need.
+- Objective: Coding agents ship correct software in Vow measurably more often, with fewer wasted turns and fewer silent bugs, than in Rust, Go, Zig, TypeScript or Python, shown by a preregistered multi-model eval whose tasks are authored blind to Vow. Teams can pick Vow over Rust or Go for real projects on Windows, macOS and Linux without missing a capability they need, and Vow measures better than both Rust and Go on every vector of the scorecard (R32), with agents doing the testing.
 - Means: a spec-first rebuild of the compiler as one query-based engine with Vow's own IR, Perceus-style reference counting, Cranelift for development builds and LLVM for release builds (KTD3, KTD4, KTD5), steered from the first week by a standing agent eval (KTD13).
 - Authority: the user's instructions, then this plan's Requirements, then its Key Technical Decisions, then unit Approach text. The prototype (tag `v0-prototype`) is reference material only and never overrides this plan.
 - Execution profile: two private repos (`mvanhorn/vow` and a new `mvanhorn/agent-lang-eval`). Work ships as the PR groups in Implementation Units, run unattended by `ce-work` in order, each group merged by the agent once CI passes on all three operating systems and, from PR5 on, the eval smoke suite shows no drop against the last merged score.
-- Stop conditions: the run ends only when every row of the parity checklist (R31) has linked evidence and every Success Criterion holds with linked evidence, or when a step needs something only the user can give (money, a public release, a credential). Time of day, length of the run, and "good enough" are not stop conditions. A blocked item is worked around or skipped and returned to, never a reason to end the run.
+- Stop conditions: the run ends only when every row of the parity checklist (R31) has linked evidence, Vow wins every scorecard vector (R32), and every Success Criterion holds with linked evidence, or when a step needs something only the user can give (money, a public release, a credential). Time of day, length of the run, and "good enough" are not stop conditions. A blocked item is worked around or skipped and returned to, never a reason to end the run.
 - Who finishes: the agent builds, verifies, merges and reports. The user decides only the items under Open Questions marked as user gates.
 
 ---
@@ -67,7 +67,7 @@ Toolchain
 
 - R16. One self-contained download per OS. Vow builds, runs, tests and cross-compiles for Windows, macOS and Linux with no other compiler, linker or SDK installed.
 - R17. Development builds are fast: a fresh `vow run` of a 10k-line project finishes in under 1 second, and a one-function edit rebuilds in under 150 ms.
-- R18. Release builds are optimized: on the benchmark suite, Vow's runtime is at most 1.25x Rust's.
+- R18. Release builds are optimized: on the benchmark suite, Vow's runtime geometric mean is at or below Rust's, no single benchmark is slower than 1.10x Rust, and Vow is faster than Go on every benchmark.
 - R19. Crashes and contract failures print a Vow-source stack trace on every OS and backend. Release binaries carry debug info that native debuggers understand on all three operating systems; development binaries do on Linux and macOS.
 - R20. One incremental engine serves `vow build`, `vow check`, the language server and `vow query`, so an edit re-checks only what it affects.
 - R21. `vow fmt` reprints from the syntax tree, keeps comments, and is idempotent.
@@ -87,6 +87,7 @@ Quality
 - R29. CI runs the conformance suite, unit tests, leak and sanitizer checks and the backend differential tests on Windows, macOS and Linux for every PR.
 - R30. A program fuzzer generates well-typed Vow programs and fails CI when the two backends disagree.
 - R31. A parity checklist in the repo lists every Rust and Go capability in scope, with a link to the test or eval result that proves Vow has it.
+- R32. A scorecard (`SCORECARD.md`, generated from measurements) compares Vow with Rust and Go on every vector, each with a metric frozen before Vow is measured on it: agent success and silent-wrong rate (the eval), agent turns and tokens to green, compile-time bug catching (the hazard suite), diagnostic quality measured as the rate at which an agent fixes an error from the diagnostic alone, fresh build time, one-function rebuild time, runtime speed, peak memory, binary size, startup time, concurrency safety (races and deadlocks caught by tests), cross-compile setup steps, install steps, and the steps an agent needs to fake an effect in a test. Vow must beat both Rust and Go on every vector; a tie or loss is a failing row.
 
 ### Success Criteria
 
@@ -94,6 +95,7 @@ Quality
 - On the same held-out run, Vow has the fewest silent-wrong results and the fewest regressions of all six languages.
 - Vow needs the fewest turns to first green on median, and its failed-build count is no worse than Rust's.
 - Every row of the parity checklist (R31) links to evidence.
+- Vow beats both Rust and Go on every scorecard vector (R32), on all three operating systems where the vector is OS-dependent.
 - R17 and R18 hold on the benchmark suite on all three operating systems.
 
 The headline metric, frozen with the task list under R6, is pass^5 on the three families above, judged on the held-out split. Public-split scores drive the improvement loop in U30 and are reported as tuning-set results. If Vow does not win, the loop continues and the held-out split is re-run only on a new final version, until it wins or the user stops the run.
@@ -241,6 +243,8 @@ vow/
   bench/                 runtime and build benchmarks
   fuzz/                  program generator and backend differential fuzzing
   PARITY.md              the parity checklist
+  SCORECARD.md           generated Vow vs Rust vs Go scorecard (R32)
+  scorecard/             metric definitions and the generator
 
 agent-lang-eval/
   harness/               runner, agent adapters, containers, metrics
@@ -391,7 +395,7 @@ Waits on: nothing. This group is a separate PR because it lives in a different r
 - Files: `spec/01-lexical.md` through `spec/18-ffi.md` (lexical structure, types, values and ownership, expressions, patterns, functions, generics and interfaces, effects, contracts, errors and panics, modules, packages, concurrency, testing and fakes, standard library contract, diagnostics, formatting, C interop)
 - Approach: start from the prototype guide and plan for the core (KTD14), then specify the new features: interfaces with associated types and default methods, iterators as an interface with no allocation, structured concurrency (KTD8), effect handler tables and fakes (KTD9), packages and effect policy (KTD10), and FFI (KTD11). Each rule gets a stable section number that conformance tests cite.
 - Test expectation: none, because the specification is prose. U6 turns it into tests.
-- Also: commit a dated `PARITY.md` skeleton listing every Rust and Go capability in scope, derived from R10 to R27 and the standard-library areas in R15, with empty evidence links. Later units fill in links; removing a row after this commit needs a recorded reason in the eval ledger.
+- Also: commit a dated `PARITY.md` skeleton listing every Rust and Go capability in scope, derived from R10 to R27 and the standard-library areas in R15, with empty evidence links. Later units fill in links; removing a row after this commit needs a recorded reason in the eval ledger. In the same commit, freeze `scorecard/metrics.toml` with each R32 vector's metric, workload and win rule, before Vow is measured on any of them.
 - Verification: every chapter has at least one conformance test planned against it in U6, a review pass finds no feature in Requirements without a chapter, and `PARITY.md` has a row for every capability in scope.
 
 ### U6. Conformance suite and runner
@@ -593,7 +597,8 @@ Waits on: PR4 (needed before this group can start: the release backend links thr
 - Patterns to follow: prototype `bench/compare/run.py` (tag `v0-prototype`).
 - Test scenarios:
   - The runner fails when a Vow benchmark's output differs from the expected answer.
-  - The gate fails when a Vow release benchmark exceeds 1.25x the Rust time.
+  - The gate fails when Vow's release geometric mean exceeds Rust's, any single benchmark exceeds 1.10x Rust, or any benchmark is slower than Go.
+  - Peak memory, binary size and startup time are recorded for Vow, Rust and Go on every benchmark and feed the scorecard (R32).
   - The gate fails when a fresh build of the 10k-line project exceeds 1 second, and, from PR9, when a one-function edit exceeds 150 ms.
 - Verification: the benchmark job passes on all three operating systems for every gate enabled at this PR.
 
@@ -781,17 +786,17 @@ Waits on: PR10 (needed before this group can start: the eval measures the releas
 ### U30. Full eval, parity checklist and improvement loop
 
 - Goal: prove the Objective, and keep improving Vow until the Success Criteria hold.
-- Requirements: R4, R5, R6, R7, R31
+- Requirements: R4, R5, R6, R7, R31, R32
 - Dependencies: all previous units
 - Files: `PARITY.md`, eval repo `results/v1/`, eval repo `results/v1/README.md`
 - Approach:
   1. Port all remaining frozen tasks to Vow and run the full public split on four models at k=5.
-  2. Fill in the evidence link for every row of the `PARITY.md` skeleton from U5, each linked to a conformance test, benchmark or eval result.
+  2. Fill in the evidence link for every row of the `PARITY.md` skeleton from U5, each linked to a conformance test, benchmark or eval result, and generate `SCORECARD.md` from the latest measurements. Every losing or tied scorecard vector is a failure pattern for step 3.
   3. For each failure pattern the public split shows (a confusing diagnostic, a missing library function, a guide gap, a slow path), open a Vow PR with a conformance test, merge it after CI, and re-run the affected family. Improvement PRs cite only public-split failures.
   4. Repeat until the Success Criteria hold on the public split or the user stops the run, recording each iteration's scores in the ledger as tuning-set results.
   5. Then run the held-out split once, on the final version, and report it separately. Its results decide the Success Criteria and are never used to tune Vow; if they miss, step 3 continues on public-split evidence only.
 - Test expectation: none for this unit's own files. Each improvement PR it opens carries its own tests.
-- Verification: the ledger shows the Success Criteria met on the held-out split under the frozen headline metric, and every `PARITY.md` row has a working link.
+- Verification: the ledger shows the Success Criteria met on the held-out split under the frozen headline metric, and every `PARITY.md` row has a working link, and `SCORECARD.md` shows Vow winning every vector against both Rust and Go.
 
 ---
 
@@ -819,7 +824,7 @@ Waits on: PR10 (needed before this group can start: the eval measures the releas
 
 - Every unit's Verification holds, CI is green on all three operating systems for every merged PR, and `conformance/expected-fail.toml` is empty.
 - The Success Criteria hold on the frozen headline metric, recorded in the eval ledger, or the user has stopped the run.
-- Every `PARITY.md` row links to evidence.
+- Every `PARITY.md` row links to evidence, and every `SCORECARD.md` vector shows Vow beating Rust and Go.
 - Both repos and every artifact remain private.
 - Code from abandoned approaches, spikes and experiments is removed from the final diff; the linking spike in U15 is either promoted to the real implementation or deleted.
 - The prototype is reachable only through the `v0-prototype` tag.
