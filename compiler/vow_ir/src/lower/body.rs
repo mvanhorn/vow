@@ -7,7 +7,7 @@ use vow_hir::items::ItemKind;
 use vow_hir::ItemId;
 use vow_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
 use vow_types::infer::{exprs, ident};
-use vow_types::lower::{adt_def, fn_sig, info, syntax};
+use vow_types::lower::{adt_def, const_ty, fn_sig, info, syntax};
 use vow_types::record::{key, CallRec, TypedBody, ValueRec};
 use vow_types::ty::Ty;
 
@@ -85,7 +85,13 @@ pub fn lower_item(l: &mut Lowerer, fid: FuncId, item: ItemId, sub: Subst) -> Fun
     let mut cx = FnCx::new(l, item, rec, sub, file, offset, text, name.clone());
     cx.f.user = user;
     cx.hidden = !user && matches!(name.as_str(), "assert_eq" | "assert_ne");
-    let ret = cx.vty(&sig.ret);
+    // A constant's body returns its declared type; its signature has none.
+    let ret = if kind == Some(ItemKind::Const) || kind == Some(ItemKind::AssocConst) {
+        let t = const_ty(cx.l.db, item);
+        cx.vty(t)
+    } else {
+        cx.vty(&sig.ret)
+    };
     cx.f.ret = ret;
     cx.ret_local = cx.local(ret, "result");
     // Parameters.
@@ -1356,6 +1362,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
         // A capture of a closure.
         if let Some(env) = self.env {
             if let Some(i) = self.captures.iter().position(|c| *c == decl) {
+                // The capture's type is the environment field's; the type
+                // the caller knows may be unresolved.
+                let env_t = self.f.local_ty(env);
+                let ty = match self.l.p.types.get(env_t) {
+                    Type::Box(inner) => match self.l.p.types.get(*inner) {
+                        Type::Struct { fields, .. } => fields.get(i).map(|f| f.1).unwrap_or(ty),
+                        _ => ty,
+                    },
+                    _ => ty,
+                };
                 return self.tmp(
                     ty,
                     Rvalue::Read(Place {
