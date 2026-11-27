@@ -2215,14 +2215,24 @@ impl<'c, 'a> Cg<'c, 'a> {
         let ex = self.exit_code(ScopeKind::Fn);
         let c = self.expr(inner);
         let ct = self.cty(t);
+        // A boxed (recursive) Option/Result may be shared: copy the payload
+        // out with a retain, then release the box normally.
+        let boxed = self.is_boxed(&it);
+        let drop_q = if boxed { self.release_code(&it, "_q") } else { String::new() };
         if is_opt {
             let none = self.construct_variant(&ret, 0, &[]);
-            let free_box = if self.is_boxed(&it) { "free(_q);" } else { "" };
-            format!("({{ {ict} _q = {c}; if ({a}tag == 0) {{ {free_box}{ex} {rct} _o = {none}; return _o; }} {ct} _x = {a}u.v1.f0; {free_box} _x; }})")
+            let keep = if boxed { self.retain_code(t, "_x") } else { String::new() };
+            format!("({{ {ict} _q = {c}; if ({a}tag == 0) {{ {drop_q}{ex} {rct} _o = {none}; return _o; }} {ct} _x = {a}u.v1.f0; {keep}{drop_q} _x; }})")
         } else {
-            let err = self.construct_variant(&ret, 1, &[format!("{a}u.v1.f0")]);
-            let free_box = if self.is_boxed(&it) { "free(_q);" } else { "" };
-            format!("({{ {ict} _q = {c}; if ({a}tag == 1) {{ {rct} _o = {err}; {free_box}{ex} return _o; }} {ct} _x = {a}u.v0.f0; {free_box} _x; }})")
+            let et = match &it {
+                Ty::Adt(_, args) if args.len() == 2 => args[1].clone(),
+                _ => Ty::Unit,
+            };
+            let ect = self.cty(&et);
+            let keep_e = if boxed { self.retain_code(&et, "_e") } else { String::new() };
+            let err = self.construct_variant(&ret, 1, &["_e".to_string()]);
+            let keep = if boxed { self.retain_code(t, "_x") } else { String::new() };
+            format!("({{ {ict} _q = {c}; if ({a}tag == 1) {{ {ect} _e = {a}u.v1.f0; {keep_e}{drop_q} {rct} _o = {err}; {ex} return _o; }} {ct} _x = {a}u.v0.f0; {keep}{drop_q} _x; }})")
         }
     }
 

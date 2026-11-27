@@ -1,0 +1,51 @@
+// `?` on recursive Option/Result values that are shared must not free them.
+enum Tree {
+    Leaf(Int),
+    Node(Tree?, Tree?),
+}
+
+fn left_val(t: Tree) -> Int? {
+    match t {
+        Node(l, _) => {
+            let inner = l?
+            match inner {
+                Leaf(v) => Some(v),
+                Node(_, _) => None,
+            }
+        }
+        Leaf(v) => Some(v),
+    }
+}
+
+enum Chain {
+    End,
+    Link(Int, Result[Chain, Str]),
+}
+
+fn second(c: Chain) -> Result[Int, Str] {
+    match c {
+        Link(_, rest) => {
+            let r = rest?
+            match r {
+                Link(v, _) => Ok(v),
+                End => Err("too short"),
+            }
+        }
+        End => Err("empty"),
+    }
+}
+
+fn main() uses io {
+    let shared: Tree? = Some(Leaf(7))
+    let t = Node(shared, None)
+    for i in 0..3 {
+        print(left_val(t))
+    }
+    print(shared)
+    let bad: Result[Chain, Str] = Err("broken")
+    let c = Link(1, bad)
+    print(second(c))
+    print(second(c))
+    print(bad)
+    print(second(Link(1, Ok(Link(2, Ok(End))))))
+}

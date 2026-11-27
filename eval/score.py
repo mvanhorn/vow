@@ -3,7 +3,7 @@ import os, subprocess, sys, json, collections
 HERE = os.path.dirname(os.path.abspath(__file__))
 sol, lang = sys.argv[1], sys.argv[2]
 ext = {'vow': 'vow', 'go': 'go', 'rust': 'rs'}[lang]
-tasks = sorted(os.listdir(os.path.join(HERE, 'tasks')))
+tasks = sorted(sys.argv[3].split(',')) if len(sys.argv) > 3 else sorted(os.listdir(os.path.join(HERE, 'tasks')))
 attempts = collections.defaultdict(list)
 log = os.path.join(sol, 'attempts.log')
 if os.path.exists(log):

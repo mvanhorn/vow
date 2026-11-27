@@ -478,7 +478,11 @@ impl<'a> Checker<'a> {
                 let _ = self.check_stmt(cx, s, false, None);
                 continue;
             }
-            let (t, div) = self.check_stmt(cx, s, last, if last { expected } else { None });
+            // An `if`/`match` used as a statement discards its value, so its
+            // branches may have different types.
+            let stmt_unit = matches!(&s.kind, StmtKind::Expr(x) if matches!(x.kind, ExprKind::If { .. } | ExprKind::IfLet { .. } | ExprKind::Match { .. }));
+            let exp = if last { expected } else if stmt_unit { Some(&Ty::Unit) } else { None };
+            let (t, div) = self.check_stmt(cx, s, last, exp);
             if last {
                 ty = t;
             }
@@ -1219,6 +1223,9 @@ impl<'a> Checker<'a> {
                     None => Ty::Unit,
                     Some(el) => {
                         let et = self.check_expr(cx, el, Some(&tt));
+                        if expected.is_some_and(|x| self.resolve(x) == Ty::Unit) && !self.coerce(&et, &tt) {
+                            return Ty::Unit;
+                        }
                         self.join_types(&tt, &et, el.span)
                     }
                 }
@@ -1345,6 +1352,9 @@ impl<'a> Checker<'a> {
                 let tt = self.check_block(cx, then, expected);
                 let hint = if self.resolve(&tt) == Ty::Never { expected.cloned() } else { Some(tt.clone()) };
                 let et = self.check_expr(cx, el, hint.as_ref());
+                if expected.is_some_and(|x| self.resolve(x) == Ty::Unit) && !self.coerce(&et, &tt) {
+                    return Ty::Unit; // statement position: branch values are discarded
+                }
                 self.join_types(&tt, &et, el.span)
             }
         }

@@ -1,0 +1,25 @@
+// `if`/`match` in statement position may have branches of different types.
+fn main() uses io {
+    var xs = [1, 2, 3]
+    var log: [Str] = []
+    for i in 0..4 {
+        if i % 2 == 0 {
+            xs.remove_at(0)
+        } else {
+            log.push("odd {i}")
+        }
+        match i {
+            0 => xs.len(),
+            _ => 0,
+        }
+        if let Some(x) = xs.first() {
+            x + 1
+        } else {
+            log.push("empty")
+        }
+    }
+    print(xs)
+    print(log)
+    let v = if xs.is_empty() { "none" } else { "some" }
+    print(v)
+}

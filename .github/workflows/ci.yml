@@ -18,3 +18,5 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked -- -D clippy::correctness
       - run: cargo run --quiet -- fmt --check tests std examples
+      - if: runner.os == 'macOS'
+        run: scripts/leakcheck.sh
