@@ -17,3 +17,4 @@ jobs:
       - run: cargo build --locked
       - run: cargo test --locked
       - run: cargo clippy --locked -- -D clippy::correctness
+      - run: cargo run --quiet -- fmt --check tests std examples
