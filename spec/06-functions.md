@@ -103,7 +103,7 @@ A program's entry module (11.2) must declare `fn main()`. It takes no parameters
 
 Every module sees the prelude without importing it:
 
-- Types: `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`, `Bool`, `Str`, `List`, `Map`, `Set`, `Option`, `Result`, `Range`, `Never`.
+- Types: `Int`, `Int8`, `Int16`, `Int32`, `Int64`, `UInt8`, `Byte`, `UInt16`, `UInt32`, `UInt64`, `Float`, `Float32`, `Float64`, `Bool`, `Str`, `StrBuilder`, `List`, `Map`, `Set`, `Option`, `Result`, `Range`, `Never`.
 - Variants: `Some`, `None`, `Ok`, `Err`.
 - Interfaces: those of 7.7.
 - Functions: `print(value) uses io`, `eprint(value) uses io` (to standard error), `read_all() -> Str uses io`, `read_lines() -> [Str] uses io`, `panic(message: Str) -> Never`, `todo() -> Never`, `unreachable() -> Never`, `assert(cond: Bool)`, `assert(cond: Bool, message: Str)`, `assert_eq(left, right)`, `assert_ne(left, right)`, `compare(a, b) -> Int` (returns -1, 0 or 1 by the `Ord` order), `min(a, b)`, `max(a, b)`.

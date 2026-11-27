@@ -24,6 +24,8 @@ Float types: `abs`, `sqrt`, `pow`, `powi`, `exp`, `ln`, `log10`, `log2`, `sin`, 
 
 `Str`: `len`, `char_count`, `is_empty`, `contains`, `starts_with`, `ends_with`, `find`, `rfind`, `split`, `split_once`, `lines`, `words`, `chars`, `bytes`, `char_at`, `trim`, `trim_start`, `trim_end`, `strip_prefix`, `strip_suffix`, `to_upper`, `to_lower`, `replace`, `replace_first`, `repeat`, `pad_left`, `pad_right`, `parse_int`, `parse_float`, `parse_bool`, `to_str`, `is_digit`, `is_alpha`, `is_alnum`, `is_space`, `is_upper`, `is_lower`, `compare_ignore_case`, `Str.from_bytes(bytes) -> Result[Str, Utf8Error]`, and `join` on `[Str]`. Case mapping and the `is_*` predicates follow Unicode. `parse_int`, `parse_float` and `parse_bool` return `T?`, accepting the literal syntax of chapter 1 with an optional leading `-` and no surrounding whitespace. `lines()` splits on `\n`, removes a trailing `\r` from each line, and yields no final empty line for text that ends with a newline.
 
+`StrBuilder`: `StrBuilder.new()`, `StrBuilder.with_capacity(bytes)`, `push(value)` (appends the printed form of any `Show` value through its `write_to`, a `Str` raw), `push_str(s: Str)`, `len`, `finish(self) -> Str`. Appends take amortized constant time, and `finish` hands over the buffer without copying it (3.11).
+
 `[T]`: `len`, `is_empty`, `push`, `pop`, `insert`, `remove_at`, `clear`, `truncate`, `append`, `extend`, `reverse`, `reversed`, `get`, `first`, `last`, `contains`, `index_of`, `map`, `filter`, `filter_map`, `flat_map`, `fold`, `each`, `any`, `all`, `find`, `position`, `count`, `enumerate`, `zip`, `take`, `skip`, `windows`, `chunks`, `group_by`, `partition`, `dedup`, `sort`, `sorted`, `sort_by`, `sorted_by`, `sort_by_key`, `sorted_by_key`, `min`, `max`, `min_by_key`, `max_by_key`, `sum`, `product`, `join`, `to_set`, `iter`, `binary_search`, `swap`, `fill`, `List.repeat(value, n)`. Sorting is stable.
 
 `Map[K, V]`: `len`, `is_empty`, `get`, `get_or`, `contains`, `insert`, `remove`, `update(key, default, f)` (sets the key to `f` of its current value, or of `default` when missing), `keys`, `values`, `entries`, `clear`, `map_values`, `filter`, `merge`, `iter`. Iteration is in insertion order (2.9).
@@ -40,7 +42,7 @@ Float types: `abs`, `sqrt`, `pow`, `powi`, `exp`, `ln`, `log10`, `log2`, `sin`, 
 
 ## 15.4 str
 
-Unicode text beyond the prelude methods: `graphemes(s)` (extended grapheme clusters), `normalize(s, form)` (NFC, NFD, NFKC, NFKD), `width(s)` (terminal columns), `StrBuilder` (amortized appends with `push`, `push_str`, `finish`), and byte-level helpers `encode_utf16`, `decode_utf16`. Pure.
+Unicode text beyond the prelude methods: `graphemes(s)` (extended grapheme clusters), `normalize(s, form)` (NFC, NFD, NFKC, NFKD), `width(s)` (terminal columns), and byte-level helpers `encode_utf16`, `decode_utf16`. Pure.
 
 ## 15.5 fmt
 

@@ -4,6 +4,8 @@ Created 2026-11-27. Each row is a capability a team expects from Rust or Go, or 
 
 Spec column: the section of `spec/` that defines the capability.
 
+Parity is the floor. Beating Rust and Go is measured separately, on the vectors frozen in `scorecard/metrics.toml` and reported in `SCORECARD.md`.
+
 ## Concurrency
 
 | Capability | Rust | Go | Spec | Evidence |
@@ -44,6 +46,7 @@ Spec column: the section of `spec/` that defines the capability.
 | Closures | yes | yes | 6.6 | |
 | Memory safety without a garbage collector | ownership | GC | 3.1, 3.9 | |
 | Deterministic resource release | `Drop` | `defer` | 3.7, 3.9 | |
+| Value semantics with no hidden copies or allocations | moves and borrows | escape analysis | 3.11 | |
 | Compile-time constants | `const` | `const` | 6.7 | |
 | Pattern matching with guards, ranges and list patterns | yes | no | 5.1 | |
 
@@ -108,7 +111,7 @@ Spec column: the section of `spec/` that defines the capability.
 | No system C compiler or linker needed | needs linker | yes | 16.12 | |
 | Fast development builds (10k lines under 1 s) | no | yes | 16.12 | |
 | Incremental rebuild of a one-function edit under 150 ms | no | partial | 16.12 | |
-| Optimized release builds within 1.25x of Rust | yes | no | 16.12 | |
+| Release runtime at or below Rust's geometric mean, no benchmark over 1.10x Rust, faster than Go on every benchmark | yes | no | 3.11, 16.12 | |
 | Source stack traces on panic on every OS | yes | yes | 10.5 | |
 | Native debugger support | yes | yes | 16.12 | |
 | Formatter that keeps comments | rustfmt | gofmt | 17.1, 17.4 | |

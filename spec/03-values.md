@@ -19,7 +19,7 @@ fn main() uses io {
 
 There are no references, pointers, lifetimes, borrow annotations or garbage-collector pauses. The only exception to value semantics is handles (3.7), which stand for resources outside the program.
 
-The compiler is free to share storage between values and to copy lazily (3.10), as long as no program can observe sharing except through timing and memory use.
+The compiler is free to share storage between values and to copy lazily (3.10), as long as no program can observe sharing except through timing and memory use. Value semantics never force a copy or an allocation beyond those listed in 3.11.
 
 ## 3.2 Variables
 
@@ -110,8 +110,28 @@ When the program exits normally, every remaining handle is released. When it exi
 
 ## 3.10 Implementation model (non-normative)
 
-The reference implementation represents compound values as pointers to reference-counted heap cells, following Perceus and Lean 4. The compiler inserts reference count operations, infers when a parameter can be borrowed without counting, and reuses a cell in place when its count is one. A write to a shared cell copies it first (copy on write), so `a.push(4)` above copies `a`'s storage once and later pushes do not copy again.
+The reference implementation stores the contents of strings, lists, maps, sets and other collections, the captures of escaping closures, and the recursive fields of recursive enums in reference-counted heap cells, following Perceus and Lean 4. Everything else is stored inline (3.11). The compiler inserts reference count operations, infers when a parameter can be borrowed without counting, and reuses a cell in place when its count is one. A write to a shared cell copies it first (copy on write), so `a.push(4)` above copies `a`'s storage once and later pushes do not copy again.
 
 Reference counts are non-atomic while a value is reachable from one task. When a value is sent to another task without being copied, its cells are marked shared and use atomic counts from then on.
 
 These choices are invisible to programs except through time and memory use. A conforming implementation may use any strategy that preserves the semantics of this chapter.
+
+## 3.11 Cost guarantees
+
+Value semantics describe what a program means, not what it costs. A conforming implementation meets these bounds in release builds, so that idiomatic Vow pays nothing for value semantics that equivalent Rust code would not pay:
+
+- Integers, floats, `Bool`, `()`, and structs, tuples and enums built only from them are stored inline, in registers, on the stack or inside their container. Creating, copying, passing or returning them never allocates.
+- Assigning a value, passing it as an ordinary argument, returning it, storing it in a collection and capturing it in a closure take time independent of its size and never copy a string's or collection's contents. Contents are copied only by the first write to storage that another live value still shares (3.10).
+- An `inout` argument (3.4) and an `inout self` receiver are passed by address. Copy-in, copy-out never copies the value.
+- Writing through a place whose storage is not shared, such as `xs.push(x)`, `s += t`, `xs[i] = v` or `m[k] = v` on a value no other live value shares, updates the storage in place. Appends take amortized constant time.
+- Slicing a list or string (4.7) does not copy its elements. The slice shares the original's storage until one of them is written.
+- Iterator chains over built-in collections (7.9) and calls of generic functions (7.11) allocate nothing and dispatch nothing at run time.
+- A closure passed as an argument that does not outlive the call does not allocate its captures, and a call of a closure whose body is known at compile time is a direct call.
+- A value sent to another task (13.8) or returned through `join` is moved, without copying, when the sender does not use it again.
+- Printing and interpolation (1.8.2, 2.17) write each value's printed form straight into the output or result string, with no intermediate string per value for built-in types, derived `Show` implementations, and implementations that define `write_to` (7.7).
+- Effect operations in a program that installs only default handlers are direct calls (8.9).
+
+Run-time checks the specification requires (integer overflow 4.4, bounds 4.7, contracts 9) remain, but a check the compiler proves can never fail may be removed, since removing it is unobservable.
+
+Note: these bounds are what the release-runtime benchmarks hold Vow to against Rust and Go. A program the guarantees cover that is slower than its Rust equivalent is a compiler bug, not a language cost.
+

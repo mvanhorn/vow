@@ -94,7 +94,7 @@ An implementation must define every associated type (E0234). Associated types ar
 | `Eq` | `fn eq(self, other: Self) -> Bool` | `==`, `!=`, `contains`, map keys |
 | `Ord: Eq` | `fn cmp(self, other: Self) -> Int` (negative, zero or positive) | `<` and friends, `sort`, `min`, `max`, `compare` |
 | `Hash: Eq` | `fn hash(self, inout h: Hasher)` | map keys, set elements |
-| `Show` | `fn show(self) -> Str` | printing, interpolation, `to_str()` |
+| `Show` | `fn show(self) -> Str`, and `fn write_to(self, inout out: StrBuilder)` (default: `out.push_str(self.show())`) | printing, interpolation, `to_str()` |
 | `Default` | `fn default() -> Self` | `Map.get_or_default`, struct update helpers |
 | `From[T]` | `fn from(value: T) -> Self` | `?` error conversion (10.3), `T.into()` |
 | `Add`, `Sub`, `Mul`, `Div`, `Rem` | `fn add(self, other: Self) -> Self` and so on | `+ - * / %` |
@@ -108,6 +108,8 @@ An implementation must define every associated type (E0234). Associated types ar
 | `Arbitrary` | `fn arbitrary(inout g: Gen) -> Self`, `fn shrink(self) -> [Self]` | property tests (14.4) |
 
 `Send` cannot be implemented by hand (E0232); the compiler derives it.
+
+Printing and interpolation call `write_to`, so an implementation that defines `write_to` and builds its text with `out.push(field)` and `out.push_str(text)` prints without allocating an intermediate string (3.11). An implementation that defines only `show` keeps working; `write_to` falls back to it. The built-in and derived implementations define both.
 
 ## 7.8 Structural derivation
 

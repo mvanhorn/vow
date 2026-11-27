@@ -1,6 +1,6 @@
 # Vow
 
-Vow is a statically typed, compiled language for code that agents write, read and change. It aims for Rust-level checking with Go-level compile speed, in a language small enough to learn from one document.
+Vow is a statically typed, compiled language for code that agents write, read and change. The goal is for it to beat both Rust and Go on every measured vector, from agent success and compile-time bug catching to build time, runtime speed and memory, in a language small enough to learn from one document.
 
 This repository is being rebuilt. The first version, a compiler that emitted C, proved the core ideas: value semantics instead of a borrow checker, effects in signatures, contracts on by default, exhaustive `match`, and diagnostics as data. That code is preserved at the tag [`v0-prototype`](https://github.com/mvanhorn/vow/tree/v0-prototype), along with its README results, agent eval and benchmarks.
 
@@ -14,6 +14,7 @@ The rebuild starts from a written specification and a conformance suite, and add
 | Conformance suite | [conformance/](conformance/README.md): tests for every chapter, with a runner |
 | Compiler | `vow --version` only; every other command reports that it is not implemented yet |
 | Parity with Rust and Go | [PARITY.md](PARITY.md): every capability in scope, evidence links still empty |
+| Scorecard against Rust and Go | [scorecard/metrics.toml](scorecard/metrics.toml): 16 vectors, each with a metric, workload and win rule frozen before Vow is measured; [SCORECARD.md](SCORECARD.md) is generated and shows 0 of 16 won so far |
 
 Every conformance test is currently listed in `conformance/expected-fail.toml`. As each part of the compiler lands, its chapters come off that list.
 
@@ -27,6 +28,8 @@ Every conformance test is currently listed in `conformance/expected-fail.toml`. 
 | `conformance/` | the conformance suite and `expected-fail.toml` |
 | `docs/plans/` | design plans |
 | `PARITY.md` | capabilities compared with Rust and Go |
+| `scorecard/` | the scorecard's frozen metric definitions |
+| `SCORECARD.md` | the generated scorecard |
 
 ## Building and testing
 
