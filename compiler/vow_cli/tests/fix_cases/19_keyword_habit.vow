@@ -1,0 +1,10 @@
+fn main() uses io {
+    let xs = [1, 2]
+    for x in xs {
+        if x == 1 {
+            print("one")
+        } elif x == 2 {
+            print("two")
+        }
+    }
+}

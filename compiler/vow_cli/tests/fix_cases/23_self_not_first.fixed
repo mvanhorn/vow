@@ -1,0 +1,13 @@
+struct Counter {
+    n: Int,
+}
+
+impl Counter {
+    fn add(self, by: Int) -> Int {
+        self.n + by
+    }
+}
+
+fn main() uses io {
+    print(Counter { n: 1 }.add(2))
+}

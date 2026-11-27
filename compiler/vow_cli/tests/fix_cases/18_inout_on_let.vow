@@ -1,0 +1,9 @@
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    let n = 1
+    bump(inout n)
+    print(n)
+}

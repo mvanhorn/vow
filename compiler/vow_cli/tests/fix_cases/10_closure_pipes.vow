@@ -1,0 +1,4 @@
+fn main() uses io {
+    let xs = [1, 2, 3].map(|x| x * 2)
+    print(xs)
+}

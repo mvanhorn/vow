@@ -1,0 +1,5 @@
+import fs
+
+fn main() uses io {
+    print(1)
+}

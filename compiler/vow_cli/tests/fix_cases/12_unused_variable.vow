@@ -1,0 +1,4 @@
+fn main() uses io {
+    let unused = 3
+    print(1)
+}

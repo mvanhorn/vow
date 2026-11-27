@@ -1,0 +1,4 @@
+fn main() uses io {
+    let ages = {"ann": 31, "bo": 27}
+    print(ages)
+}

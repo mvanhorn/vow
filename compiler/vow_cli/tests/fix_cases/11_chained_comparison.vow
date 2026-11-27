@@ -1,0 +1,4 @@
+fn main() uses io {
+    let x = 5
+    print(0 < x < 10)
+}

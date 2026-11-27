@@ -1,0 +1,13 @@
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    var count = 0
+    let _spare = 1
+    bump(inout count)
+    count += 1
+    if count > 0 && count < 5 {
+        print("small")
+    }
+}

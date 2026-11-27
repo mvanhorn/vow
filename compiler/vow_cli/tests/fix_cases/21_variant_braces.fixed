@@ -1,0 +1,8 @@
+enum Shape {
+    Circle(Float),
+    Empty,
+}
+
+fn main() uses io {
+    print(Shape.Empty)
+}

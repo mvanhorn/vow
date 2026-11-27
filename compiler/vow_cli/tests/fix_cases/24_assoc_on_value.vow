@@ -1,0 +1,14 @@
+struct Counter {
+    n: Int,
+}
+
+impl Counter {
+    fn zero() -> Counter {
+        Counter { n: 0 }
+    }
+}
+
+fn main() uses io {
+    let c = Counter { n: 1 }
+    print(c.zero())
+}
