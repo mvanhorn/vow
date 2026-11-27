@@ -1,0 +1,10 @@
+error: a exists
+error: no order c
+error: cannot ship b in cancelled
+error: bad line
+error: bad line
+error: cannot deliver c in cancelled
+a delivered
+b cancelled
+c cancelled (refunded)
+total delivered: 1

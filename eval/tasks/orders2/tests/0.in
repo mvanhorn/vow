@@ -1,0 +1,22 @@
+new a
+new b
+pay a
+ship a
+deliver a
+return a
+return a
+new c
+pay c
+hold c
+ship c
+cancel c
+new d
+pay d
+hold d
+release d
+ship d
+new e
+cancel e
+hold b
+zap b
+return

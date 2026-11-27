@@ -1,0 +1,17 @@
+#!/bin/sh
+# usage: compile <vow|go|rust> <source file>
+# Compiles one solution, prints diagnostics, and logs the attempt for scoring.
+# On success the binary is written next to the source as <name>.bin.
+lang="$1"; src="$2"
+[ -f "$src" ] || { echo "no such file: $src"; exit 2; }
+out="${src%.*}.bin"
+case "$lang" in
+  vow)  vow build "$src" -o "$out" 2>&1 ;;
+  go)   go build -o "$out" "$src" 2>&1 ;;
+  rust) rustc --edition 2021 -O -o "$out" "$src" 2>&1 ;;
+  *) echo "unknown language $lang"; exit 2 ;;
+esac
+rc=$?
+log="${EVAL_LOG:-$(dirname "$src")/attempts.log}"
+echo "$(basename "$src") $rc" >> "$log"
+exit $rc

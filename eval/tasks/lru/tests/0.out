@@ -1,0 +1,11 @@
+1
+evict b
+miss
+c a
+9
+deleted c
+miss
+a
+error: bad command
+error: bad command
+error: bad command

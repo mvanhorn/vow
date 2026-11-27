@@ -1,0 +1,66 @@
+error: no order o1
+error: no order o2
+error: no order o1
+error: cannot ship o4 in created
+error: no order o3
+error: cannot pay o4 in cancelled
+error: cannot pay o4 in cancelled
+error: no order o3
+error: cannot pay o4 in cancelled
+error: no order o2
+error: cannot return o4 in cancelled
+error: no order o2
+error: cannot cancel o1 in cancelled
+error: bad line
+error: no order o2
+error: no order o2
+error: no order o2
+error: cannot pay o4 in cancelled
+error: no order o2
+error: cannot pay o1 in cancelled
+error: cannot cancel o1 in cancelled
+error: no order o2
+error: cannot hold o4 in cancelled
+error: cannot return o3 in on_hold
+error: bad line
+error: bad line
+error: cannot deliver o1 in cancelled
+error: cannot release o4 in cancelled
+error: no order o2
+error: no order o2
+error: cannot hold o1 in cancelled
+error: cannot ship o3 in on_hold
+error: cannot ship o3 in on_hold
+error: cannot pay o1 in cancelled
+error: bad line
+error: cannot pay o1 in cancelled
+error: cannot pay o1 in cancelled
+error: cannot release o1 in cancelled
+error: cannot release o4 in cancelled
+error: bad line
+error: o3 exists
+error: no order o2
+error: cannot deliver o4 in cancelled
+error: bad line
+error: cannot return o3 in on_hold
+error: no order o2
+error: cannot deliver o4 in cancelled
+error: cannot release o1 in cancelled
+error: cannot deliver o4 in cancelled
+error: no order o2
+error: bad line
+error: cannot release o1 in cancelled
+error: cannot pay o3 in cancelled
+error: cannot pay o4 in cancelled
+error: cannot pay o1 in cancelled
+error: cannot pay o4 in cancelled
+error: bad line
+error: cannot cancel o1 in cancelled
+error: o2 exists
+o4 cancelled
+o1 cancelled (refunded)
+o3 cancelled (refunded)
+o2 paid
+paid: 1
+cancelled: 3
+refunds: 2

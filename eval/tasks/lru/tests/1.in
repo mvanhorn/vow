@@ -1,0 +1,7 @@
+capacity 1
+get z
+put z 1
+put y 2
+dump
+del y
+dump

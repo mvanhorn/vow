@@ -1,0 +1,16 @@
+{
+  "orders": [
+    {
+      "id": "o0",
+      "customer": "dee",
+      "status": "created",
+      "items": [
+        {
+          "sku": "zz",
+          "qty": 4,
+          "price": 2.5
+        }
+      ]
+    }
+  ]
+}
