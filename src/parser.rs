@@ -1254,7 +1254,7 @@ impl<'a> Parser<'a> {
                     let span = e.span.to(sp);
                     e = self.mk(ExprKind::Try(Box::new(e)), span);
                 }
-                Tok::LBrace if !self.no_struct && is_type_path(&e) => {
+                Tok::LBrace if is_type_path(&e) && (!self.no_struct || (matches!(self.peek_at(1), Tok::Ident(_)) && *self.peek_at(2) == Tok::Colon)) => {
                     e = self.parse_struct_lit(e)?;
                 }
                 _ => break,

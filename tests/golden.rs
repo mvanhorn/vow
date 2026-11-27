@@ -8,6 +8,7 @@
 //!   appear.
 //! Set `VOW_BLESS=1` to rewrite `.out` files.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -102,4 +103,24 @@ fn error_tests() {
     if !failures.is_empty() {
         panic!("{} failing:\n{}", failures.len(), failures.join("\n"));
     }
+}
+
+/// Every ```vow block in docs/guide.md must compile and run cleanly.
+#[test]
+fn guide_examples() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let guide = fs::read_to_string(root.join("docs/guide.md")).unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("guide");
+    fs::create_dir_all(&dir).unwrap();
+    let mut failures = Vec::new();
+    for (i, block) in guide.split("```vow\n").skip(1).enumerate() {
+        let code = block.split("```").next().unwrap();
+        let path = dir.join(format!("example{i}.vow"));
+        fs::write(&path, code).unwrap();
+        let out = vow().arg("run").arg(&path).output().unwrap();
+        if !out.status.success() {
+            failures.push(format!("example {i}:\n{code}\n{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
