@@ -94,7 +94,7 @@ An implementation must define every associated type (E0234). Associated types ar
 | `Eq` | `fn eq(self, other: Self) -> Bool` | `==`, `!=`, `contains`, map keys |
 | `Ord: Eq` | `fn cmp(self, other: Self) -> Int` (negative, zero or positive) | `<` and friends, `sort`, `min`, `max`, `compare` |
 | `Hash: Eq` | `fn hash(self, inout h: Hasher)` | map keys, set elements |
-| `Show` | `fn show(self) -> Str`, and `fn write_to(self, inout out: StrBuilder)` (default: `out.push_str(self.show())`) | printing, interpolation, `to_str()` |
+| `Show` | `fn show(self) -> Str` (default: the text `write_to` produces), and `fn write_to(self, inout out: StrBuilder)` (default: `out.push_str(self.show())`) | printing, interpolation, `to_str()` |
 | `Default` | `fn default() -> Self` | `Map.get_or_default`, struct update helpers |
 | `From[T]` | `fn from(value: T) -> Self` | `?` error conversion (10.3), `T.into()` |
 | `Add`, `Sub`, `Mul`, `Div`, `Rem` | `fn add(self, other: Self) -> Self` and so on | `+ - * / %` |
@@ -109,7 +109,9 @@ An implementation must define every associated type (E0234). Associated types ar
 
 `Send` cannot be implemented by hand (E0232); the compiler derives it.
 
-Printing and interpolation call `write_to`, so an implementation that defines `write_to` and builds its text with `out.push(field)` and `out.push_str(text)` prints without allocating an intermediate string (3.11). An implementation that defines only `show` keeps working; `write_to` falls back to it. The built-in and derived implementations define both.
+An implementation of `Show` defines `show`, `write_to`, or both, and defining neither is rejected (E0217). When both are defined they must produce the same text; the printed form (2.17) used by `print`, interpolation, `to_str()`, `assert_eq` and `vow test` is that text. Printing and interpolation call `write_to`, so an implementation that defines only `write_to` and builds its text with `out.push(field)` and `out.push_str(text)` prints without allocating an intermediate string (3.11). The built-in and derived implementations define both.
+
+`write_to` writes a value's printed form as it appears inside another value, so a `Str` field written with `out.push(field)` is quoted (2.17). The raw form of a top-level `Str` in `print` and interpolation is applied by those callers, not by `write_to`.
 
 ## 7.8 Structural derivation
 

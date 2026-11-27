@@ -37,9 +37,13 @@ operating_systems = ["linux", "macos", "windows"]
 #   overlap. Anything closer is a tie.
 # exact: the metric is a count with no measurement noise. Vow wins when its
 #   count is strictly better.
+# os_dependent: a vector marked os_dependent = true is measured on each of
+#   the three operating systems, and Vow wins the row only when it wins on
+#   all three. Other vectors are measured once, on Linux.
 eval_ci = "95% bootstrap CI of the paired lead excludes zero, for every model"
 timed = "median of >= 10 runs beats by >= 2% with non-overlapping IQRs"
 exact = "strictly better count"
+os_dependent = "must win on linux, macos and windows separately"
 
 [[vector]]
 id = "agent_success"
@@ -66,7 +70,7 @@ source = "agent-lang-eval results ledger"
 [[vector]]
 id = "agent_turns"
 name = "Agent turns to green"
-metric = "median assistant turns from the task prompt to the first run with all visible tests passing, over trials that reach green"
+metric = "median assistant turns from the task prompt to the first run with all visible tests passing; a trial that never reaches green counts as the full turn budget, so every trial stays in the pairing"
 unit = "turns"
 better = "lower"
 workload = "agent-lang-eval held-out split, all families, four models, k = 5"
@@ -77,7 +81,7 @@ source = "agent-lang-eval results ledger"
 [[vector]]
 id = "agent_tokens"
 name = "Agent tokens to green"
-metric = "median input plus output tokens from the task prompt to the first green run, over trials that reach green"
+metric = "median input plus output tokens from the task prompt to the first green run; a trial that never reaches green counts as the full token budget, so every trial stays in the pairing"
 unit = "tokens"
 better = "lower"
 workload = "agent-lang-eval held-out split, all families, four models, k = 5"
@@ -132,11 +136,14 @@ source = "bench/ results"
 [[vector]]
 id = "runtime"
 name = "Runtime speed"
-metric = "geometric mean of release-build run times across the benchmark suite; additionally no single benchmark may be slower than 1.10x Rust or slower than Go"
+metric = "geometric mean, over the benchmark suite, of each benchmark's median release-build run time; the row also fails if any benchmark's median exceeds 1.10x Rust's median, or if Vow does not win that benchmark against Go under the timed rule"
 unit = "seconds"
 better = "lower"
 workload = "the benchmark suite: the four ported prototype benchmarks, string building, JSON parsing, HTTP request handling and a concurrent pipeline"
 win = "timed"
+# For the geometric mean, the timed rule compares the geometric means of
+# per-benchmark medians and their interquartile ranges, computed from the
+# same runs.
 os_dependent = true
 source = "bench/ results"
 
@@ -176,7 +183,7 @@ source = "bench/ results"
 [[vector]]
 id = "concurrency_safety"
 name = "Concurrency safety"
-metric = "seeded data races and deadlocks reported by the compiler or by the language's standard test command, out of the concurrency hazard set"
+metric = "seeded data races and deadlocks reported by the compiler, or by the language's standard test command in every one of 10 runs, out of the concurrency hazard set"
 unit = "bugs"
 better = "higher"
 workload = "a frozen set of concurrent programs, each with one seeded race or deadlock, written per language before the Vow version; tests run with the language's standard test command and its usual race tooling (cargo test, go test -race, vow test)"
@@ -209,10 +216,10 @@ source = "scripted fresh-machine runs in CI"
 [[vector]]
 id = "effect_fake"
 name = "Steps to fake an effect in a test"
-metric = "lines of test-only code, plus production lines changed, needed to run a function that reads a file, the clock and an environment variable under fakes"
-unit = "lines"
+metric = "median steps an agent takes to get a passing test of a function that reads a file, the clock and an environment variable under fakes, where a step is one edit to a file or one install; production code may be changed and its edits count"
+unit = "steps"
 better = "lower"
-workload = "a frozen function per language with the same behavior; the idiomatic approach each language's documentation recommends, counted by an agent that writes the test"
-win = "exact"
+workload = "a frozen function per language with the same behavior, the idiomatic approach each language's documentation recommends; four models, k = 5"
+win = "eval_ci"
 os_dependent = false
 source = "agent-lang-eval results ledger"

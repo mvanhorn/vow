@@ -5,10 +5,6 @@ struct Point {
 }
 
 impl Show for Point {
-    fn show(self) -> Str {
-        "unused"
-    }
-
     fn write_to(self, inout out: StrBuilder) {
         out.push_str("(")
         out.push(self.x)
@@ -33,10 +29,13 @@ fn main() uses io {
     print(p)
     print("at {p}")
     print([p])
+    print(p.to_str())
     print(Name { text: "ada" })
     var b = StrBuilder.new()
     b.push(Name { text: "bo" })
     b.push_str(" ")
     b.push(1.5)
+    b.push_str(" ")
+    b.push("q")
     print(b.finish())
 }

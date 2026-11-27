@@ -121,14 +121,14 @@ These choices are invisible to programs except through time and memory use. A co
 Value semantics describe what a program means, not what it costs. A conforming implementation meets these bounds in release builds, so that idiomatic Vow pays nothing for value semantics that equivalent Rust code would not pay:
 
 - Integers, floats, `Bool`, `()`, and structs, tuples and enums built only from them are stored inline, in registers, on the stack or inside their container. Creating, copying, passing or returning them never allocates.
-- Assigning a value, passing it as an ordinary argument, returning it, storing it in a collection and capturing it in a closure take time independent of its size and never copy a string's or collection's contents. Contents are copied only by the first write to storage that another live value still shares (3.10).
+- Assigning a value, passing it as an ordinary argument, returning it, storing it in a collection and capturing it in a closure never copy a string's or collection's contents, so their cost does not grow with its length. Inline aggregates are copied byte for byte, as in Rust. Contents are copied only by the first write to storage that another live value still shares (3.10).
 - An `inout` argument (3.4) and an `inout self` receiver are passed by address. Copy-in, copy-out never copies the value.
 - Writing through a place whose storage is not shared, such as `xs.push(x)`, `s += t`, `xs[i] = v` or `m[k] = v` on a value no other live value shares, updates the storage in place. Appends take amortized constant time.
 - Slicing a list or string (4.7) does not copy its elements. The slice shares the original's storage until one of them is written.
-- Iterator chains over built-in collections (7.9) and calls of generic functions (7.11) allocate nothing and dispatch nothing at run time.
+- Iterator chains over built-in collections (7.9) and calls of generic functions (7.11) allocate and dispatch no more than the same loop written by hand for the concrete types: `collect` allocates only its result, and only a call through `any I` (7.10) dispatches at run time.
 - A closure passed as an argument that does not outlive the call does not allocate its captures, and a call of a closure whose body is known at compile time is a direct call.
 - A value sent to another task (13.8) or returned through `join` is moved, without copying, when the sender does not use it again.
-- Printing and interpolation (1.8.2, 2.17) write each value's printed form straight into the output or result string, with no intermediate string per value for built-in types, derived `Show` implementations, and implementations that define `write_to` (7.7).
+- Printing and interpolation (1.8.2, 2.17) write each value's printed form straight into the output or result string, with no intermediate string per value for built-in types, derived `Show` implementations, and implementations that define `write_to` (7.7); containers and derived implementations write their elements and fields through the elements' own `write_to`.
 - Effect operations in a program that installs only default handlers are direct calls (8.9).
 
 Run-time checks the specification requires (integer overflow 4.4, bounds 4.7, contracts 9) remain, but a check the compiler proves can never fail may be removed, since removing it is unobservable.
