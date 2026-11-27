@@ -1,0 +1,67 @@
+// cli (spec 15.17): declarative command-line parsing. Pure; programs pass
+// env.args().
+
+pub type Command
+pub type Matches
+
+pub enum CliError {
+    UnknownFlag(Str),
+    // An option given without its value: the option.
+    MissingValue(Str),
+    // A required positional argument that was not given: its name.
+    MissingArgument(Str),
+    UnexpectedArgument(Str),
+    // A value the option does not accept: option, value.
+    InvalidValue(Str, Str),
+    UnknownSubcommand(Str),
+    // --help was given; the field is the generated help text.
+    Help(Str),
+    // --version was given; the field is the version text.
+    Version(Str),
+}
+
+impl CliError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for CliError {}
+
+impl Command {
+    pub fn new(name: Str) -> Command
+    pub fn about(self, text: Str) -> Command
+    pub fn version(self, text: Str) -> Command
+    // A boolean switch, such as "verbose" for --verbose.
+    pub fn flag(self, name: Str, help: Str) -> Command
+    // A switch that takes a value, such as --out file.
+    pub fn option(self, name: Str, help: Str) -> Command
+    // A one-letter alias for the flag or option name, such as "v" for -v.
+    pub fn short(self, name: Str, letter: Str) -> Command
+    pub fn positional(self, name: Str, help: Str) -> Command
+    pub fn subcommand(self, cmd: Command) -> Command
+    pub fn parse(self, args: [Str]) -> Result[Matches, CliError]
+    pub fn help(self) -> Str
+}
+
+impl Matches {
+    pub fn flag(self, name: Str) -> Bool
+    pub fn option(self, name: Str) -> Str?
+    pub fn positional(self, name: Str) -> Str?
+    // Positional arguments after the named ones.
+    pub fn rest(self) -> [Str]
+    // The chosen subcommand's name and matches.
+    pub fn subcommand(self) -> (Str, Matches)?
+}
+
+impl Show for Command {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Command {}
+
+impl Show for Matches {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Matches {}

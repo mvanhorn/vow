@@ -1,0 +1,109 @@
+// http (spec 15.14): HTTP/1.1 client and server, HTTP/2 over TLS. Every
+// function has effect net; the server also task.
+
+import json
+import time
+
+pub enum HttpError {
+    // A URL that does not parse: the URL.
+    InvalidUrl(Str),
+    // Connecting, sending or receiving failed: message.
+    Connect(Str),
+    TimedOut,
+    // More redirects than the limit: the last URL.
+    TooManyRedirects(Str),
+    // A response the client could not read: message.
+    InvalidResponse(Str),
+    // The body is not valid JSON for the requested type.
+    Json(json.JsonError),
+    Cancelled,
+}
+
+impl HttpError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for HttpError {}
+
+pub type Request
+pub type Response
+// Matches method and path patterns such as "/users/{id}".
+pub type Router
+
+pub fn get(url: Str) -> Result[Response, HttpError] uses net
+pub fn post(url: Str, body: Str) -> Result[Response, HttpError] uses net
+pub fn request(req: Request) -> Result[Response, HttpError] uses net
+// Runs each request in its own task inside a scope.
+pub fn serve(addr: Str, handler: fn(Request) -> Response uses *) -> Result[(), HttpError] uses net, task
+
+impl Request {
+    pub fn new(method: Str, url: Str) -> Request
+    pub fn get(url: Str) -> Request
+    pub fn post(url: Str) -> Request
+    pub fn put(url: Str) -> Request
+    pub fn delete(url: Str) -> Request
+    pub fn with_header(self, name: Str, value: Str) -> Request
+    pub fn with_query(self, name: Str, value: Str) -> Request
+    pub fn with_body(self, body: Str) -> Request
+    // Sets the body to json.encode(value) and the JSON content type.
+    pub fn with_json[T](self, value: T) -> Request
+    pub fn with_timeout(self, timeout: time.Duration) -> Request
+    // The redirect limit; 10 by default.
+    pub fn with_max_redirects(self, n: Int) -> Request
+    pub fn method(self) -> Str
+    pub fn url(self) -> Str
+    pub fn path(self) -> Str
+    pub fn query(self, name: Str) -> Str?
+    pub fn header(self, name: Str) -> Str?
+    pub fn headers(self) -> Map[Str, Str]
+    pub fn body(self) -> Str
+    pub fn body_bytes(self) -> [Byte]
+    pub fn json[T](self) -> Result[T, json.JsonError]
+    // A path parameter matched by a Router pattern.
+    pub fn param(self, name: Str) -> Str?
+}
+
+impl Response {
+    pub fn new(status: Int) -> Response
+    pub fn text(status: Int, body: Str) -> Response
+    pub fn json[T](status: Int, value: T) -> Response
+    pub fn with_header(self, name: Str, value: Str) -> Response
+    pub fn with_body(self, body: Str) -> Response
+    pub fn status(self) -> Int
+    pub fn is_success(self) -> Bool
+    pub fn header(self, name: Str) -> Str?
+    pub fn headers(self) -> Map[Str, Str]
+    pub fn body(self) -> Str
+    pub fn body_bytes(self) -> [Byte]
+    pub fn decode_json[T](self) -> Result[T, json.JsonError]
+}
+
+impl Router {
+    pub fn new() -> Router
+    pub fn route(self, method: Str, pattern: Str, handler: fn(Request) -> Response) -> Router
+    pub fn get(self, pattern: Str, handler: fn(Request) -> Response) -> Router
+    pub fn post(self, pattern: Str, handler: fn(Request) -> Response) -> Router
+    // Runs the matching handler, or answers 404 or 405.
+    pub fn handle(self, req: Request) -> Response
+}
+
+impl Show for Request {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Request {}
+
+impl Show for Response {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Response {}
+
+impl Show for Router {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Router {}

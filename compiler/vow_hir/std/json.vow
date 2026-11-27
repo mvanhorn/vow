@@ -1,0 +1,55 @@
+// json (spec 15.6). Pure.
+
+pub enum Json {
+    Null,
+    Bool(Bool),
+    Number(Float),
+    Int(Int),
+    Str(Str),
+    Array([Json]),
+    Object(Map[Str, Json]),
+}
+
+// Each variant names the failure; path fields are JSON paths such as
+// "$.items[3].price".
+pub enum JsonError {
+    // Malformed text: message, line, column.
+    Syntax(Str, Int, Int),
+    // A value of the wrong JSON type: path, expected type.
+    TypeMismatch(Str, Str),
+    // A struct field missing from an object: path, field name.
+    MissingField(Str, Str),
+    // An enum variant name that does not exist: path, name.
+    UnknownVariant(Str, Str),
+    // A number that does not fit the target type: path.
+    OutOfRange(Str),
+}
+
+impl JsonError {
+    pub fn kind(self) -> ErrorKind
+    // The JSON path of the failure, when it has one.
+    pub fn path(self) -> Str?
+}
+
+impl Error for JsonError {}
+
+impl Json {
+    pub fn get(self, key: Str) -> Json?
+    pub fn at(self, index: Int) -> Json?
+    pub fn as_str(self) -> Str?
+    pub fn as_int(self) -> Int?
+    pub fn as_float(self) -> Float?
+    pub fn as_bool(self) -> Bool?
+    pub fn as_array(self) -> [Json]?
+    pub fn as_object(self) -> Map[Str, Json]?
+    pub fn is_null(self) -> Bool
+}
+
+pub fn parse(text: Str) -> Result[Json, JsonError]
+// Compact JSON with no whitespace.
+pub fn stringify(value: Json) -> Str
+// Indented by two spaces.
+pub fn pretty(value: Json) -> Str
+// Typed conversion for any T whose fields are themselves convertible.
+pub fn decode[T](text: Str) -> Result[T, JsonError]
+pub fn encode[T](value: T) -> Str

@@ -1,0 +1,20 @@
+// fmt (spec 15.5): formatting without format strings. Pure.
+
+import time
+
+pub fn fixed(x: Float, digits: Int) -> Str
+pub fn sci(x: Float, digits: Int) -> Str
+// Lowercase digits, no prefix.
+pub fn hex(n: Int) -> Str
+pub fn bin(n: Int) -> Str
+pub fn oct(n: Int) -> Str
+pub fn pad_left(s: Str, width: Int, fill: Str) -> Str
+pub fn pad_right(s: Str, width: Int, fill: Str) -> Str
+pub fn center(s: Str, width: Int, fill: Str) -> Str
+// 1234567 as "1,234,567".
+pub fn thousands(n: Int) -> Str
+// A byte count as "1.5 MiB".
+pub fn bytes_human(n: Int) -> Str
+pub fn duration_human(d: time.Duration) -> Str
+// Rows as an aligned text table.
+pub fn table(rows: [[Str]]) -> Str

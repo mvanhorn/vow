@@ -1,0 +1,1202 @@
+// The prelude (spec 6.10): types, interfaces, functions and the methods of
+// the built-in types (spec 15.2). Every module sees these names without an
+// import.
+
+// Built-in types (spec 2.1).
+pub type Int
+pub type Int8
+pub type Int16
+pub type Int32
+pub type UInt8
+pub type UInt16
+pub type UInt32
+pub type UInt64
+pub type Int64 = Int
+pub type Byte = UInt8
+pub type Float
+pub type Float32
+pub type Float64 = Float
+pub type Bool
+pub type Str
+pub type Never
+pub type StrBuilder
+pub type List[T]
+pub type Map[K, V]
+pub type Set[T]
+pub type Range[T]
+
+// The state a Hash implementation feeds (spec 7.7).
+pub type Hasher
+
+// The generator passed to Arbitrary.arbitrary (spec 14.4). It lives in the
+// prelude because Arbitrary does; the testing module adds helpers.
+pub type Gen
+
+// The lazy iterator every adapter returns (spec 7.9).
+pub type Iter[T]
+
+// An iterator that can look at its next item without consuming it.
+pub type Peekable[T]
+
+pub enum Option[T] {
+    None,
+    Some(T),
+}
+
+pub enum Result[T, E] {
+    Ok(T),
+    Err(E),
+}
+
+// The kind shared by every standard error type (spec 15.1).
+pub enum ErrorKind {
+    NotFound,
+    PermissionDenied,
+    AlreadyExists,
+    InvalidInput,
+    TimedOut,
+    ConnectionRefused,
+    Interrupted,
+    Cancelled,
+    Other,
+}
+
+// Bytes that are not valid UTF-8; the field is the offset of the first bad byte.
+pub enum Utf8Error {
+    InvalidUtf8(Int),
+}
+
+impl Utf8Error {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for Utf8Error {}
+
+// Built-in interfaces (spec 7.7).
+
+pub interface Eq {
+    fn eq(self, other: Self) -> Bool
+}
+
+pub interface Ord: Eq {
+    fn cmp(self, other: Self) -> Int
+}
+
+pub interface Hash: Eq {
+    fn hash(self, inout h: Hasher)
+}
+
+pub interface Show {
+    @default
+    fn show(self) -> Str
+    @default
+    fn write_to(self, inout out: StrBuilder)
+    // The printed form as a value (spec 2.17); never defined by hand.
+    @default
+    fn to_str(self) -> Str
+}
+
+pub interface Default {
+    fn default() -> Self
+}
+
+pub interface From[T] {
+    fn from(value: T) -> Self
+}
+
+pub interface Add {
+    fn add(self, other: Self) -> Self
+}
+
+pub interface Sub {
+    fn sub(self, other: Self) -> Self
+}
+
+pub interface Mul {
+    fn mul(self, other: Self) -> Self
+}
+
+pub interface Div {
+    fn div(self, other: Self) -> Self
+}
+
+pub interface Rem {
+    fn rem(self, other: Self) -> Self
+}
+
+pub interface Neg {
+    fn neg(self) -> Self
+}
+
+pub interface Index[K] {
+    type Output
+    fn index(self, key: K) -> Self.Output
+}
+
+pub interface Send {}
+
+pub interface Error: Show {
+    @default
+    fn message(self) -> Str
+}
+
+pub interface Arbitrary {
+    fn arbitrary(inout g: Gen) -> Self
+    @default
+    fn shrink(self) -> [Self]
+}
+
+pub interface FromIterator[T] {
+    fn from_iter[I](items: I) -> Self where I: Iterator, I.Item == T
+}
+
+pub interface Iterable {
+    type Item
+    type Iter: Iterator where Self.Iter.Item == Self.Item
+    fn iter(self) -> Self.Iter
+}
+
+pub interface Iterator {
+    type Item
+    fn next(inout self) -> Self.Item? uses *
+    @default
+    fn map[U](self, f: fn(Self.Item) -> U uses *) -> Iter[U]
+    @default
+    fn filter(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item]
+    @default
+    fn filter_map[U](self, f: fn(Self.Item) -> U? uses *) -> Iter[U]
+    @default
+    fn flat_map[I](self, f: fn(Self.Item) -> I uses *) -> Iter[I.Item] where I: Iterable
+    @default
+    fn enumerate(self) -> Iter[(Int, Self.Item)]
+    @default
+    fn zip[I](self, other: I) -> Iter[(Self.Item, I.Item)] where I: Iterable
+    @default
+    fn chain[I](self, other: I) -> Iter[Self.Item] where I: Iterable, I.Item == Self.Item
+    @default
+    fn take(self, n: Int) -> Iter[Self.Item]
+    @default
+    fn skip(self, n: Int) -> Iter[Self.Item]
+    @default
+    fn take_while(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item]
+    @default
+    fn skip_while(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item]
+    @default
+    fn step(self, n: Int) -> Iter[Self.Item]
+    @default
+    fn peekable(self) -> Peekable[Self.Item]
+    @default
+    fn collect[C](self) -> C where C: FromIterator[Self.Item]
+    @default
+    fn fold[A](self, init: A, f: fn(A, Self.Item) -> A uses *) -> A
+    @default
+    fn sum(self) -> Self.Item where Self.Item: Add
+    @default
+    fn product(self) -> Self.Item where Self.Item: Mul
+    @default
+    fn count(self) -> Int
+    @default
+    fn min(self) -> Self.Item? where Self.Item: Ord
+    @default
+    fn max(self) -> Self.Item? where Self.Item: Ord
+    @default
+    fn min_by_key[K](self, f: fn(Self.Item) -> K uses *) -> Self.Item? where K: Ord
+    @default
+    fn max_by_key[K](self, f: fn(Self.Item) -> K uses *) -> Self.Item? where K: Ord
+    @default
+    fn any(self, f: fn(Self.Item) -> Bool uses *) -> Bool
+    @default
+    fn all(self, f: fn(Self.Item) -> Bool uses *) -> Bool
+    @default
+    fn find(self, f: fn(Self.Item) -> Bool uses *) -> Self.Item?
+    @default
+    fn position(self, f: fn(Self.Item) -> Bool uses *) -> Int?
+    @default
+    fn last(self) -> Self.Item?
+    @default
+    fn each(self, f: fn(Self.Item) uses *)
+    @default
+    fn join(self, sep: Str) -> Str where Self.Item == Str
+}
+
+impl[T] Iterator for Iter[T] {
+    type Item = T
+    fn next(inout self) -> T?
+}
+
+// Inherent copies of the Iterator defaults, so chains on Iter[T] resolve
+// without going through the interface.
+impl[T] Iter[T] {
+    pub fn map[U](self, f: fn(T) -> U uses *) -> Iter[U]
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> Iter[T]
+    pub fn filter_map[U](self, f: fn(T) -> U? uses *) -> Iter[U]
+    pub fn flat_map[I](self, f: fn(T) -> I uses *) -> Iter[I.Item] where I: Iterable
+    pub fn enumerate(self) -> Iter[(Int, T)]
+    pub fn zip[I](self, other: I) -> Iter[(T, I.Item)] where I: Iterable
+    pub fn chain[I](self, other: I) -> Iter[T] where I: Iterable, I.Item == T
+    pub fn take(self, n: Int) -> Iter[T]
+    pub fn skip(self, n: Int) -> Iter[T]
+    pub fn take_while(self, f: fn(T) -> Bool uses *) -> Iter[T]
+    pub fn skip_while(self, f: fn(T) -> Bool uses *) -> Iter[T]
+    pub fn step(self, n: Int) -> Iter[T]
+    pub fn peekable(self) -> Peekable[T]
+    pub fn collect[C](self) -> C where C: FromIterator[T]
+    pub fn fold[A](self, init: A, f: fn(A, T) -> A uses *) -> A
+    pub fn sum(self) -> T where T: Add
+    pub fn product(self) -> T where T: Mul
+    pub fn count(self) -> Int
+    pub fn min(self) -> T? where T: Ord
+    pub fn max(self) -> T? where T: Ord
+    pub fn min_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
+    pub fn max_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
+    pub fn any(self, f: fn(T) -> Bool uses *) -> Bool
+    pub fn all(self, f: fn(T) -> Bool uses *) -> Bool
+    pub fn find(self, f: fn(T) -> Bool uses *) -> T?
+    pub fn position(self, f: fn(T) -> Bool uses *) -> Int?
+    pub fn last(self) -> T?
+    pub fn each(self, f: fn(T) uses *)
+    pub fn join(self, sep: Str) -> Str where T == Str
+}
+
+impl[T] Iterable for Iter[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+
+impl[T] Iterator for Peekable[T] {
+    type Item = T
+    fn next(inout self) -> T?
+}
+
+impl[T] Peekable[T] {
+    pub fn peek(inout self) -> T?
+}
+
+// Prelude functions (spec 6.10).
+
+pub fn print[T: Show](value: T) uses io
+pub fn eprint[T: Show](value: T) uses io
+pub fn read_all() -> Str uses io
+pub fn read_lines() -> [Str] uses io
+pub fn panic(message: Str) -> Never
+pub fn todo() -> Never
+pub fn unreachable() -> Never
+// The checker also accepts assert(cond, message: Str) (spec 10.6).
+pub fn assert(cond: Bool)
+pub fn assert_eq[T: Eq + Show](left: T, right: T)
+pub fn assert_ne[T: Eq + Show](left: T, right: T)
+pub fn compare[T: Ord](a: T, b: T) -> Int
+pub fn min[T: Ord](a: T, b: T) -> T
+pub fn max[T: Ord](a: T, b: T) -> T
+
+// Methods of every integer type; Self is the receiver's type (spec 2.2, 4.4).
+impl Int {
+    pub const MIN: Self
+    pub const MAX: Self
+    pub fn abs(self) -> Self
+    pub fn pow(self, exp: Int) -> Self
+    pub fn min(self, other: Self) -> Self
+    pub fn max(self, other: Self) -> Self
+    pub fn clamp(self, lo: Self, hi: Self) -> Self
+    pub fn sign(self) -> Self
+    pub fn to_str(self) -> Str
+    pub fn to_float(self) -> Float
+    pub fn to_float32(self) -> Float32
+    pub fn to_int(self) -> Int
+    pub fn try_to_int(self) -> Int?
+    pub fn wrap_to_int(self) -> Int
+    pub fn to_int8(self) -> Int8
+    pub fn try_to_int8(self) -> Int8?
+    pub fn wrap_to_int8(self) -> Int8
+    pub fn to_int16(self) -> Int16
+    pub fn try_to_int16(self) -> Int16?
+    pub fn wrap_to_int16(self) -> Int16
+    pub fn to_int32(self) -> Int32
+    pub fn try_to_int32(self) -> Int32?
+    pub fn wrap_to_int32(self) -> Int32
+    pub fn to_int64(self) -> Int64
+    pub fn try_to_int64(self) -> Int64?
+    pub fn wrap_to_int64(self) -> Int64
+    pub fn to_uint8(self) -> UInt8
+    pub fn try_to_uint8(self) -> UInt8?
+    pub fn wrap_to_uint8(self) -> UInt8
+    pub fn to_uint16(self) -> UInt16
+    pub fn try_to_uint16(self) -> UInt16?
+    pub fn wrap_to_uint16(self) -> UInt16
+    pub fn to_uint32(self) -> UInt32
+    pub fn try_to_uint32(self) -> UInt32?
+    pub fn wrap_to_uint32(self) -> UInt32
+    pub fn to_uint64(self) -> UInt64
+    pub fn try_to_uint64(self) -> UInt64?
+    pub fn wrap_to_uint64(self) -> UInt64
+    pub fn wrapping_add(self, other: Self) -> Self
+    pub fn wrapping_sub(self, other: Self) -> Self
+    pub fn wrapping_mul(self, other: Self) -> Self
+    pub fn wrapping_div(self, other: Self) -> Self
+    pub fn wrapping_rem(self, other: Self) -> Self
+    pub fn wrapping_shl(self, n: Int) -> Self
+    pub fn wrapping_shr(self, n: Int) -> Self
+    pub fn wrapping_neg(self) -> Self
+    pub fn checked_add(self, other: Self) -> Self?
+    pub fn checked_sub(self, other: Self) -> Self?
+    pub fn checked_mul(self, other: Self) -> Self?
+    pub fn checked_div(self, other: Self) -> Self?
+    pub fn checked_rem(self, other: Self) -> Self?
+    pub fn checked_shl(self, n: Int) -> Self?
+    pub fn checked_shr(self, n: Int) -> Self?
+    pub fn checked_neg(self) -> Self?
+    pub fn saturating_add(self, other: Self) -> Self
+    pub fn saturating_sub(self, other: Self) -> Self
+    pub fn saturating_mul(self, other: Self) -> Self
+    pub fn saturating_div(self, other: Self) -> Self
+    pub fn saturating_rem(self, other: Self) -> Self
+    pub fn saturating_shl(self, n: Int) -> Self
+    pub fn saturating_shr(self, n: Int) -> Self
+    pub fn saturating_neg(self) -> Self
+    pub fn count_ones(self) -> Int
+    pub fn leading_zeros(self) -> Int
+    pub fn trailing_zeros(self) -> Int
+    pub fn is_even(self) -> Bool
+    pub fn is_odd(self) -> Bool
+}
+
+// Methods of both float types; Self is the receiver's type (spec 2.3, 15.2).
+impl Float {
+    pub const PI: Self
+    pub const E: Self
+    pub const INFINITY: Self
+    pub const NEG_INFINITY: Self
+    pub const NAN: Self
+    pub const EPSILON: Self
+    pub const MIN: Self
+    pub const MAX: Self
+    pub fn abs(self) -> Self
+    pub fn sqrt(self) -> Self
+    pub fn exp(self) -> Self
+    pub fn ln(self) -> Self
+    pub fn log10(self) -> Self
+    pub fn log2(self) -> Self
+    pub fn sin(self) -> Self
+    pub fn cos(self) -> Self
+    pub fn tan(self) -> Self
+    pub fn asin(self) -> Self
+    pub fn acos(self) -> Self
+    pub fn atan(self) -> Self
+    pub fn floor(self) -> Self
+    pub fn ceil(self) -> Self
+    pub fn round(self) -> Self
+    pub fn trunc(self) -> Self
+    pub fn pow(self, exp: Self) -> Self
+    pub fn powi(self, exp: Int) -> Self
+    pub fn atan2(self, other: Self) -> Self
+    pub fn min(self, other: Self) -> Self
+    pub fn max(self, other: Self) -> Self
+    pub fn clamp(self, lo: Self, hi: Self) -> Self
+    pub fn is_nan(self) -> Bool
+    pub fn is_finite(self) -> Bool
+    pub fn is_infinite(self) -> Bool
+    pub fn fixed(self, digits: Int) -> Str
+    pub fn to_str(self) -> Str
+    pub fn to_int(self) -> Int
+    pub fn try_to_int(self) -> Int?
+    pub fn to_float(self) -> Float
+    pub fn to_float32(self) -> Float32
+}
+
+impl Bool {
+    pub fn to_str(self) -> Str
+}
+
+impl Str {
+    pub fn from_bytes(bytes: [Byte]) -> Result[Str, Utf8Error]
+    pub fn len(self) -> Int
+    pub fn char_count(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn contains(self, needle: Str) -> Bool
+    pub fn starts_with(self, prefix: Str) -> Bool
+    pub fn ends_with(self, suffix: Str) -> Bool
+    pub fn find(self, needle: Str) -> Int?
+    pub fn rfind(self, needle: Str) -> Int?
+    pub fn split(self, sep: Str) -> [Str]
+    pub fn split_once(self, sep: Str) -> (Str, Str)?
+    pub fn lines(self) -> [Str]
+    pub fn words(self) -> [Str]
+    pub fn chars(self) -> [Str]
+    pub fn bytes(self) -> [Byte]
+    // The scalar value at scalar index `index`, as a one-scalar Str.
+    pub fn char_at(self, index: Int) -> Str?
+    pub fn trim(self) -> Str
+    pub fn trim_start(self) -> Str
+    pub fn trim_end(self) -> Str
+    pub fn strip_prefix(self, prefix: Str) -> Str?
+    pub fn strip_suffix(self, suffix: Str) -> Str?
+    pub fn to_upper(self) -> Str
+    pub fn to_lower(self) -> Str
+    pub fn replace(self, from: Str, to: Str) -> Str
+    pub fn replace_first(self, from: Str, to: Str) -> Str
+    pub fn repeat(self, n: Int) -> Str
+    pub fn pad_left(self, width: Int, fill: Str) -> Str
+    pub fn pad_right(self, width: Int, fill: Str) -> Str
+    pub fn parse_int(self) -> Int?
+    pub fn parse_float(self) -> Float?
+    pub fn parse_bool(self) -> Bool?
+    pub fn to_str(self) -> Str
+    pub fn is_digit(self) -> Bool
+    pub fn is_alpha(self) -> Bool
+    pub fn is_alnum(self) -> Bool
+    pub fn is_space(self) -> Bool
+    pub fn is_upper(self) -> Bool
+    pub fn is_lower(self) -> Bool
+    pub fn compare_ignore_case(self, other: Str) -> Int
+    pub fn iter(self) -> Iter[Str]
+}
+
+impl StrBuilder {
+    pub fn new() -> StrBuilder
+    pub fn with_capacity(bytes: Int) -> StrBuilder
+    // Appends the printed form of value as it appears inside another value.
+    pub fn push[T: Show](inout self, value: T)
+    pub fn push_str(inout self, s: Str)
+    pub fn len(self) -> Int
+    pub fn finish(self) -> Str
+}
+
+impl Hasher {
+    pub fn write[T: Hash](inout self, value: T)
+    pub fn write_bytes(inout self, bytes: [Byte])
+    pub fn finish(self) -> UInt64
+}
+
+impl Gen {
+    // The size bound for generated collections and numbers.
+    pub fn size(self) -> Int
+    pub fn int(inout self, range: Range[Int]) -> Int
+    pub fn float(inout self) -> Float
+    pub fn bool(inout self) -> Bool
+    pub fn choice[T](inout self, items: [T]) -> T
+    pub fn value[T: Arbitrary](inout self) -> T
+}
+
+impl[T] List[T] {
+    pub fn repeat(value: T, n: Int) -> [T]
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn push(inout self, value: T)
+    pub fn pop(inout self) -> T?
+    pub fn insert(inout self, index: Int, value: T)
+    pub fn remove_at(inout self, index: Int) -> T
+    pub fn clear(inout self)
+    pub fn truncate(inout self, len: Int)
+    pub fn append(inout self, other: [T])
+    pub fn extend[I](inout self, items: I) where I: Iterable, I.Item == T
+    pub fn reverse(inout self)
+    pub fn reversed(self) -> [T]
+    pub fn get(self, index: Int) -> T?
+    pub fn first(self) -> T?
+    pub fn last(self) -> T?
+    pub fn contains(self, value: T) -> Bool where T: Eq
+    pub fn index_of(self, value: T) -> Int? where T: Eq
+    pub fn map[U](self, f: fn(T) -> U uses *) -> [U]
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> [T]
+    pub fn filter_map[U](self, f: fn(T) -> U? uses *) -> [U]
+    pub fn flat_map[U](self, f: fn(T) -> [U] uses *) -> [U]
+    pub fn fold[A](self, init: A, f: fn(A, T) -> A uses *) -> A
+    pub fn each(self, f: fn(T) uses *)
+    pub fn any(self, f: fn(T) -> Bool uses *) -> Bool
+    pub fn all(self, f: fn(T) -> Bool uses *) -> Bool
+    pub fn find(self, f: fn(T) -> Bool uses *) -> T?
+    pub fn position(self, f: fn(T) -> Bool uses *) -> Int?
+    pub fn count(self, f: fn(T) -> Bool uses *) -> Int
+    pub fn enumerate(self) -> [(Int, T)]
+    pub fn zip[U](self, other: [U]) -> [(T, U)]
+    pub fn take(self, n: Int) -> [T]
+    pub fn skip(self, n: Int) -> [T]
+    pub fn windows(self, size: Int) -> [[T]]
+    pub fn chunks(self, size: Int) -> [[T]]
+    pub fn group_by[K](self, f: fn(T) -> K uses *) -> Map[K, [T]] where K: Eq + Hash
+    pub fn partition(self, f: fn(T) -> Bool uses *) -> ([T], [T])
+    // Removes consecutive equal elements.
+    pub fn dedup(self) -> [T] where T: Eq
+    pub fn sort(inout self) where T: Ord
+    pub fn sorted(self) -> [T] where T: Ord
+    pub fn sort_by(inout self, f: fn(T, T) -> Int uses *)
+    pub fn sorted_by(self, f: fn(T, T) -> Int uses *) -> [T]
+    pub fn sort_by_key[K](inout self, f: fn(T) -> K uses *) where K: Ord
+    pub fn sorted_by_key[K](self, f: fn(T) -> K uses *) -> [T] where K: Ord
+    pub fn min(self) -> T? where T: Ord
+    pub fn max(self) -> T? where T: Ord
+    pub fn min_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
+    pub fn max_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
+    pub fn sum(self) -> T where T: Add
+    pub fn product(self) -> T where T: Mul
+    pub fn join(self, sep: Str) -> Str where T == Str
+    pub fn to_set(self) -> Set[T] where T: Eq + Hash
+    pub fn iter(self) -> Iter[T]
+    // The index of value in a sorted list, or None.
+    pub fn binary_search(self, value: T) -> Int? where T: Ord
+    pub fn swap(inout self, i: Int, j: Int)
+    pub fn fill(inout self, value: T)
+}
+
+impl[K, V] Map[K, V] {
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn get(self, key: K) -> V?
+    pub fn get_or(self, key: K, default: V) -> V
+    pub fn get_or_default(self, key: K) -> V where V: Default
+    pub fn contains(self, key: K) -> Bool
+    pub fn insert(inout self, key: K, value: V)
+    pub fn remove(inout self, key: K) -> V?
+    // Sets key to f of its current value, or of default when it is missing.
+    pub fn update(inout self, key: K, default: V, f: fn(V) -> V uses *)
+    pub fn keys(self) -> [K]
+    pub fn values(self) -> [V]
+    pub fn entries(self) -> [(K, V)]
+    pub fn clear(inout self)
+    pub fn map_values[U](self, f: fn(V) -> U uses *) -> Map[K, U]
+    pub fn filter(self, f: fn(K, V) -> Bool uses *) -> Map[K, V]
+    pub fn merge(self, other: Map[K, V]) -> Map[K, V]
+    pub fn iter(self) -> Iter[(K, V)]
+}
+
+impl[T] Set[T] {
+    pub fn new() -> Set[T]
+    pub fn of(items: [T]) -> Set[T]
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn add(inout self, value: T)
+    pub fn remove(inout self, value: T) -> Bool
+    pub fn contains(self, value: T) -> Bool
+    pub fn union(self, other: Set[T]) -> Set[T]
+    pub fn intersection(self, other: Set[T]) -> Set[T]
+    pub fn difference(self, other: Set[T]) -> Set[T]
+    pub fn symmetric_difference(self, other: Set[T]) -> Set[T]
+    pub fn is_subset(self, other: Set[T]) -> Bool
+    pub fn is_superset(self, other: Set[T]) -> Bool
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> Set[T]
+    pub fn map[U](self, f: fn(T) -> U uses *) -> Set[U] where U: Eq + Hash
+    pub fn sorted(self) -> [T] where T: Ord
+    pub fn to_list(self) -> [T]
+    pub fn iter(self) -> Iter[T]
+}
+
+impl[T] Range[T] {
+    pub fn start(self) -> T
+    pub fn end(self) -> T
+    pub fn is_inclusive(self) -> Bool
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn contains(self, value: T) -> Bool
+    pub fn step(self, n: Int) -> Iter[T]
+    pub fn rev(self) -> Iter[T]
+    pub fn iter(self) -> Iter[T]
+}
+
+impl[T] Option[T] {
+    pub fn is_some(self) -> Bool
+    pub fn is_none(self) -> Bool
+    pub fn unwrap(self) -> T
+    pub fn expect(self, message: Str) -> T
+    pub fn or(self, default: T) -> T
+    pub fn or_else(self, f: fn() -> T uses *) -> T
+    pub fn map[U](self, f: fn(T) -> U uses *) -> U?
+    pub fn and_then[U](self, f: fn(T) -> U? uses *) -> U?
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> T?
+    pub fn ok_or[E](self, err: E) -> Result[T, E]
+    pub fn ok_or_else[E](self, f: fn() -> E uses *) -> Result[T, E]
+    pub fn zip[U](self, other: U?) -> (T, U)?
+    pub fn take(inout self) -> T?
+}
+
+impl[T, E] Result[T, E] {
+    pub fn is_ok(self) -> Bool
+    pub fn is_err(self) -> Bool
+    pub fn ok(self) -> T?
+    pub fn err(self) -> E?
+    pub fn unwrap(self) -> T
+    pub fn unwrap_err(self) -> E
+    pub fn expect(self, message: Str) -> T
+    pub fn or(self, default: T) -> T
+    pub fn or_else(self, f: fn(E) -> T uses *) -> T
+    pub fn map[U](self, f: fn(T) -> U uses *) -> Result[U, E]
+    pub fn map_err[F](self, f: fn(E) -> F uses *) -> Result[T, F]
+    pub fn and_then[U](self, f: fn(T) -> Result[U, E] uses *) -> Result[U, E]
+}
+
+// Interface implementations of the built-in types (spec 7.7, 7.8). Tuples,
+// (), Option and Result get theirs from structural derivation.
+
+impl Eq for Int {
+    fn eq(self, other: Int) -> Bool
+}
+impl Ord for Int {
+    fn cmp(self, other: Int) -> Int
+}
+impl Hash for Int {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Int {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Int {
+    fn default() -> Int
+}
+impl Add for Int {
+    fn add(self, other: Int) -> Int
+}
+impl Sub for Int {
+    fn sub(self, other: Int) -> Int
+}
+impl Mul for Int {
+    fn mul(self, other: Int) -> Int
+}
+impl Div for Int {
+    fn div(self, other: Int) -> Int
+}
+impl Rem for Int {
+    fn rem(self, other: Int) -> Int
+}
+impl Neg for Int {
+    fn neg(self) -> Int
+}
+impl Send for Int {}
+impl Arbitrary for Int {
+    fn arbitrary(inout g: Gen) -> Int
+    fn shrink(self) -> [Int]
+}
+
+impl Eq for Int8 {
+    fn eq(self, other: Int8) -> Bool
+}
+impl Ord for Int8 {
+    fn cmp(self, other: Int8) -> Int
+}
+impl Hash for Int8 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Int8 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Int8 {
+    fn default() -> Int8
+}
+impl Add for Int8 {
+    fn add(self, other: Int8) -> Int8
+}
+impl Sub for Int8 {
+    fn sub(self, other: Int8) -> Int8
+}
+impl Mul for Int8 {
+    fn mul(self, other: Int8) -> Int8
+}
+impl Div for Int8 {
+    fn div(self, other: Int8) -> Int8
+}
+impl Rem for Int8 {
+    fn rem(self, other: Int8) -> Int8
+}
+impl Neg for Int8 {
+    fn neg(self) -> Int8
+}
+impl Send for Int8 {}
+impl Arbitrary for Int8 {
+    fn arbitrary(inout g: Gen) -> Int8
+    fn shrink(self) -> [Int8]
+}
+
+impl Eq for Int16 {
+    fn eq(self, other: Int16) -> Bool
+}
+impl Ord for Int16 {
+    fn cmp(self, other: Int16) -> Int
+}
+impl Hash for Int16 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Int16 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Int16 {
+    fn default() -> Int16
+}
+impl Add for Int16 {
+    fn add(self, other: Int16) -> Int16
+}
+impl Sub for Int16 {
+    fn sub(self, other: Int16) -> Int16
+}
+impl Mul for Int16 {
+    fn mul(self, other: Int16) -> Int16
+}
+impl Div for Int16 {
+    fn div(self, other: Int16) -> Int16
+}
+impl Rem for Int16 {
+    fn rem(self, other: Int16) -> Int16
+}
+impl Neg for Int16 {
+    fn neg(self) -> Int16
+}
+impl Send for Int16 {}
+impl Arbitrary for Int16 {
+    fn arbitrary(inout g: Gen) -> Int16
+    fn shrink(self) -> [Int16]
+}
+
+impl Eq for Int32 {
+    fn eq(self, other: Int32) -> Bool
+}
+impl Ord for Int32 {
+    fn cmp(self, other: Int32) -> Int
+}
+impl Hash for Int32 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Int32 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Int32 {
+    fn default() -> Int32
+}
+impl Add for Int32 {
+    fn add(self, other: Int32) -> Int32
+}
+impl Sub for Int32 {
+    fn sub(self, other: Int32) -> Int32
+}
+impl Mul for Int32 {
+    fn mul(self, other: Int32) -> Int32
+}
+impl Div for Int32 {
+    fn div(self, other: Int32) -> Int32
+}
+impl Rem for Int32 {
+    fn rem(self, other: Int32) -> Int32
+}
+impl Neg for Int32 {
+    fn neg(self) -> Int32
+}
+impl Send for Int32 {}
+impl Arbitrary for Int32 {
+    fn arbitrary(inout g: Gen) -> Int32
+    fn shrink(self) -> [Int32]
+}
+
+impl Eq for UInt8 {
+    fn eq(self, other: UInt8) -> Bool
+}
+impl Ord for UInt8 {
+    fn cmp(self, other: UInt8) -> Int
+}
+impl Hash for UInt8 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for UInt8 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for UInt8 {
+    fn default() -> UInt8
+}
+impl Add for UInt8 {
+    fn add(self, other: UInt8) -> UInt8
+}
+impl Sub for UInt8 {
+    fn sub(self, other: UInt8) -> UInt8
+}
+impl Mul for UInt8 {
+    fn mul(self, other: UInt8) -> UInt8
+}
+impl Div for UInt8 {
+    fn div(self, other: UInt8) -> UInt8
+}
+impl Rem for UInt8 {
+    fn rem(self, other: UInt8) -> UInt8
+}
+impl Send for UInt8 {}
+impl Arbitrary for UInt8 {
+    fn arbitrary(inout g: Gen) -> UInt8
+    fn shrink(self) -> [UInt8]
+}
+
+impl Eq for UInt16 {
+    fn eq(self, other: UInt16) -> Bool
+}
+impl Ord for UInt16 {
+    fn cmp(self, other: UInt16) -> Int
+}
+impl Hash for UInt16 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for UInt16 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for UInt16 {
+    fn default() -> UInt16
+}
+impl Add for UInt16 {
+    fn add(self, other: UInt16) -> UInt16
+}
+impl Sub for UInt16 {
+    fn sub(self, other: UInt16) -> UInt16
+}
+impl Mul for UInt16 {
+    fn mul(self, other: UInt16) -> UInt16
+}
+impl Div for UInt16 {
+    fn div(self, other: UInt16) -> UInt16
+}
+impl Rem for UInt16 {
+    fn rem(self, other: UInt16) -> UInt16
+}
+impl Send for UInt16 {}
+impl Arbitrary for UInt16 {
+    fn arbitrary(inout g: Gen) -> UInt16
+    fn shrink(self) -> [UInt16]
+}
+
+impl Eq for UInt32 {
+    fn eq(self, other: UInt32) -> Bool
+}
+impl Ord for UInt32 {
+    fn cmp(self, other: UInt32) -> Int
+}
+impl Hash for UInt32 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for UInt32 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for UInt32 {
+    fn default() -> UInt32
+}
+impl Add for UInt32 {
+    fn add(self, other: UInt32) -> UInt32
+}
+impl Sub for UInt32 {
+    fn sub(self, other: UInt32) -> UInt32
+}
+impl Mul for UInt32 {
+    fn mul(self, other: UInt32) -> UInt32
+}
+impl Div for UInt32 {
+    fn div(self, other: UInt32) -> UInt32
+}
+impl Rem for UInt32 {
+    fn rem(self, other: UInt32) -> UInt32
+}
+impl Send for UInt32 {}
+impl Arbitrary for UInt32 {
+    fn arbitrary(inout g: Gen) -> UInt32
+    fn shrink(self) -> [UInt32]
+}
+
+impl Eq for UInt64 {
+    fn eq(self, other: UInt64) -> Bool
+}
+impl Ord for UInt64 {
+    fn cmp(self, other: UInt64) -> Int
+}
+impl Hash for UInt64 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for UInt64 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for UInt64 {
+    fn default() -> UInt64
+}
+impl Add for UInt64 {
+    fn add(self, other: UInt64) -> UInt64
+}
+impl Sub for UInt64 {
+    fn sub(self, other: UInt64) -> UInt64
+}
+impl Mul for UInt64 {
+    fn mul(self, other: UInt64) -> UInt64
+}
+impl Div for UInt64 {
+    fn div(self, other: UInt64) -> UInt64
+}
+impl Rem for UInt64 {
+    fn rem(self, other: UInt64) -> UInt64
+}
+impl Send for UInt64 {}
+impl Arbitrary for UInt64 {
+    fn arbitrary(inout g: Gen) -> UInt64
+    fn shrink(self) -> [UInt64]
+}
+
+impl Eq for Float {
+    fn eq(self, other: Float) -> Bool
+}
+impl Ord for Float {
+    fn cmp(self, other: Float) -> Int
+}
+impl Hash for Float {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Float {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Float {
+    fn default() -> Float
+}
+impl Add for Float {
+    fn add(self, other: Float) -> Float
+}
+impl Sub for Float {
+    fn sub(self, other: Float) -> Float
+}
+impl Mul for Float {
+    fn mul(self, other: Float) -> Float
+}
+impl Div for Float {
+    fn div(self, other: Float) -> Float
+}
+impl Rem for Float {
+    fn rem(self, other: Float) -> Float
+}
+impl Neg for Float {
+    fn neg(self) -> Float
+}
+impl Send for Float {}
+impl Arbitrary for Float {
+    fn arbitrary(inout g: Gen) -> Float
+    fn shrink(self) -> [Float]
+}
+
+impl Eq for Float32 {
+    fn eq(self, other: Float32) -> Bool
+}
+impl Ord for Float32 {
+    fn cmp(self, other: Float32) -> Int
+}
+impl Hash for Float32 {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Float32 {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Float32 {
+    fn default() -> Float32
+}
+impl Add for Float32 {
+    fn add(self, other: Float32) -> Float32
+}
+impl Sub for Float32 {
+    fn sub(self, other: Float32) -> Float32
+}
+impl Mul for Float32 {
+    fn mul(self, other: Float32) -> Float32
+}
+impl Div for Float32 {
+    fn div(self, other: Float32) -> Float32
+}
+impl Rem for Float32 {
+    fn rem(self, other: Float32) -> Float32
+}
+impl Neg for Float32 {
+    fn neg(self) -> Float32
+}
+impl Send for Float32 {}
+impl Arbitrary for Float32 {
+    fn arbitrary(inout g: Gen) -> Float32
+    fn shrink(self) -> [Float32]
+}
+
+impl Eq for Bool {
+    fn eq(self, other: Bool) -> Bool
+}
+impl Ord for Bool {
+    fn cmp(self, other: Bool) -> Int
+}
+impl Hash for Bool {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Bool {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Bool {
+    fn default() -> Bool
+}
+impl Send for Bool {}
+impl Arbitrary for Bool {
+    fn arbitrary(inout g: Gen) -> Bool
+    fn shrink(self) -> [Bool]
+}
+
+impl Eq for Str {
+    fn eq(self, other: Str) -> Bool
+}
+impl Ord for Str {
+    fn cmp(self, other: Str) -> Int
+}
+impl Hash for Str {
+    fn hash(self, inout h: Hasher)
+}
+impl Show for Str {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Default for Str {
+    fn default() -> Str
+}
+impl Add for Str {
+    fn add(self, other: Str) -> Str
+}
+impl Send for Str {}
+impl Arbitrary for Str {
+    fn arbitrary(inout g: Gen) -> Str
+    fn shrink(self) -> [Str]
+}
+
+impl Index[Range[Int]] for Str {
+    type Output = Str
+    fn index(self, key: Range[Int]) -> Str
+}
+impl Iterable for Str {
+    type Item = Str
+    type Iter = Iter[Str]
+    fn iter(self) -> Iter[Str]
+}
+impl FromIterator[Str] for Str {
+    fn from_iter[I](items: I) -> Str where I: Iterator, I.Item == Str
+}
+
+impl[T: Eq] Eq for List[T] {
+    fn eq(self, other: [T]) -> Bool
+}
+impl[T: Ord] Ord for List[T] {
+    fn cmp(self, other: [T]) -> Int
+}
+impl[T: Hash] Hash for List[T] {
+    fn hash(self, inout h: Hasher)
+}
+impl[T: Show] Show for List[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl[T] Default for List[T] {
+    fn default() -> [T]
+}
+impl[T] Add for List[T] {
+    fn add(self, other: [T]) -> [T]
+}
+impl[T: Send] Send for List[T] {}
+impl[T: Arbitrary] Arbitrary for List[T] {
+    fn arbitrary(inout g: Gen) -> [T]
+    fn shrink(self) -> [[T]]
+}
+impl[T] Index[Int] for List[T] {
+    type Output = T
+    fn index(self, key: Int) -> T
+}
+impl[T] Index[Range[Int]] for List[T] {
+    type Output = [T]
+    fn index(self, key: Range[Int]) -> [T]
+}
+impl[T] Iterable for List[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+impl[T] FromIterator[T] for List[T] {
+    fn from_iter[I](items: I) -> [T] where I: Iterator, I.Item == T
+}
+
+impl[K: Eq + Hash, V: Eq] Eq for Map[K, V] {
+    fn eq(self, other: Map[K, V]) -> Bool
+}
+impl[K: Hash, V: Hash] Hash for Map[K, V] {
+    fn hash(self, inout h: Hasher)
+}
+impl[K: Show, V: Show] Show for Map[K, V] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl[K, V] Default for Map[K, V] {
+    fn default() -> Map[K, V]
+}
+impl[K: Send, V: Send] Send for Map[K, V] {}
+impl[K: Arbitrary + Eq + Hash, V: Arbitrary] Arbitrary for Map[K, V] {
+    fn arbitrary(inout g: Gen) -> Map[K, V]
+    fn shrink(self) -> [Map[K, V]]
+}
+impl[K, V] Index[K] for Map[K, V] {
+    type Output = V
+    fn index(self, key: K) -> V
+}
+impl[K, V] Iterable for Map[K, V] {
+    type Item = (K, V)
+    type Iter = Iter[(K, V)]
+    fn iter(self) -> Iter[(K, V)]
+}
+impl[K: Eq + Hash, V] FromIterator[(K, V)] for Map[K, V] {
+    fn from_iter[I](items: I) -> Map[K, V] where I: Iterator, I.Item == (K, V)
+}
+
+impl[T: Eq + Hash] Eq for Set[T] {
+    fn eq(self, other: Set[T]) -> Bool
+}
+impl[T: Ord + Hash] Ord for Set[T] {
+    fn cmp(self, other: Set[T]) -> Int
+}
+impl[T: Hash] Hash for Set[T] {
+    fn hash(self, inout h: Hasher)
+}
+impl[T: Show] Show for Set[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl[T] Default for Set[T] {
+    fn default() -> Set[T]
+}
+impl[T: Send] Send for Set[T] {}
+impl[T: Arbitrary + Eq + Hash] Arbitrary for Set[T] {
+    fn arbitrary(inout g: Gen) -> Set[T]
+    fn shrink(self) -> [Set[T]]
+}
+impl[T] Iterable for Set[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+impl[T: Eq + Hash] FromIterator[T] for Set[T] {
+    fn from_iter[I](items: I) -> Set[T] where I: Iterator, I.Item == T
+}
+
+impl[T: Eq] Eq for Range[T] {
+    fn eq(self, other: Range[T]) -> Bool
+}
+impl[T: Hash] Hash for Range[T] {
+    fn hash(self, inout h: Hasher)
+}
+impl[T: Show] Show for Range[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl[T: Send] Send for Range[T] {}
+impl[T] Iterable for Range[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+
+impl Show for StrBuilder {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+impl Send for StrBuilder {}
+impl[T: Send] Send for Iter[T] {}

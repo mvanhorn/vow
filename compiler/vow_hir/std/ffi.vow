@@ -1,0 +1,129 @@
+// ffi (spec 18.3): types with a fixed C representation.
+//
+// This module declares its own `Bool` (C `bool`), so inside this file the
+// name Bool means ffi.Bool, not the prelude's. No declaration here may need
+// the prelude Bool; that is why the target-dependent integer types have no
+// Eq or Ord impl in this file.
+
+// Fixed-width types are aliases of the matching Vow types.
+pub type I8 = Int8
+pub type I16 = Int16
+pub type I32 = Int32
+pub type I64 = Int
+pub type U8 = UInt8
+pub type U16 = UInt16
+pub type U32 = UInt32
+pub type U64 = UInt64
+pub type F32 = Float32
+pub type F64 = Float
+
+// Target-dependent integer types: int, unsigned, long, unsigned long,
+// size_t, char. Distinct types; integer literals may be used for them.
+pub type CInt
+pub type CUInt
+pub type CLong
+pub type CULong
+pub type CSize
+pub type CChar
+
+// C bool.
+pub type Bool
+// void *, opaque.
+pub type Ptr
+// const char * to a NUL-terminated string. A Str argument is copied into a
+// NUL-terminated buffer for the call.
+pub type CStr
+// const uint8_t * plus a length; a [Byte] argument is borrowed for the call.
+pub type Buf
+// uint8_t * plus a length; the [Byte] argument is passed inout.
+pub type MutBuf
+// T * written by the callee; the argument is written inout.
+pub type Out[T]
+// A C function pointer; F is a function type over the types of this module.
+pub type FnPtr[F]
+
+// from_int panics when the value does not fit the target's width.
+impl CInt {
+    pub fn from_int(n: Int) -> CInt
+    pub fn to_int(self) -> Int
+}
+
+impl CUInt {
+    pub fn from_int(n: Int) -> CUInt
+    pub fn to_int(self) -> Int
+}
+
+impl CLong {
+    pub fn from_int(n: Int) -> CLong
+    pub fn to_int(self) -> Int
+}
+
+impl CULong {
+    pub fn from_int(n: Int) -> CULong
+    pub fn to_int(self) -> Int
+}
+
+impl CSize {
+    pub fn from_int(n: Int) -> CSize
+    pub fn to_int(self) -> Int
+}
+
+impl CChar {
+    pub fn from_int(n: Int) -> CChar
+    pub fn to_int(self) -> Int
+}
+
+impl CStr {
+    // Copies the C string; Vow never frees it.
+    pub fn to_str(self) -> Result[Str, Utf8Error]
+}
+
+impl Ptr {
+    pub fn null() -> Ptr
+}
+
+// The target-dependent integers print in decimal.
+impl Show for CInt {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for CUInt {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for CLong {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for CULong {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for CSize {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for CChar {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for Bool {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for Ptr {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for CStr {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}

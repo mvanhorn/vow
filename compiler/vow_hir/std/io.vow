@@ -1,0 +1,13 @@
+// io (spec 15.21): operations of the io effect.
+
+// The next line without its newline, or None at the end of input.
+pub fn read_line() -> Str? uses io
+pub fn read_all() -> Str uses io
+// Split as Str.lines().
+pub fn read_lines() -> [Str] uses io
+pub fn read_bytes() -> [Byte] uses io
+// No newline is added.
+pub fn write(s: Str) uses io
+pub fn write_err(s: Str) uses io
+pub fn flush() uses io
+pub fn is_terminal() -> Bool uses io

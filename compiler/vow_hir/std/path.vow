@@ -1,0 +1,15 @@
+// path (spec 15.10): pure path manipulation on Str. Output uses `/`; `\` and
+// drive letters are accepted on input.
+
+pub fn join(base: Str, part: Str) -> Str
+pub fn parent(p: Str) -> Str?
+pub fn file_name(p: Str) -> Str?
+pub fn stem(p: Str) -> Str?
+pub fn extension(p: Str) -> Str?
+pub fn with_extension(p: Str, ext: Str) -> Str
+// Removes `.` and resolves `..` lexically.
+pub fn normalize(p: Str) -> Str
+pub fn is_absolute(p: Str) -> Bool
+// p relative to base, or None when p is not below base.
+pub fn relative_to(p: Str, base: Str) -> Str?
+pub fn components(p: Str) -> [Str]

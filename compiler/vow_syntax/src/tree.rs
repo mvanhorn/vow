@@ -329,6 +329,12 @@ impl fmt::Debug for SyntaxNode {
     }
 }
 
+impl fmt::Debug for GreenNode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}({})", self.kind(), self.len())
+    }
+}
+
 impl fmt::Debug for SyntaxToken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{:?}@{} {:?}", self.kind(), self.span(), self.text())

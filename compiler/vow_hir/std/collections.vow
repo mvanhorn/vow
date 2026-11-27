@@ -1,0 +1,191 @@
+// collections (spec 15.3). All pure.
+
+pub type Deque[T]
+pub type Heap[T]
+pub type SortedMap[K, V]
+pub type SortedSet[T]
+pub type Counter[T]
+pub type BitSet
+
+impl[T] Deque[T] {
+    pub fn new() -> Deque[T]
+    pub fn from_list(items: [T]) -> Deque[T]
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn push_front(inout self, value: T)
+    pub fn push_back(inout self, value: T)
+    pub fn pop_front(inout self) -> T?
+    pub fn pop_back(inout self) -> T?
+    pub fn front(self) -> T?
+    pub fn back(self) -> T?
+    pub fn get(self, index: Int) -> T?
+    pub fn clear(inout self)
+    pub fn to_list(self) -> [T]
+    pub fn iter(self) -> Iter[T]
+}
+
+// A min-heap; Heap.max() makes a max-heap.
+impl[T: Ord] Heap[T] {
+    pub fn new() -> Heap[T]
+    pub fn max() -> Heap[T]
+    pub fn from_list(items: [T]) -> Heap[T]
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn push(inout self, value: T)
+    pub fn pop(inout self) -> T?
+    pub fn peek(self) -> T?
+    pub fn to_sorted_list(self) -> [T]
+}
+
+impl[K: Ord, V] SortedMap[K, V] {
+    pub fn new() -> SortedMap[K, V]
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn get(self, key: K) -> V?
+    pub fn contains(self, key: K) -> Bool
+    pub fn insert(inout self, key: K, value: V)
+    pub fn remove(inout self, key: K) -> V?
+    pub fn keys(self) -> [K]
+    pub fn values(self) -> [V]
+    pub fn entries(self) -> [(K, V)]
+    pub fn range(self, r: Range[K]) -> [(K, V)]
+    pub fn first(self) -> (K, V)?
+    pub fn last(self) -> (K, V)?
+    pub fn iter(self) -> Iter[(K, V)]
+}
+
+impl[T: Ord] SortedSet[T] {
+    pub fn new() -> SortedSet[T]
+    pub fn of(items: [T]) -> SortedSet[T]
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn add(inout self, value: T)
+    pub fn remove(inout self, value: T) -> Bool
+    pub fn contains(self, value: T) -> Bool
+    pub fn range(self, r: Range[T]) -> [T]
+    pub fn first(self) -> T?
+    pub fn last(self) -> T?
+    pub fn to_list(self) -> [T]
+    pub fn iter(self) -> Iter[T]
+}
+
+impl[T: Eq + Hash] Counter[T] {
+    pub fn new() -> Counter[T]
+    pub fn of(items: [T]) -> Counter[T]
+    pub fn add(inout self, value: T)
+    pub fn add_n(inout self, value: T, n: Int)
+    pub fn get(self, value: T) -> Int
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn total(self) -> Int
+    // The n most frequent values, most frequent first; ties in insertion order.
+    pub fn most_common(self, n: Int) -> [(T, Int)]
+    pub fn iter(self) -> Iter[(T, Int)]
+}
+
+impl BitSet {
+    pub fn new() -> BitSet
+    pub fn with_capacity(bits: Int) -> BitSet
+    pub fn len(self) -> Int
+    pub fn is_empty(self) -> Bool
+    pub fn insert(inout self, bit: Int)
+    pub fn remove(inout self, bit: Int)
+    pub fn contains(self, bit: Int) -> Bool
+    pub fn clear(inout self)
+    pub fn union(self, other: BitSet) -> BitSet
+    pub fn intersection(self, other: BitSet) -> BitSet
+    pub fn difference(self, other: BitSet) -> BitSet
+    pub fn iter(self) -> Iter[Int]
+}
+
+impl[T] Iterable for Deque[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+
+impl[K: Ord, V] Iterable for SortedMap[K, V] {
+    type Item = (K, V)
+    type Iter = Iter[(K, V)]
+    fn iter(self) -> Iter[(K, V)]
+}
+
+impl[T: Ord] Iterable for SortedSet[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+
+impl[T: Eq + Hash] Iterable for Counter[T] {
+    type Item = (T, Int)
+    type Iter = Iter[(T, Int)]
+    fn iter(self) -> Iter[(T, Int)]
+}
+
+impl Iterable for BitSet {
+    type Item = Int
+    type Iter = Iter[Int]
+    fn iter(self) -> Iter[Int]
+}
+
+impl[T: Eq] Eq for Deque[T] {
+    fn eq(self, other: Deque[T]) -> Bool
+}
+
+impl[T: Show] Show for Deque[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for Deque[T] {}
+
+impl[T: Show] Show for Heap[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for Heap[T] {}
+
+impl[K: Ord, V: Eq] Eq for SortedMap[K, V] {
+    fn eq(self, other: SortedMap[K, V]) -> Bool
+}
+
+impl[K: Show, V: Show] Show for SortedMap[K, V] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[K: Send, V: Send] Send for SortedMap[K, V] {}
+
+impl[T: Ord] Eq for SortedSet[T] {
+    fn eq(self, other: SortedSet[T]) -> Bool
+}
+
+impl[T: Show] Show for SortedSet[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for SortedSet[T] {}
+
+impl[T: Eq + Hash] Eq for Counter[T] {
+    fn eq(self, other: Counter[T]) -> Bool
+}
+
+impl[T: Show] Show for Counter[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for Counter[T] {}
+
+impl Eq for BitSet {
+    fn eq(self, other: BitSet) -> Bool
+}
+
+impl Show for BitSet {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for BitSet {}

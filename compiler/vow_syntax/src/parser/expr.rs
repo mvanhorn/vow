@@ -127,8 +127,10 @@ fn nested_item(p: &mut Parser) {
             span,
             format!("`{word}` is not a Vow keyword; functions are declared with `fn`"),
         )
-        .label("write `fn`");
-        p.safe_fix("replace with `fn`", span, "fn");
+        .label("write `fn`")
+        .note("functions are declared at the top level of a module (4.1); inside a body, use a closure: `let helper = fn() { ... }`")
+        // Not safe here: `fn` inside a body is still an error.
+        .fix_edit(Safety::Suggestion, "replace with `fn`", span, "fn");
         super::items::fn_item(p, cp, FnContext::Nested);
         // Reported once: the keyword is the problem, and fixing it leaves a
         // nested function, which the checker reports separately.
@@ -572,28 +574,8 @@ impl Parser<'_> {
         let mut at_element_start = true;
         loop {
             let k = self.nth(n);
-            match k {
-                L_BRACK | L_PAREN => {
-                    if depth == 1 && at_element_start && k == L_PAREN {
-                        // A tuple type is fine.
-                    }
-                    depth += 1;
-                }
-                R_BRACK | R_PAREN => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                EOF | NEWLINE | L_BRACE => return false,
-                COMMA if depth == 1 => {
-                    at_element_start = true;
-                    n += 1;
-                    continue;
-                }
-                _ => {}
-            }
-            if depth == 1 && at_element_start && n > 0 {
+            // Each element, at any depth, must start like a type.
+            if depth >= 1 && at_element_start && !matches!(k, COMMA | R_PAREN | R_BRACK) {
                 let ok = match k {
                     IDENT => {
                         let t = self.nth_text(n);
@@ -607,6 +589,21 @@ impl Parser<'_> {
                 };
                 elements_typey &= ok;
                 at_element_start = false;
+            }
+            match k {
+                L_BRACK | L_PAREN => {
+                    depth += 1;
+                    at_element_start = true;
+                }
+                R_BRACK | R_PAREN => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                EOF | NEWLINE | L_BRACE => return false,
+                COMMA => at_element_start = true,
+                _ => {}
             }
             n += 1;
             if n > 64 {

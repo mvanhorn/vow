@@ -166,6 +166,9 @@ pub(crate) fn fn_item(p: &mut Parser, cp: crate::tree::Checkpoint, ctx: FnContex
     p.bump(); // fn (or a habit word)
     if p.at(IDENT) {
         p.bump();
+    } else if p.is_std() && p.current().is_keyword() && p.nth_at(1, L_PAREN) {
+        // The standard library names functions `any` and `var`.
+        p.bump_as(IDENT);
     } else if p.current().is_keyword() && p.nth_at(1, L_PAREN) {
         let span = p.current_span();
         let word = p.current_text();
@@ -299,12 +302,15 @@ pub(crate) fn param_list(p: &mut Parser) {
     let open = p.current_span();
     p.bump(); // (
     let mut index = 0;
+    let first = p.current_span().start;
+    let mut comma: Option<u32> = None;
     while !p.at(R_PAREN) && !p.at(EOF) {
         if !p.tick() {
             break;
         }
-        param(p, index);
+        param(p, index, first, comma);
         index += 1;
+        comma = Some(p.current_span().start);
         if !p.eat(COMMA) {
             break;
         }
@@ -325,7 +331,9 @@ pub(crate) fn param_list(p: &mut Parser) {
     p.finish();
 }
 
-fn param(p: &mut Parser, index: usize) {
+/// `first` is where the first parameter starts and `comma` where the comma
+/// before this one is, for moving a misplaced `self` to the front.
+fn param(p: &mut Parser, index: usize, first: u32, comma: Option<u32>) {
     // Attributes on parameters.
     while p.at(AT) {
         attribute(p);
@@ -345,8 +353,27 @@ fn param(p: &mut Parser, index: usize) {
         p.finish();
         if index > 0 {
             let span = start.cover(vow_diag::Span::at(p.prev_end()));
-            p.error("E0112", span, "`self` must be the first parameter")
-                .label("move `self` to the front");
+            let text = p.text_of(span).to_string();
+            let d = p
+                .error("E0112", span, "`self` must be the first parameter")
+                .label("move `self` to the front")
+                .note("a method's receiver comes first, so calls read `value.method(args)` (6.5)");
+            if let Some(c) = comma {
+                d.fixes.push(vow_diag::Fix {
+                    message: format!("move `{text}` to the front"),
+                    safety: vow_diag::Safety::Safe,
+                    edits: vec![
+                        vow_diag::Edit {
+                            loc: vow_diag::Span::at(first),
+                            text: format!("{text}, "),
+                        },
+                        vow_diag::Edit {
+                            loc: vow_diag::Span::new(c, span.end),
+                            text: String::new(),
+                        },
+                    ],
+                });
+            }
         }
         return;
     }
@@ -649,6 +676,7 @@ fn member_list(p: &mut Parser, ctx: FnContext) {
         }
         match p.current() {
             FN_KW => fn_item(p, cp, ctx),
+            CONST_KW => const_item(p, cp),
             TYPE_KW => {
                 p.start_at(cp, ASSOC_TYPE);
                 p.bump();

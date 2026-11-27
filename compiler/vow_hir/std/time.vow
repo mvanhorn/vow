@@ -1,0 +1,250 @@
+// time (spec 15.8).
+
+pub type Duration
+// A monotonic clock reading.
+pub type Instant
+// An instant in UTC with nanosecond precision.
+pub type DateTime
+// A DateTime viewed in a time zone.
+pub type ZonedDateTime
+pub type Date
+pub type TimeOfDay
+pub type Zone
+
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+pub enum TimeError {
+    // Text that is not a valid timestamp: the text.
+    InvalidFormat(Str),
+    // A zone name missing from the bundled database: the name.
+    UnknownZone(Str),
+    // A format pattern directive that is not supported: the directive.
+    InvalidPattern(Str),
+    // A date or time component out of range.
+    OutOfRange,
+}
+
+impl TimeError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for TimeError {}
+
+pub fn ns(n: Int) -> Duration
+pub fn us(n: Int) -> Duration
+pub fn ms(n: Int) -> Duration
+pub fn seconds(n: Int) -> Duration
+pub fn minutes(n: Int) -> Duration
+pub fn hours(n: Int) -> Duration
+
+pub fn now() -> DateTime uses clock
+pub fn instant() -> Instant uses clock
+pub fn sleep(d: Duration) uses clock
+// The time zone database is bundled, so this has no effect.
+pub fn zone(name: Str) -> Result[Zone, TimeError]
+pub fn local_zone() -> Zone uses env
+pub fn utc() -> Zone
+
+impl Duration {
+    pub const ZERO: Duration
+    pub fn as_ns(self) -> Int
+    pub fn as_us(self) -> Int
+    pub fn as_ms(self) -> Int
+    pub fn as_seconds(self) -> Float
+    pub fn mul(self, n: Int) -> Duration
+    pub fn div(self, n: Int) -> Duration
+    pub fn is_zero(self) -> Bool
+}
+
+impl Instant {
+    pub fn elapsed(self) -> Duration uses clock
+    pub fn since(self, earlier: Instant) -> Duration
+    pub fn add(self, d: Duration) -> Instant
+}
+
+impl DateTime {
+    pub fn parse_rfc3339(s: Str) -> Result[DateTime, TimeError]
+    pub fn from_unix_seconds(n: Int) -> DateTime
+    pub fn to_rfc3339(self) -> Str
+    // strftime directives %Y %m %d %H %M %S %f %z %Z %a %b %j %%.
+    pub fn format(self, pattern: Str) -> Str
+    pub fn in_zone(self, z: Zone) -> ZonedDateTime
+    pub fn add(self, d: Duration) -> DateTime
+    pub fn sub(self, d: Duration) -> DateTime
+    pub fn since(self, earlier: DateTime) -> Duration
+    pub fn date(self) -> Date
+    pub fn time(self) -> TimeOfDay
+    pub fn weekday(self) -> Weekday
+    pub fn unix_seconds(self) -> Int
+    pub fn unix_ns(self) -> Int
+}
+
+impl ZonedDateTime {
+    pub fn to_rfc3339(self) -> Str
+    pub fn format(self, pattern: Str) -> Str
+    pub fn to_utc(self) -> DateTime
+    pub fn zone(self) -> Zone
+    pub fn add(self, d: Duration) -> ZonedDateTime
+    pub fn sub(self, d: Duration) -> ZonedDateTime
+    pub fn date(self) -> Date
+    pub fn time(self) -> TimeOfDay
+    pub fn weekday(self) -> Weekday
+}
+
+impl Date {
+    pub fn new(year: Int, month: Int, day: Int) -> Result[Date, TimeError]
+    pub fn parse(s: Str) -> Result[Date, TimeError]
+    pub fn year(self) -> Int
+    pub fn month(self) -> Int
+    pub fn day(self) -> Int
+    pub fn weekday(self) -> Weekday
+    pub fn day_of_year(self) -> Int
+    pub fn add_days(self, n: Int) -> Date
+    pub fn to_str(self) -> Str
+}
+
+impl TimeOfDay {
+    pub fn new(hour: Int, minute: Int, second: Int) -> Result[TimeOfDay, TimeError]
+    pub fn hour(self) -> Int
+    pub fn minute(self) -> Int
+    pub fn second(self) -> Int
+    pub fn nanosecond(self) -> Int
+    pub fn to_str(self) -> Str
+}
+
+impl Zone {
+    pub fn name(self) -> Str
+}
+
+impl Eq for Duration {
+    fn eq(self, other: Duration) -> Bool
+}
+
+impl Ord for Duration {
+    fn cmp(self, other: Duration) -> Int
+}
+
+impl Hash for Duration {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for Duration {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Add for Duration {
+    fn add(self, other: Duration) -> Duration
+}
+
+impl Sub for Duration {
+    fn sub(self, other: Duration) -> Duration
+}
+
+impl Default for Duration {
+    fn default() -> Duration
+}
+
+impl Send for Duration {}
+
+impl Eq for Instant {
+    fn eq(self, other: Instant) -> Bool
+}
+
+impl Ord for Instant {
+    fn cmp(self, other: Instant) -> Int
+}
+
+impl Show for Instant {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Instant {}
+
+impl Eq for DateTime {
+    fn eq(self, other: DateTime) -> Bool
+}
+
+impl Ord for DateTime {
+    fn cmp(self, other: DateTime) -> Int
+}
+
+impl Hash for DateTime {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for DateTime {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for DateTime {}
+
+impl Eq for ZonedDateTime {
+    fn eq(self, other: ZonedDateTime) -> Bool
+}
+
+impl Show for ZonedDateTime {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for ZonedDateTime {}
+
+impl Eq for Date {
+    fn eq(self, other: Date) -> Bool
+}
+
+impl Ord for Date {
+    fn cmp(self, other: Date) -> Int
+}
+
+impl Hash for Date {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for Date {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Date {}
+
+impl Eq for TimeOfDay {
+    fn eq(self, other: TimeOfDay) -> Bool
+}
+
+impl Ord for TimeOfDay {
+    fn cmp(self, other: TimeOfDay) -> Int
+}
+
+impl Hash for TimeOfDay {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for TimeOfDay {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for TimeOfDay {}
+
+impl Eq for Zone {
+    fn eq(self, other: Zone) -> Bool
+}
+
+impl Show for Zone {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Zone {}

@@ -1,0 +1,152 @@
+// net (spec 15.13): operations of the net effect. Blocking calls are park
+// points and respond to cancellation.
+
+import time
+
+pub enum NetError {
+    // A host name that does not resolve: the host.
+    NotFound(Str),
+    ConnectionRefused(Str),
+    ConnectionReset,
+    TimedOut,
+    // The local address is taken: the address.
+    AddrInUse(Str),
+    // Text that is not a valid address: the text.
+    InvalidAddress(Str),
+    // An operation on a closed or shut down socket.
+    Closed,
+    Cancelled,
+    Other(Str),
+}
+
+impl NetError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for NetError {}
+
+pub type IpAddr
+// An IP address and port.
+pub type SocketAddr
+// Sendable handles.
+pub type TcpStream
+pub type TcpListener
+pub type UdpSocket
+
+pub enum Shutdown {
+    Read,
+    Write,
+    Both,
+}
+
+pub fn resolve(host: Str) -> Result[[IpAddr], NetError] uses net
+// addr is "host:port".
+pub fn connect(addr: Str) -> Result[TcpStream, NetError] uses net
+pub fn connect_timeout(addr: Str, timeout: time.Duration) -> Result[TcpStream, NetError] uses net
+pub fn listen(addr: Str) -> Result[TcpListener, NetError] uses net
+pub fn udp_bind(addr: Str) -> Result[UdpSocket, NetError] uses net
+
+impl IpAddr {
+    pub fn parse(s: Str) -> IpAddr?
+    pub fn is_ipv4(self) -> Bool
+    pub fn is_ipv6(self) -> Bool
+    pub fn is_loopback(self) -> Bool
+    pub fn to_str(self) -> Str
+}
+
+impl SocketAddr {
+    pub fn parse(s: Str) -> SocketAddr?
+    pub fn new(ip: IpAddr, port: Int) -> SocketAddr
+    pub fn ip(self) -> IpAddr
+    pub fn port(self) -> Int
+    pub fn to_str(self) -> Str
+}
+
+impl TcpListener {
+    pub fn accept(self) -> Result[TcpStream, NetError] uses net
+    pub fn accept_timeout(self, timeout: time.Duration) -> Result[TcpStream, NetError] uses net
+    pub fn local_addr(self) -> SocketAddr
+    pub fn close(self) uses net
+}
+
+impl TcpStream {
+    // Up to max bytes; an empty list when the peer has closed.
+    pub fn read(self, max: Int) -> Result[[Byte], NetError] uses net
+    // The next line without its newline, or None when the peer has closed.
+    pub fn read_line(self) -> Result[Str?, NetError] uses net
+    pub fn write(self, text: Str) -> Result[(), NetError] uses net
+    pub fn write_bytes(self, bytes: [Byte]) -> Result[(), NetError] uses net
+    // Applies to every later blocking call; None waits without limit.
+    pub fn set_timeout(self, timeout: time.Duration?) uses net
+    pub fn shutdown(self, how: Shutdown) -> Result[(), NetError] uses net
+    pub fn close(self) uses net
+    pub fn local_addr(self) -> SocketAddr
+    pub fn peer_addr(self) -> SocketAddr
+}
+
+impl UdpSocket {
+    pub fn send_to(self, bytes: [Byte], addr: Str) -> Result[Int, NetError] uses net
+    pub fn recv_from(self, max: Int) -> Result[([Byte], SocketAddr), NetError] uses net
+    pub fn set_timeout(self, timeout: time.Duration?) uses net
+    pub fn local_addr(self) -> SocketAddr
+    pub fn close(self) uses net
+}
+
+impl Eq for IpAddr {
+    fn eq(self, other: IpAddr) -> Bool
+}
+
+impl Ord for IpAddr {
+    fn cmp(self, other: IpAddr) -> Int
+}
+
+impl Hash for IpAddr {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for IpAddr {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for IpAddr {}
+
+impl Eq for SocketAddr {
+    fn eq(self, other: SocketAddr) -> Bool
+}
+
+impl Ord for SocketAddr {
+    fn cmp(self, other: SocketAddr) -> Int
+}
+
+impl Hash for SocketAddr {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for SocketAddr {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for SocketAddr {}
+
+impl Show for TcpStream {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for TcpStream {}
+
+impl Show for TcpListener {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for TcpListener {}
+
+impl Show for UdpSocket {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for UdpSocket {}

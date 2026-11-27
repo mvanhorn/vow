@@ -1,0 +1,30 @@
+// rand (spec 15.19).
+
+// A pure, deterministic generator.
+pub type Rng
+
+pub fn int(range: Range[Int]) -> Int uses rand
+pub fn float() -> Float uses rand
+pub fn bool() -> Bool uses rand
+pub fn choice[T](items: [T]) -> T? uses rand
+pub fn shuffle[T](inout items: [T]) uses rand
+pub fn bytes(n: Int) -> [Byte] uses rand
+// From the operating system's cryptographic generator.
+pub fn secure_bytes(n: Int) -> [Byte] uses rand
+
+impl Rng {
+    pub fn seeded(seed: Int) -> Rng
+    pub fn int(inout self, range: Range[Int]) -> Int
+    pub fn float(inout self) -> Float
+    pub fn bool(inout self) -> Bool
+    pub fn choice[T](inout self, items: [T]) -> T?
+    pub fn shuffle[T](inout self, inout items: [T])
+    pub fn bytes(inout self, n: Int) -> [Byte]
+}
+
+impl Show for Rng {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Rng {}

@@ -1,0 +1,49 @@
+// regex (spec 15.7): RE2 syntax, linear-time matching. Pure.
+
+pub type Regex
+
+// One match: the matched text and its byte offsets.
+pub struct Match {
+    pub text: Str,
+    pub start: Int,
+    pub end: Int,
+}
+
+pub enum RegexError {
+    // Invalid syntax: message, byte offset in the pattern.
+    Syntax(Str, Int),
+    // Backreferences and lookaround: the construct.
+    Unsupported(Str),
+    // The compiled program would exceed the size limit.
+    TooLarge,
+}
+
+impl RegexError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for RegexError {}
+
+pub fn compile(pattern: Str) -> Result[Regex, RegexError]
+
+impl Regex {
+    pub fn is_match(self, text: Str) -> Bool
+    pub fn find(self, text: Str) -> Match?
+    pub fn find_all(self, text: Str) -> [Match]
+    // Group 0 is the whole match; groups that did not take part are None.
+    pub fn captures(self, text: Str) -> [Str?]?
+    // Named groups of the first match.
+    pub fn named(self, text: Str) -> Map[Str, Str]?
+    // The replacement may refer to groups as $1 or ${name}.
+    pub fn replace(self, text: Str, replacement: Str) -> Str
+    pub fn replace_all(self, text: Str, replacement: Str) -> Str
+    pub fn split(self, text: Str) -> [Str]
+    pub fn pattern(self) -> Str
+}
+
+impl Show for Regex {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Regex {}
