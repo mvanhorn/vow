@@ -96,7 +96,7 @@ pub fn stringify(v: Value) -> Str {
             for (k, x) in m {
                 parts.push(k.quote() + ":" + stringify(x))
             }
-            "{" + parts.join(",") + "}"
+            "\{" + parts.join(",") + "}"
         }
     }
 }

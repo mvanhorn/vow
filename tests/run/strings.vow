@@ -1,0 +1,36 @@
+fn main() uses io {
+    let s = "  Hello, World  "
+    print(s.trim())
+    print(s.trim().to_upper())
+    print(s.trim().len())
+    print("a,b,,c".split(","))
+    print("one two  three".words())
+    print("abc".chars())
+    print("hello".contains("ell"))
+    print("hello".starts_with("he"))
+    print("hello".find("l"))
+    print("hello".find("z"))
+    print("42".parse_int())
+    print("x42".parse_int())
+    print("3.5".parse_float())
+    print("hello".replace("l", "L"))
+    print("ab".repeat(3))
+    print("hello"[1..3])
+    print("héllo".char_count())
+    print("héllo".len())
+    print(["a", "b"].join("-"))
+    let n = 7
+    print("n is {n}, doubled {n * 2}, list {[n]}")
+    print("braces: \{literal}")
+    print("line1\nline2")
+    var acc = ""
+    for c in "abc" {
+        acc = c + acc
+    }
+    print(acc)
+    print("abc" < "abd")
+    print("x".pad_left(3, "."))
+    print(65.to_char())
+    print("A".code_at(0))
+    print("prefix-rest".strip_prefix("prefix-"))
+}

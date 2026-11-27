@@ -966,6 +966,12 @@ impl<'c, 'a> Cg<'c, 'a> {
             } else {
                 let _ = writeln!(out, "    return ({rc}){{0}};");
             }
+        } else if ret_n == Ty::Unit {
+            // the last expression's value is discarded
+            let ct = self.cty(&bt);
+            let rel = self.release_code(&bt, "_discard");
+            let _ = writeln!(out, "    {{ {ct} _discard = {code}; {rel} }}");
+            let _ = writeln!(out, "    return ({rc}){{0}};");
         } else {
             let _ = writeln!(out, "    return {code};");
         }

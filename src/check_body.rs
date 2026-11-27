@@ -200,7 +200,9 @@ impl<'a> Checker<'a> {
         }
         let bt = self.check_block(&mut cx, &body, Some(&ret));
         let bt_r = self.resolve(&bt);
-        if bt_r != Ty::Never && !self.coerce(&bt, &ret) {
+        // A unit function discards the value of its last expression (as a statement would).
+        let unit_fn = self.resolve(&ret) == Ty::Unit;
+        if bt_r != Ty::Never && !unit_fn && !self.coerce(&bt, &ret) {
             let name = self.fns[f as usize].name.clone();
             let ends_with_expr = matches!(body.stmts.last(), Some(Stmt { kind: StmtKind::Expr(_), .. }));
             if ends_with_expr {

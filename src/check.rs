@@ -1151,8 +1151,14 @@ pub fn best_match(name: &str, cands: &[String]) -> Option<String> {
         if c == name {
             continue;
         }
-        let d = edit_distance(&lname, &c.to_lowercase());
+        let lc = c.to_lowercase();
+        let mut d = edit_distance(&lname, &lc);
         let limit = (name.len().max(c.len()) / 3).max(1);
+        // `write_file` -> `write`, `read_to_string` -> `read`: a shared word prefix counts as close.
+        let word = |a: &str, b: &str| b.len() >= 3 && a.starts_with(b) && a[b.len()..].starts_with('_');
+        if d > limit && (word(&lname, &lc) || word(&lc, &lname)) {
+            d = limit;
+        }
         if d <= limit && best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, c));
         }
@@ -1163,14 +1169,23 @@ pub fn best_match(name: &str, cands: &[String]) -> Option<String> {
 pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut prev: Vec<usize> = (0..=b.len()).collect();
-    for i in 1..=a.len() {
-        let mut cur = vec![i; b.len() + 1];
-        for j in 1..=b.len() {
-            let cost = if a[i - 1] == b[j - 1] { 0 } else { 1 };
-            cur[j] = (prev[j] + 1).min(cur[j - 1] + 1).min(prev[j - 1] + cost);
-        }
-        prev = cur;
+    // Optimal string alignment distance: an adjacent swap (`cuont`) is one edit.
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
     }
-    prev[b.len()]
+    for j in 0..=b.len() {
+        d[0][j] = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let cost = usize::from(a[i - 1] != b[j - 1]);
+            let mut v = (d[i - 1][j] + 1).min(d[i][j - 1] + 1).min(d[i - 1][j - 1] + cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                v = v.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = v;
+        }
+    }
+    d[a.len()][b.len()]
 }

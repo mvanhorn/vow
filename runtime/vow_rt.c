@@ -616,6 +616,7 @@ static VowMap *vow_map_clone(VowMap *m) {
     n->index = 0;
     n->icap = 0;
     if (m->icap) {
+        n->icap = m->icap;
         n->index = vow_alloc(m->icap * sizeof(int32_t));
         memcpy(n->index, m->index, m->icap * sizeof(int32_t));
     }
