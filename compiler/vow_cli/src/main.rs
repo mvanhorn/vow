@@ -130,7 +130,13 @@ fn guarded(args: &[String], cmd: &str, f: fn(Opts) -> ExitCode) -> ExitCode {
     let json = opts.json;
     let path = opts.path.display().to_string();
     std::panic::set_hook(Box::new(|_| {}));
-    match std::panic::catch_unwind(move || f(opts)) {
+    match std::panic::catch_unwind(move || {
+        // Lets tests exercise the internal fault path on demand.
+        if std::env::var_os("VOW_FORCE_INTERNAL_FAULT").is_some() {
+            panic!("forced internal fault (VOW_FORCE_INTERNAL_FAULT is set)");
+        }
+        f(opts)
+    }) {
         Ok(code) => code,
         Err(payload) => {
             let message = payload

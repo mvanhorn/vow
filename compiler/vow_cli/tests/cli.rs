@@ -255,3 +255,131 @@ fn a_misspelled_effect_in_the_manifest_is_fixed_in_either_quote_style() {
         );
     }
 }
+
+#[test]
+fn an_internal_fault_exits_three_with_a_compiler_bug_record() {
+    let p = file("ice.vow", OK);
+    let o = Command::new(env!("CARGO_BIN_EXE_vow"))
+        .args(["check", "--json", p.to_str().unwrap()])
+        .env("VOW_FORCE_INTERNAL_FAULT", "1")
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 3);
+    let v = json(&o);
+    assert_eq!(v["kind"], "compiler_bug", "{v}");
+    assert!(v["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+}
+
+#[test]
+fn fix_leaves_a_suggestion_only_fix_alone() {
+    let text = "fn get(x: &Int) -> Int {\n    x\n}\n\nfn main() uses io {\n    print(get(1))\n}\n";
+    let p = file("suggestion.vow", text);
+    let plan = json(&vow(&["check", "--json", p.to_str().unwrap()]));
+    assert!(plan.to_string().contains("E0118"), "{plan}");
+    assert!(plan.to_string().contains("\"suggestion\""), "{plan}");
+    vow(&["fix", p.to_str().unwrap()]);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+}
+
+fn error_tests(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            error_tests(&p, out);
+        } else if p.extension().is_some_and(|x| x == "vow") {
+            out.push(p);
+        }
+    }
+}
+
+fn is_code(s: &str) -> bool {
+    s.len() == 5
+        && (s.starts_with('E') || s.starts_with('W'))
+        && s[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Checks one `vow check --json` document against the published shape
+/// (spec 16.5) and returns what is wrong with it.
+fn schema_problems(v: &serde_json::Value) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut need = |ok: bool, what: &str| {
+        if !ok {
+            bad.push(what.to_string());
+        }
+    };
+    need(v["schema"] == 1, "schema version 1");
+    need(v["kind"] == "diagnostics", "kind");
+    need(v["errors"].is_u64() && v["warnings"].is_u64(), "counts");
+    need(v["truncated"].is_boolean(), "truncated");
+    let Some(diags) = v["diagnostics"].as_array() else {
+        need(false, "diagnostics array");
+        return bad;
+    };
+    for d in diags {
+        let code = d["code"].as_str().unwrap_or("");
+        need(is_code(code), "code");
+        need(
+            matches!(d["severity"].as_str(), Some("error" | "warning")),
+            "severity",
+        );
+        need(
+            d["message"].as_str().is_some_and(|m| !m.is_empty()),
+            "message",
+        );
+        need(d["explain"] == format!("vow explain {code}"), "explain");
+        need(d["notes"].is_array(), "notes");
+        let locs =
+            std::iter::once(&d["primary"]).chain(d["secondary"].as_array().into_iter().flatten());
+        for l in locs {
+            need(l["file"].is_string(), "location file");
+            for k in [
+                "line",
+                "column",
+                "end_line",
+                "end_column",
+                "start_byte",
+                "end_byte",
+            ] {
+                need(l[k].is_u64(), k);
+            }
+            need(l["line"].as_u64().is_some_and(|n| n >= 1), "1-based line");
+        }
+        for f in d["fixes"].as_array().into_iter().flatten() {
+            need(
+                matches!(f["safety"].as_str(), Some("safe" | "suggestion")),
+                "fix safety",
+            );
+            need(f["message"].is_string(), "fix message");
+            need(
+                f["edits"].as_array().is_some_and(|e| !e.is_empty()),
+                "fix edits",
+            );
+        }
+    }
+    bad
+}
+
+#[test]
+fn check_json_matches_the_schema_for_every_error_test() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/errors");
+    let mut files = Vec::new();
+    error_tests(&root, &mut files);
+    assert!(files.len() > 50, "found only {} error tests", files.len());
+    let mut failures = Vec::new();
+    for f in &files {
+        let o = vow(&["check", "--json", f.to_str().unwrap()]);
+        let v = json(&o);
+        let bad = schema_problems(&v);
+        if code(&o) != 1 || v["errors"].as_u64() == Some(0) {
+            failures.push(format!(
+                "{}: expected errors, exit {}",
+                f.display(),
+                code(&o)
+            ));
+        }
+        if !bad.is_empty() {
+            failures.push(format!("{}: {bad:?}", f.display()));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
