@@ -1,0 +1,312 @@
+// JSON values, parsing, and printing. Pure: no effects needed.
+
+pub enum Value {
+    Null,
+    Boolean(Bool),
+    Number(Float),
+    String(Str),
+    Array([Value]),
+    Object(Map[Str, Value]),
+}
+
+impl Value {
+    // The field `key` of an object, if this is an object that has it.
+    pub fn get(self, key: Str) -> Value? {
+        match self {
+            Object(m) => m.get(key),
+            _ => None,
+        }
+    }
+
+    // Element `i` of an array.
+    pub fn at(self, i: Int) -> Value? {
+        match self {
+            Array(xs) => xs.get(i),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> Str? {
+        match self {
+            String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    pub fn as_float(self) -> Float? {
+        match self {
+            Number(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    // The number as an Int, if it is a whole number.
+    pub fn as_int(self) -> Int? {
+        match self {
+            Number(n) => if n.floor() == n && n.abs() < 9.0e15 { Some(n.to_int()) } else { None },
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(self) -> Bool? {
+        match self {
+            Boolean(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(self) -> [Value]? {
+        match self {
+            Array(xs) => Some(xs),
+            _ => None,
+        }
+    }
+
+    pub fn as_object(self) -> Map[Str, Value]? {
+        match self {
+            Object(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn is_null(self) -> Bool {
+        match self {
+            Null => true,
+            _ => false,
+        }
+    }
+}
+
+// Serialize compactly.
+pub fn stringify(v: Value) -> Str {
+    match v {
+        Null => "null",
+        Boolean(b) => if b { "true" } else { "false" },
+        Number(n) => {
+            if n.floor() == n && n.abs() < 1.0e15 {
+                n.to_int().to_str()
+            } else {
+                n.to_str()
+            }
+        }
+        String(s) => s.quote(),
+        Array(xs) => "[" + xs.map(fn(x) => stringify(x)).join(",") + "]",
+        Object(m) => {
+            var parts: [Str] = []
+            for (k, x) in m {
+                parts.push(k.quote() + ":" + stringify(x))
+            }
+            "{" + parts.join(",") + "}"
+        }
+    }
+}
+
+struct Parser {
+    src: Str,
+    pos: Int,
+}
+
+impl Parser {
+    fn peek(self) -> Int {
+        if self.pos < self.src.len() { self.src.byte_at(self.pos) } else { -1 }
+    }
+
+    fn skip_ws(inout self) {
+        while self.pos < self.src.len() {
+            let c = self.src.byte_at(self.pos)
+            if c == 32 || c == 9 || c == 10 || c == 13 {
+                self.pos += 1
+            } else {
+                return
+            }
+        }
+    }
+
+    fn fail(self, msg: Str) -> Result[Value, Str] {
+        Err("{msg} at byte {self.pos}")
+    }
+
+    fn expect_word(inout self, word: Str, v: Value) -> Result[Value, Str] {
+        if self.pos + word.len() <= self.src.len() && self.src.slice(self.pos, self.pos + word.len()) == word {
+            self.pos += word.len()
+            Ok(v)
+        } else {
+            self.fail("invalid literal")
+        }
+    }
+
+    fn value(inout self) -> Result[Value, Str] {
+        self.skip_ws()
+        let c = self.peek()
+        if c == 123 {
+            return self.object()
+        }
+        if c == 91 {
+            return self.array()
+        }
+        if c == 34 {
+            let s = self.string()?
+            return Ok(String(s))
+        }
+        if c == 116 {
+            return self.expect_word("true", Boolean(true))
+        }
+        if c == 102 {
+            return self.expect_word("false", Boolean(false))
+        }
+        if c == 110 {
+            return self.expect_word("null", Null)
+        }
+        if c == 45 || (c >= 48 && c <= 57) {
+            return self.number()
+        }
+        if c < 0 {
+            return self.fail("unexpected end of input")
+        }
+        self.fail("unexpected character")
+    }
+
+    fn number(inout self) -> Result[Value, Str] {
+        let start = self.pos
+        while self.pos < self.src.len() {
+            let c = self.src.byte_at(self.pos)
+            if (c >= 48 && c <= 57) || c == 45 || c == 43 || c == 46 || c == 101 || c == 69 {
+                self.pos += 1
+            } else {
+                break
+            }
+        }
+        match self.src.slice(start, self.pos).parse_float() {
+            Some(n) => Ok(Number(n)),
+            None => self.fail("invalid number"),
+        }
+    }
+
+    fn string(inout self) -> Result[Str, Str] {
+        self.pos += 1
+        var out = ""
+        var start = self.pos
+        while self.pos < self.src.len() {
+            let c = self.src.byte_at(self.pos)
+            if c == 34 {
+                out += self.src.slice(start, self.pos)
+                self.pos += 1
+                return Ok(out)
+            }
+            if c == 92 {
+                out += self.src.slice(start, self.pos)
+                self.pos += 1
+                if self.pos >= self.src.len() {
+                    return Err("unterminated string")
+                }
+                let e = self.src.byte_at(self.pos)
+                self.pos += 1
+                if e == 110 {
+                    out += "\n"
+                } else if e == 116 {
+                    out += "\t"
+                } else if e == 114 {
+                    out += "\r"
+                } else if e == 98 {
+                    out += 8.to_char()
+                } else if e == 102 {
+                    out += 12.to_char()
+                } else if e == 117 {
+                    if self.pos + 4 > self.src.len() {
+                        return Err("bad unicode escape")
+                    }
+                    var code = 0
+                    for ch in self.src.slice(self.pos, self.pos + 4).bytes() {
+                        let d = if ch >= 48 && ch <= 57 {
+                            ch - 48
+                        } else if ch >= 97 && ch <= 102 {
+                            ch - 87
+                        } else if ch >= 65 && ch <= 70 {
+                            ch - 55
+                        } else {
+                            return Err("bad unicode escape")
+                        }
+                        code = code * 16 + d
+                    }
+                    self.pos += 4
+                    out += code.to_char()
+                } else {
+                    out += e.to_char()
+                }
+                start = self.pos
+            } else {
+                self.pos += 1
+            }
+        }
+        Err("unterminated string")
+    }
+
+    fn array(inout self) -> Result[Value, Str] {
+        self.pos += 1
+        var items: [Value] = []
+        self.skip_ws()
+        if self.peek() == 93 {
+            self.pos += 1
+            return Ok(Array(items))
+        }
+        loop {
+            let v = self.value()?
+            items.push(v)
+            self.skip_ws()
+            let c = self.peek()
+            if c == 44 {
+                self.pos += 1
+            } else if c == 93 {
+                self.pos += 1
+                return Ok(Array(items))
+            } else {
+                return self.fail("expected `,` or `]`")
+            }
+        }
+    }
+
+    fn object(inout self) -> Result[Value, Str] {
+        self.pos += 1
+        var m: Map[Str, Value] = {}
+        self.skip_ws()
+        if self.peek() == 125 {
+            self.pos += 1
+            return Ok(Object(m))
+        }
+        loop {
+            self.skip_ws()
+            if self.peek() != 34 {
+                return self.fail("expected a string key")
+            }
+            let k = self.string()?
+            self.skip_ws()
+            if self.peek() != 58 {
+                return self.fail("expected `:`")
+            }
+            self.pos += 1
+            let v = self.value()?
+            m[k] = v
+            self.skip_ws()
+            let c = self.peek()
+            if c == 44 {
+                self.pos += 1
+            } else if c == 125 {
+                self.pos += 1
+                return Ok(Object(m))
+            } else {
+                return self.fail("expected `,` or `}`")
+            }
+        }
+    }
+}
+
+// Parse a JSON document.
+pub fn parse(text: Str) -> Result[Value, Str] {
+    var p = Parser { src: text, pos: 0 }
+    let v = p.value()?
+    p.skip_ws()
+    if p.pos != text.len() {
+        return Err("trailing characters at byte {p.pos}")
+    }
+    Ok(v)
+}

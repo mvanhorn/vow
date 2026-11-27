@@ -1,0 +1,15 @@
+[package]
+name = "vow"
+version = "0.1.0"
+edition = "2021"
+description = "Vow: a statically checked, fast-compiling programming language for AI agents"
+license = "MIT"
+
+[dependencies]
+
+[profile.release]
+debug = false
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,21 @@
+// Processes. Needs `uses proc`.
+
+extern "vow_proc_exit" fn _exit(code: Int) -> Never
+extern "vow_proc_run" fn _run(cmd: Str, args: [Str], inout out: Str) -> Int
+
+pub struct Output {
+    pub code: Int,
+    pub stdout: Str,
+}
+
+// Exit the program immediately with a status code.
+pub fn exit(code: Int) -> Never uses proc {
+    _exit(code)
+}
+
+// Run a program and capture its standard output.
+pub fn run(cmd: Str, args: [Str]) -> Result[Output, Str] uses proc {
+    var out = ""
+    let code = _run(cmd, args, inout out)
+    if code < 0 { Err("cannot run {cmd}: {out}") } else { Ok(Output { code: code, stdout: out }) }
+}
