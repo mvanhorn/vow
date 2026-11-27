@@ -12,6 +12,7 @@ pub mod interfaces;
 pub mod items;
 pub mod lower;
 pub mod pats;
+pub mod record;
 pub mod stmt;
 pub mod ty;
 
