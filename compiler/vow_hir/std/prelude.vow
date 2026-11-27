@@ -1922,7 +1922,8 @@ impl[K, V] Map[K, V] {
         if i < 0 {
             __map_insert(inout m, key, f(default))
         } else {
-            __list_set(inout m.vals, i, f(__list_get(m.vals, i)))
+            let v = f(__list_get(m.vals, i))
+            __list_set(inout m.vals, i, v)
         }
         self = __map_out(m)
     }
