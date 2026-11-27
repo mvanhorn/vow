@@ -17,8 +17,8 @@ use crate::buf::{
     free_handle, into_handle, need, put, shared, slice, slice_mut, tri, tri_io, utf8, VowBuf,
 };
 use crate::error::{
-    from_io, io_status, status, VowStatus, VOW_E_INVALID_INPUT, VOW_E_NOT_FOUND, VOW_E_WOULD_BLOCK,
-    VOW_OK,
+    from_io, io_status, status, VowStatus, VOW_E_CONNECTION_REFUSED, VOW_E_INVALID_INPUT,
+    VOW_E_NOT_FOUND, VOW_E_WOULD_BLOCK, VOW_OK,
 };
 use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{Read, Write};
@@ -206,18 +206,67 @@ fn connect_in_progress(e: &std::io::Error) -> bool {
 
 /// Completes a connect begun with `vow_tcp_connect_start`: `VOW_OK` once
 /// connected, `VOW_E_WOULD_BLOCK` while still in progress, or the connect's
-/// error (for example `VOW_E_CONNECTION_REFUSED`).
+/// error (for example `VOW_E_CONNECTION_REFUSED`). A zero-timeout poll
+/// decides whether the connect has finished; the peer address alone cannot,
+/// since Windows reports it while the connect is still pending.
 #[no_mangle]
 pub unsafe extern "C" fn vow_tcp_connect_finish(s: *mut VowTcpStream) -> VowStatus {
     let s = tri!(shared(s));
+    let (writable, failed) = tri_io!(poll_connect(&s.0));
     if let Some(e) = tri_io!(s.0.take_error()) {
         return from_io(&e);
     }
-    match s.0.peer_addr() {
-        Ok(_) => VOW_OK,
-        Err(e) if e.kind() == std::io::ErrorKind::NotConnected => status(VOW_E_WOULD_BLOCK),
-        Err(e) => from_io(&e),
+    if failed {
+        // Failure without a recorded error: report it as a refusal.
+        return status(VOW_E_CONNECTION_REFUSED);
     }
+    if writable {
+        VOW_OK
+    } else {
+        status(VOW_E_WOULD_BLOCK)
+    }
+}
+
+/// Zero-timeout poll for write readiness: (writable, error or hang-up).
+#[cfg(unix)]
+fn poll_connect(s: &TcpStream) -> std::io::Result<(bool, bool)> {
+    use std::os::fd::AsRawFd;
+    let mut fd = libc::pollfd {
+        fd: s.as_raw_fd(),
+        events: libc::POLLOUT,
+        revents: 0,
+    };
+    // SAFETY: one valid pollfd, no timeout.
+    if unsafe { libc::poll(&mut fd, 1, 0) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((
+        fd.revents & libc::POLLOUT != 0,
+        fd.revents & (libc::POLLERR | libc::POLLHUP) != 0,
+    ))
+}
+
+#[cfg(windows)]
+fn poll_connect(s: &TcpStream) -> std::io::Result<(bool, bool)> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAGetLastError, WSAPoll, POLLERR, POLLHUP, POLLWRNORM, WSAPOLLFD,
+    };
+    let mut fd = WSAPOLLFD {
+        fd: s.as_raw_socket() as usize,
+        events: POLLWRNORM,
+        revents: 0,
+    };
+    // SAFETY: one valid WSAPOLLFD, no timeout.
+    if unsafe { WSAPoll(&mut fd, 1, 0) } < 0 {
+        return Err(std::io::Error::from_raw_os_error(unsafe {
+            WSAGetLastError()
+        }));
+    }
+    Ok((
+        fd.revents & POLLWRNORM != 0,
+        fd.revents & (POLLERR | POLLHUP) != 0,
+    ))
 }
 
 #[no_mangle]
