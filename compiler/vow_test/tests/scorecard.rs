@@ -56,6 +56,18 @@ fn every_scorecard_vector_is_defined_once_with_a_metric_workload_and_win_rule() 
         );
     }
 
+    for id in ["peak_memory", "binary_size", "startup"] {
+        let vector = vectors
+            .iter()
+            .find(|v| v["id"].as_str() == Some(id))
+            .expect("staged vector");
+        let margins = vector["margin_by_group"]
+            .as_table()
+            .unwrap_or_else(|| panic!("vector {id} has no margin_by_group"));
+        let last = margins.get("pr10").and_then(|m| m.as_float());
+        assert_eq!(last, Some(0.0), "vector {id}: margin must reach zero");
+    }
+
     let expected: BTreeSet<&str> = VECTORS.into_iter().collect();
     assert_eq!(ids, expected);
 }

@@ -111,7 +111,7 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | No system C compiler or linker needed | needs linker | yes | 16.12 | |
 | Fast development builds (10k lines under 1 s) | no | yes | 16.12 | |
 | Incremental rebuild of a one-function edit under 150 ms | no | partial | 16.12 | |
-| Release runtime at or below Rust's geometric mean, no benchmark over 1.10x Rust, faster than Go on every benchmark | yes | no | 3.11, 16.12 | |
+| Release runtime geometric mean below Rust's, no benchmark over 1.10x Rust, faster than Go on every benchmark | yes | no | 3.11, 16.12 | |
 | Source stack traces on panic on every OS | yes | yes | 10.5 | |
 | Native debugger support | yes | yes | 16.12 | |
 | Formatter that keeps comments | rustfmt | gofmt | 17.1, 17.4 | |
