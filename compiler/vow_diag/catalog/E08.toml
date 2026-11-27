@@ -1,0 +1,575 @@
+# Catalog entries for E08xx: modules and packages (spec 16.11).
+
+[[entry]]
+code = "E0801"
+title = "effect not allowed by the project's cap"
+sections = ["8.9", "12.1"]
+summary = "A function uses an effect that the package's `[effects] allow` list in `vow.toml` does not include, even though the function declares it."
+explanation = """
+A manifest's `[effects]` table caps the effects of all of the package's own code. Every function is checked against the cap, so a whole project can promise, for example, never to touch the network. A function that uses an effect outside the cap is rejected even when its own signature declares the effect. The diagnostic points at the call that performs the effect.
+"""
+example = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[effects]
+allow = ["io"]
+
+// file: src/main.vow
+import env
+
+fn main() uses io, env {
+    print(env.args())
+}
+"""
+fix = "Add the effect to `[effects] allow` if the project should use it, or remove the code that performs it."
+fixed = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[effects]
+allow = ["io", "env"]
+
+// file: src/main.vow
+import env
+
+fn main() uses io, env {
+    print(env.args())
+}
+"""
+fix_safety = "none"
+example_kind = "project"
+
+[[entry]]
+code = "E0802"
+title = "unknown effect in `vow.toml`"
+sections = ["12.1"]
+summary = "The `[effects]` or `[policy]` table of `vow.toml` names an effect that does not exist."
+explanation = """
+Effect caps and dependency policies may name only the nine built-in effects: `io`, `fs`, `net`, `clock`, `rand`, `env`, `proc`, `task` and `ffi`. A misspelled name would otherwise silently cap nothing. The diagnostic points at the name in the manifest and suggests the closest effect.
+"""
+example = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[effects]
+allow = ["io", "network"]
+
+// file: src/main.vow
+fn main() uses io {
+    print("hi")
+}
+"""
+fix = "Use one of the nine effect names, here `net`."
+fixed = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[effects]
+allow = ["io", "net"]
+
+// file: src/main.vow
+fn main() uses io {
+    print("hi")
+}
+"""
+fix_safety = "suggestion"
+example_kind = "project"
+
+[[entry]]
+code = "E0803"
+title = "module not found"
+sections = ["11.3"]
+summary = "An import path resolves to no module of the package, no declared dependency and no standard library module."
+explanation = """
+An import path is looked up first among the package's own modules, then among its declared dependencies by local name, then in the standard library. A path that matches none of them is usually a typo, a missing file, or a dependency that was never added to the manifest. A file whose name is not a valid module name cannot be imported either. The diagnostic points at the import and suggests close matches.
+"""
+example = """
+import jsn
+
+fn main() {}
+"""
+fix = "Correct the path (here `json`), create the module file, or add the dependency to `vow.toml`."
+fixed = """
+import json
+
+fn main() uses io {
+    print(json.parse("[1]"))
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0804"
+title = "module imports itself"
+sections = ["11.3"]
+summary = "A module's import list includes the module itself."
+explanation = """
+Every item of a module is already visible inside it without an import, so importing the module into itself does nothing useful and would form a cycle of length one. The diagnostic points at the import and carries a safe fix that removes it.
+"""
+example = """
+// file: main.vow
+import util
+
+fn main() uses io {
+    print(util.double(2))
+}
+
+// file: util.vow
+import util
+
+pub fn double(x: Int) -> Int {
+    x * 2
+}
+"""
+fix = "Remove the import; the module's own items are already in scope."
+fixed = """
+// file: main.vow
+import util
+
+fn main() uses io {
+    print(util.double(2))
+}
+
+// file: util.vow
+pub fn double(x: Int) -> Int {
+    x * 2
+}
+"""
+fix_safety = "safe"
+example_kind = "project"
+
+[[entry]]
+code = "E0805"
+title = "import, dependency or constant cycle"
+sections = ["6.7", "11.7", "12.4"]
+summary = "Constants are defined in terms of each other, modules of a package import each other in a cycle, or packages depend on each other in a cycle."
+explanation = """
+Constants are evaluated at compile time, so a constant that depends on itself through other constants has no value. Modules within a package must form an acyclic import graph, and so must packages, which keeps build order and initialization well defined. For an import cycle the primary location is the import that closes the cycle, with the other imports as secondary locations. Break the cycle by moving the shared items into a module or constant that both sides use.
+"""
+example = """
+const A: Int = B + 1
+const B: Int = A + 1
+
+fn main() uses io {
+    print(A)
+}
+"""
+fix = "Give one constant a value that does not depend on the other. For modules, move the shared items into a third module that both import."
+fixed = """
+const A: Int = 1
+const B: Int = A + 1
+
+fn main() uses io {
+    print(B)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0806"
+title = "invalid manifest"
+sections = ["12.1", "12.3"]
+summary = "`vow.toml` contains an unknown table or key, an invalid value, or two dependencies with the same local name."
+explanation = """
+The manifest has a fixed set of tables: `[package]`, `[dependencies]`, `[dev-dependencies]`, `[effects]`, `[policy]` and `[native]`. Unknown tables and keys are rejected rather than ignored, so a typo cannot silently drop a setting such as an effect cap. Invalid values, such as a malformed version, and two dependencies with the same local name are rejected as well. The diagnostic points at the location in the manifest.
+"""
+example = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependancies]
+"acme/kit" = { path = "../kit" }
+"""
+fix = "Correct the table or key name, here `[dependencies]`, fix the value, or give one of two clashing dependencies another local name with `as`."
+fixed = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { path = "../kit" }
+"""
+fix_safety = "none"
+example_kind = "project"
+
+[[entry]]
+code = "E0807"
+title = "private item used from another module"
+sections = ["11.4"]
+summary = "Code uses an item that another module declares without `pub`."
+explanation = """
+Items are private to their module by default; `pub` makes an item visible to every module that imports it, and `pub(pkg)` to every module of the same package. A private item is not part of the module's interface, so other modules cannot use it. The diagnostic points at the use and suggests adding `pub` to the item, which widens the module's interface and so is left to a person to decide.
+"""
+example = """
+// file: helpers.vow
+pub fn public_one() -> Int {
+    1
+}
+
+fn secret() -> Int {
+    2
+}
+
+// file: main.vow
+import helpers
+
+fn main() uses io {
+    print(helpers.public_one())
+    print(helpers.secret())
+}
+"""
+fix = "Mark the item `pub` (or `pub(pkg)`) if it belongs to the module's interface, or use a public item instead."
+fixed = """
+// file: helpers.vow
+pub fn public_one() -> Int {
+    1
+}
+
+pub fn secret() -> Int {
+    2
+}
+
+// file: main.vow
+import helpers
+
+fn main() uses io {
+    print(helpers.public_one())
+    print(helpers.secret())
+}
+"""
+fix_safety = "suggestion"
+example_kind = "project"
+
+[[entry]]
+code = "E0808"
+title = "dependency exceeds its effect policy"
+sections = ["12.7"]
+summary = "A dependency performs, directly or through any chain of calls, an effect that its entry in the `[policy]` table does not allow."
+explanation = """
+The `[policy]` table caps the effects each dependency may use, checked through the whole call graph including the packages it depends on. A dependency that reaches native code counts as using every effect. The primary location is the call inside the dependency that performs the effect; the diagnostic names the dependency and the effect, and its notes give the call path from the dependency's public function. Effects passed in by the caller through `uses *` parameters belong to the caller.
+"""
+example = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { path = "kit" }
+
+[policy]
+"acme/kit" = ["io"]
+
+// file: src/main.vow
+import kit
+
+fn main() uses io, fs {
+    print(kit.load())
+}
+
+// file: kit/vow.toml
+[package]
+name = "acme/kit"
+version = "1.0.0"
+vow = "1.0"
+
+// file: kit/src/lib.vow
+import fs
+
+pub fn load() -> Str uses fs {
+    fs.read("config.txt").ok().or("")
+}
+"""
+fix = "Allow the effect in the dependency's policy if you accept it, or use a dependency that does not need it."
+fixed = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { path = "kit" }
+
+[policy]
+"acme/kit" = ["io", "fs"]
+
+// file: src/main.vow
+import kit
+
+fn main() uses io, fs {
+    print(kit.load())
+}
+
+// file: kit/vow.toml
+[package]
+name = "acme/kit"
+version = "1.0.0"
+vow = "1.0"
+
+// file: kit/src/lib.vow
+import fs
+
+pub fn load() -> Str uses fs {
+    fs.read("config.txt").ok().or("")
+}
+"""
+fix_safety = "none"
+example_kind = "project"
+
+[[entry]]
+code = "E0809"
+title = "package hash does not match the lockfile"
+sections = ["12.5"]
+summary = "A fetched package's content hash differs from the hash recorded for it in `vow.lock`."
+explanation = """
+`vow.lock` records an algorithm-tagged hash of each fetched package's file tree, and every build verifies it. A mismatch means the source changed after the lockfile was written, for example a moved git tag or a replaced archive, so the build stops instead of compiling code nobody reviewed. The diagnostic names the package, the expected hash and the actual hash.
+"""
+example = """
+// file: vow.lock
+version = 1
+
+[[package]]
+name = "acme/kit"
+version = "1.4.2"
+source = "git+https://github.com/acme/kit#v1.4.2"
+hash = "sha256:9f2c...e1"
+
+// the files fetched for acme/kit v1.4.2 now hash to sha256:41ab...07
+"""
+fix = "Find out why the package changed. If the new contents are trusted, update the dependency so that the lockfile is regenerated; otherwise pin a source that matches the recorded hash."
+fixed = """
+// file: vow.lock
+version = 1
+
+[[package]]
+name = "acme/kit"
+version = "1.4.2"
+source = "git+https://github.com/acme/kit#v1.4.2"
+hash = "sha256:9f2c...e1"
+
+// the files fetched for acme/kit v1.4.2 hash to sha256:9f2c...e1, matching the lockfile
+"""
+fix_safety = "none"
+example_kind = "none"
+
+[[entry]]
+code = "E0810"
+title = "package not found"
+sections = ["12.9"]
+summary = "`vow add` was asked to add a package that does not exist at its source."
+explanation = """
+Before changing any file, `vow add` checks that the package exists at its source. When it does not, the command changes nothing, exits with code 1, and reports this code. Agents often invent plausible package names, and this check keeps an invented name out of the manifest. The diagnostic suggests close matches.
+"""
+example = """
+$ vow add acme/jsonn
+"""
+fix = "Check the package's owner and name and add the package that exists."
+fixed = """
+$ vow add acme/json
+"""
+fix_safety = "suggestion"
+example_kind = "none"
+
+[[entry]]
+code = "E0811"
+title = "no version satisfies every requirement"
+sections = ["12.4"]
+summary = "Version resolution finds no single version of a package that satisfies every requirement on it in the build."
+explanation = """
+Vow uses minimal version selection and allows only one version of each package in a build, chosen as the lowest version that satisfies every requirement on it. When the requirements do not overlap, for example `^2.0` from one package and `^1.4` from another, no version works. The diagnostic lists the conflicting requirements and the packages that state them.
+"""
+example = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://github.com/acme/kit", version = "^2.0" }
+"acme/web" = { path = "../web" }
+
+// file: ../web/vow.toml
+[package]
+name = "acme/web"
+version = "1.0.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://github.com/acme/kit", version = "^1.4" }
+"""
+fix = "Change one of the requirements so that a common version exists, or update the dependency that holds the old requirement."
+fixed = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://github.com/acme/kit", version = "^1.4" }
+"acme/web" = { path = "../web" }
+
+// file: ../web/vow.toml
+[package]
+name = "acme/web"
+version = "1.0.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://github.com/acme/kit", version = "^1.4" }
+"""
+fix_safety = "none"
+example_kind = "project"
+
+[[entry]]
+code = "E0812"
+title = "name shadows a standard module"
+sections = ["11.3"]
+summary = "A local module or dependency has the same first import segment as a standard library module."
+explanation = """
+Import paths look in the package, then its dependencies, then the standard library, so a local `json.vow` would silently replace the standard `json` module. Standard module names are therefore reserved as first segments of import paths. Rename the local module, or give the dependency a different local name with `as` in the manifest. The diagnostic points at the import.
+"""
+example = """
+// file: json.vow
+pub fn version() -> Int {
+    1
+}
+
+// file: main.vow
+import json
+
+fn main() uses io {
+    print(json.version())
+}
+"""
+fix = "Rename the module file, for example to `app_json.vow`, or set `as` on the dependency in `vow.toml`."
+fixed = """
+// file: app_json.vow
+pub fn version() -> Int {
+    1
+}
+
+// file: main.vow
+import app_json
+
+fn main() uses io {
+    print(app_json.version())
+}
+"""
+fix_safety = "suggestion"
+example_kind = "project"
+
+[[entry]]
+code = "E0813"
+title = "lockfile is out of date"
+sections = ["12.5"]
+summary = "`vow build --locked` found that the manifest's requirements no longer match `vow.lock`."
+explanation = """
+`--locked` promises that the build uses exactly the versions in the lockfile, which is what CI and release builds want. When the manifest's requirements have changed so that the recorded versions no longer satisfy them, the build fails instead of resolving again. Without `--locked`, the toolchain updates the lockfile and reports what changed.
+"""
+example = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://github.com/acme/kit", version = "^1.5" }
+
+// file: vow.lock
+version = 1
+
+[[package]]
+name = "acme/kit"
+version = "1.4.2"
+source = "git+https://github.com/acme/kit#v1.4.2"
+hash = "sha256:9f2c...e1"
+
+$ vow build --locked
+"""
+fix = "Run `vow build` without `--locked` to update the lockfile, review the change, and commit it."
+fixed = """
+// file: vow.toml
+[package]
+name = "acme/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://github.com/acme/kit", version = "^1.5" }
+
+// file: vow.lock
+version = 1
+
+[[package]]
+name = "acme/kit"
+version = "1.5.0"
+source = "git+https://github.com/acme/kit#v1.5.0"
+hash = "sha256:c71d...4a"
+
+$ vow build --locked
+"""
+fix_safety = "none"
+example_kind = "project"
+
+[[entry]]
+code = "E0814"
+title = "version bump too small for the API changes"
+sections = ["12.11"]
+summary = "`vow release` was given a version that is smaller than the public API changes since the last release require."
+explanation = """
+`vow release` compares the package with its previous release tag using the API diff. A breaking change, such as a new parameter on a public function, needs a major version bump (a minor bump below `1.0.0`), and a minor change such as a new public item needs at least a minor bump. The command refuses a smaller version so that semantic versions stay honest.
+"""
+example = """
+// file: src/lib.vow (at tag v1.2.0)
+pub fn load(path: Str) -> Str {
+    path
+}
+
+// file: src/lib.vow (now)
+pub fn load(path: Str, strict: Bool) -> Str {
+    if strict { path.trim() } else { path }
+}
+
+$ vow release 1.2.1
+"""
+fix = "Release with the version the change requires, here a new major version, or make the change compatible, for example by adding a new function instead of changing the old one."
+fixed = """
+// file: src/lib.vow (at tag v1.2.0)
+pub fn load(path: Str) -> Str {
+    path
+}
+
+// file: src/lib.vow (now)
+pub fn load(path: Str, strict: Bool) -> Str {
+    if strict { path.trim() } else { path }
+}
+
+$ vow release 2.0.0
+"""
+fix_safety = "none"
+example_kind = "project"

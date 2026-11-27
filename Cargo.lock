@@ -169,6 +169,30 @@ name = "vow_cli"
 version = "0.1.0"
 
 [[package]]
+name = "vow_db"
+version = "0.1.0"
+
+[[package]]
+name = "vow_diag"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
+name = "vow_hir"
+version = "0.1.0"
+
+[[package]]
+name = "vow_syntax"
+version = "0.1.0"
+dependencies = [
+ "vow_diag",
+]
+
+[[package]]
 name = "vow_test"
 version = "0.1.0"
 dependencies = [
@@ -176,6 +200,10 @@ dependencies = [
  "serde_json",
  "toml",
 ]
+
+[[package]]
+name = "vow_types"
+version = "0.1.0"
 
 [[package]]
 name = "winnow"
@@ -191,3 +219,15 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[patch.unused]]
+name = "salsa"
+version = "0.28.6"
+
+[[patch.unused]]
+name = "salsa-macro-rules"
+version = "0.28.6"
+
+[[patch.unused]]
+name = "salsa-macros"
+version = "0.28.6"

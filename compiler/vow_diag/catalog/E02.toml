@@ -1,0 +1,1219 @@
+# Catalog entries for E02xx: names, declarations and interfaces (spec 16.11).
+
+[[entry]]
+code = "E0201"
+title = "naming convention for types, constants and type parameters"
+sections = ["1.4", "2.16"]
+summary = "A type, interface, variant or type parameter does not start with an uppercase letter, or a constant is not written in upper snake case."
+explanation = """
+Naming rules are part of the language: types, interfaces, enum variants and type parameters start with an uppercase letter, functions, variables, fields and modules start with a lowercase letter or `_`, and constants are upper snake case such as `MAX_RETRIES`. The rule lets the parser and agents tell a type from a value by its spelling alone. The diagnostic points at the declaration and carries a safe fix that renames it and every use.
+"""
+example = """
+struct point {
+    x: Int,
+}
+
+fn main() uses io {
+    print(point { x: 1 })
+}
+"""
+fix = "Rename the type with an uppercase initial, `Point`, and update its uses."
+fixed = """
+struct Point {
+    x: Int,
+}
+
+fn main() uses io {
+    print(Point { x: 1 })
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0202"
+title = "duplicate definition"
+sections = ["6.1", "14.1"]
+summary = "Two items in one module have the same name, or two tests in one module have the same name."
+explanation = """
+Items in a module may appear in any order and refer to each other freely, so each name must refer to exactly one item. Vow has no overloading. Test names must also be unique within a module so that reports and `--filter` identify one test. The diagnostic points at the second definition, with the first as a secondary location.
+"""
+example = """
+fn helper() -> Int {
+    1
+}
+
+fn helper() -> Int {
+    2
+}
+
+fn main() uses io {
+    print(helper())
+}
+"""
+fix = "Rename one of the definitions, or remove the one you do not need."
+fixed = """
+fn helper() -> Int {
+    1
+}
+
+fn other_helper() -> Int {
+    2
+}
+
+fn main() uses io {
+    print(helper() + other_helper())
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0203"
+title = "private field"
+sections = ["2.12", "11.4"]
+summary = "Code outside a struct's module reads or writes a private field, or builds the struct with a literal while it has private fields."
+explanation = """
+Struct fields are private to the struct's module unless marked `pub`. A struct with any private field cannot be built with a literal outside its module, because the module may rely on invariants between its fields; it should offer a constructor instead. The diagnostic points at the field access or the literal and suggests making the field `pub`, which widens the module's interface.
+"""
+example = """
+// file: account.vow
+pub struct Account {
+    pub id: Int,
+    balance: Int,
+}
+
+// file: main.vow
+import account
+
+fn main() uses io {
+    let a = account.Account { id: 1, balance: 5 }
+    print(a)
+}
+"""
+fix = "Add a public constructor to the struct's module and call it, or mark the field `pub` if it is part of the interface."
+fixed = """
+// file: account.vow
+pub struct Account {
+    pub id: Int,
+    balance: Int,
+}
+
+pub fn open(id: Int, balance: Int) -> Account {
+    Account { id, balance }
+}
+
+// file: main.vow
+import account
+
+fn main() uses io {
+    let a = account.open(1, 5)
+    print(a)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "project"
+
+[[entry]]
+code = "E0204"
+title = "`Self` outside impl"
+sections = ["6.5"]
+summary = "`Self` is used outside an `impl` or `interface` block."
+explanation = """
+`Self` names the implementing type, so it has a meaning only inside an `impl` block or an interface declaration. In a free function there is no implementing type to refer to. The diagnostic points at `Self`.
+"""
+example = """
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn origin() -> Self {
+    Point { x: 0, y: 0 }
+}
+
+fn main() {}
+"""
+fix = "Write the type's name, `Point`, or move the function into `impl Point` as an associated function."
+fixed = """
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn origin() -> Point {
+    Point { x: 0, y: 0 }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0205"
+title = "type parameter with arguments"
+sections = ["2.16"]
+summary = "A type parameter is given type arguments, as in `C[Int]`."
+explanation = """
+A type parameter stands for one complete type, such as `[Int]` or `Str`, so it cannot itself take arguments: Vow has no higher-kinded types. Write the concrete type, or take a type parameter for the whole type and bound it by the interface you need. The diagnostic points at the type arguments.
+"""
+example = """
+fn count[C](items: C[Int]) -> Int {
+    items.len()
+}
+
+fn main() {}
+"""
+fix = "Use a concrete type such as `[Int]`, or make the whole type the parameter: `fn count[C: Iterable](items: C)`."
+fixed = """
+fn count(items: [Int]) -> Int {
+    items.len()
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0207"
+title = "interface used as a type"
+sections = ["7.3"]
+summary = "An interface name is used where a type is expected."
+explanation = """
+An interface is a set of requirements, not a type, so `[Shape]` does not say what is stored. Use a type parameter with a bound, `fn count[T: Shape](shapes: [T])`, when every element has the same type, or `any Shape` when values of different types are mixed and dispatch happens at run time. The diagnostic points at the interface name and suggests both forms.
+"""
+example = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+fn count(shapes: [Shape]) -> Int {
+    shapes.len()
+}
+
+fn main() {}
+"""
+fix = "Write `[any Shape]`, or use a bounded type parameter: `fn count[T: Shape](shapes: [T]) -> Int`."
+fixed = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+fn count(shapes: [any Shape]) -> Int {
+    shapes.len()
+}
+
+fn main() {}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0208"
+title = "unknown type"
+sections = ["2.1"]
+summary = "A type name does not name any type in scope."
+explanation = """
+Every type is either built in, declared in the current module, or reached through an imported module as `module.Type`. A misspelled name, or a type from a module that was not imported, has no meaning. The diagnostic points at the name and suggests the closest type in scope.
+"""
+example = """
+fn main() uses io {
+    let x: Strng = "a"
+    print(x)
+}
+"""
+fix = "Correct the spelling (`Str`), or import the module that declares the type and qualify it."
+fixed = """
+fn main() uses io {
+    let x: Str = "a"
+    print(x)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0209"
+title = "bound is not an interface"
+sections = ["7.2"]
+summary = "A type parameter's bound names something other than an interface or a function type."
+explanation = """
+A bound such as `T: Show` requires the type argument to implement an interface, and `F: fn(Int) -> Int` requires a function type. A struct or enum cannot be a bound, because Vow has no subtyping between named types: nothing else is a kind of `Label`. If the function only works on that one type, take it directly as a parameter. The diagnostic points at the bound.
+"""
+example = """
+struct Label {}
+
+fn describe[T: Label](x: T) -> Str {
+    "value"
+}
+
+fn main() {}
+"""
+fix = "Bound the parameter by an interface that provides what the body needs, such as `Show`, or take the concrete type directly."
+fixed = """
+fn describe[T: Show](x: T) -> Str {
+    "value {x}"
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0210"
+title = "duplicate field"
+sections = ["2.12", "4.2"]
+summary = "A struct declares the same field twice, or a struct literal gives the same field twice."
+explanation = """
+Field names are unique within a struct, and a struct literal gives every field exactly once. A repeated field is either a typo for another field or a leftover from an edit. The diagnostic points at the second occurrence.
+"""
+example = """
+struct P {
+    x: Int,
+    x: Int,
+}
+
+fn main() {}
+"""
+fix = "Rename or remove the repeated field."
+fixed = """
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0211"
+title = "empty enum"
+sections = ["2.13"]
+summary = "An enum is declared with no variants."
+explanation = """
+An enum needs at least one variant, because an enum with none could have no values. For a function that never returns, Vow has the type `Never`. The diagnostic points at the enum.
+"""
+example = """
+enum Status {}
+
+fn main() {}
+"""
+fix = "Add the variants the enum should have."
+fixed = """
+enum Status {
+    Active,
+    Closed,
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0212"
+title = "infinitely sized type"
+sections = ["2.12", "2.14"]
+summary = "A struct contains itself directly, or a type alias refers to itself."
+explanation = """
+A struct that holds itself as a plain field could have no finite value: each `Node` would contain another `Node` forever. A struct may contain itself through a list, map, set, option or enum, which ends the chain. A type alias is just another name for a type, so it may not refer to itself at all. The diagnostic points at the declaration.
+"""
+example = """
+struct Node {
+    value: Int,
+    next: Node,
+}
+
+fn main() {}
+"""
+fix = "Make the recursive field optional or a collection, for example `next: Node?` or `children: [Node]`, or use a recursive enum."
+fixed = """
+struct Node {
+    value: Int,
+    next: Node?,
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0213"
+title = "duplicate parameter"
+sections = ["6.3"]
+summary = "Two parameters of one function have the same name."
+explanation = """
+Parameter names must be unique, both so the body can refer to each one and because names double as optional call-site labels. The diagnostic points at the second parameter.
+"""
+example = """
+fn add(a: Int, a: Int) -> Int {
+    a
+}
+
+fn main() {}
+"""
+fix = "Rename one parameter and update the body."
+fixed = """
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0214"
+title = "`self` outside impl"
+sections = ["6.5"]
+summary = "A function outside an `impl` or `interface` block declares a `self` parameter."
+explanation = """
+A `self` parameter makes a function a method of a type, and the type is given by the enclosing `impl` block. A free function has no such type, so it cannot take `self`. The diagnostic points at the parameter.
+"""
+example = """
+struct Square {
+    side: Int,
+}
+
+fn area(self) -> Int {
+    1
+}
+
+fn main() {}
+"""
+fix = "Move the function into an `impl` block for the type, or give it an ordinary typed parameter."
+fixed = """
+struct Square {
+    side: Int,
+}
+
+impl Square {
+    fn area(self) -> Int {
+        self.side * self.side
+    }
+}
+
+fn main() uses io {
+    print(Square { side: 2 }.area())
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0216"
+title = "duplicate method"
+sections = ["6.5"]
+summary = "A type has two methods or associated functions with the same name."
+explanation = """
+A type may have several `impl` blocks, but each method or associated function name may be defined only once across them, because Vow has no overloading. The diagnostic points at the second definition, with the first as a secondary location.
+"""
+example = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+
+    fn get(self) -> Int {
+        self.count * 2
+    }
+}
+
+fn main() {}
+"""
+fix = "Rename one of the methods, or remove the one you do not need."
+fixed = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+
+    fn doubled(self) -> Int {
+        self.count * 2
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0217"
+title = "missing interface method"
+sections = ["7.4"]
+summary = "An `impl Interface for Type` block does not define a method that the interface requires and gives no default for."
+explanation = """
+An implementation must define every interface method that has no default body, so that any call through the interface has code to run. For `Show`, defining either `show` or `write_to` is enough. The diagnostic points at the `impl` header, names the missing methods, and suggests adding stubs with their signatures.
+"""
+example = """
+interface Shape {
+    fn area(self) -> Float
+    fn name(self) -> Str
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+}
+
+fn main() {}
+"""
+fix = "Define the missing method with the interface's signature, or give it a default body in the interface."
+fixed = """
+interface Shape {
+    fn area(self) -> Float
+    fn name(self) -> Str
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+
+    fn name(self) -> Str {
+        "square"
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0218"
+title = "method signature does not match the interface"
+sections = ["7.4"]
+summary = "A method in an `impl Interface for Type` block has different parameters, return type or `inout` markers from the interface method it implements."
+explanation = """
+Callers that use a type through an interface rely on the interface's signature, so each implementation must match it exactly after substituting `Self` with the implementing type. The diagnostic points at the implementation's signature and shows the interface's.
+"""
+example = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Int {
+        1
+    }
+}
+
+fn main() {}
+"""
+fix = "Change the method's signature to match the interface: `fn area(self) -> Float`."
+fixed = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0219"
+title = "method not in the interface"
+sections = ["7.4"]
+summary = "An `impl Interface for Type` block defines a method that the interface does not declare."
+explanation = """
+An interface implementation may define only the interface's own methods, so reading the interface tells you everything a call through it can do. Methods of the type itself belong in a plain `impl Type` block. The diagnostic points at the extra method.
+"""
+example = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+
+    fn perimeter(self) -> Float {
+        4.0 * self.side
+    }
+}
+
+fn main() {}
+"""
+fix = "Move the method into an `impl Sq` block, or add it to the interface if every shape should have it."
+fixed = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+}
+
+impl Sq {
+    fn perimeter(self) -> Float {
+        4.0 * self.side
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0221"
+title = "`main` takes no parameters"
+sections = ["6.9"]
+summary = "The program's `main` function declares parameters."
+explanation = """
+`main` is called by the runtime with nothing to pass, so it takes no parameters. Command-line arguments come from `env.args()`, which has the `env` effect and so shows up in `main`'s signature. The diagnostic points at the parameter list.
+"""
+example = """
+fn main(args: [Str]) uses io {
+    print(args)
+}
+"""
+fix = "Remove the parameters and read the arguments with `env.args()`, adding `import env` and `uses env`."
+fixed = """
+import env
+
+fn main() uses io, env {
+    print(env.args())
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0222"
+title = "ambiguous name"
+sections = ["2.13", "4.8"]
+summary = "An unqualified variant name matches variants of more than one enum in scope, or a method name matches methods of more than one interface the type implements."
+explanation = """
+A variant may be written without its enum's name only when exactly one enum in scope has a variant of that name. Likewise, a method call resolves through interfaces only when one interface in scope provides that method. When two candidates exist, Vow refuses to pick one. The diagnostic points at the name and suggests qualifying it, as `Paint.Red` or `Interface.m(v, args)`.
+"""
+example = """
+enum Light {
+    Red,
+    Green,
+}
+
+enum Paint {
+    Red,
+    Blue,
+}
+
+fn main() uses io {
+    let l: Light = Light.Red
+    print(l)
+    let x = Red
+    print(x)
+}
+"""
+fix = "Qualify the name with its enum, `Paint.Red`, or for a method call, with its interface."
+fixed = """
+enum Light {
+    Red,
+    Green,
+}
+
+enum Paint {
+    Red,
+    Blue,
+}
+
+fn main() uses io {
+    let l: Light = Light.Red
+    print(l)
+    let x = Paint.Red
+    print(x)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0223"
+title = "unknown variant"
+sections = ["2.13"]
+summary = "A qualified variant such as `Color.Blue` names a variant the enum does not have."
+explanation = """
+Enums are closed: their variants are exactly those declared, which is what lets `match` check exhaustiveness. A variant that is not declared is usually a typo or a missing declaration. The diagnostic points at the variant name and suggests the closest declared variant.
+"""
+example = """
+enum Color {
+    Red,
+    Green,
+}
+
+fn main() uses io {
+    print(Color.Blue)
+}
+"""
+fix = "Use a declared variant, or add the variant to the enum (and handle it in every `match`)."
+fixed = """
+enum Color {
+    Red,
+    Green,
+}
+
+fn main() uses io {
+    print(Color.Green)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0224"
+title = "`self` in a non-method"
+sections = ["6.5"]
+summary = "`self` is used in the body of a function that has no `self` parameter, such as an associated function."
+explanation = """
+Inside an `impl` block, only methods, the functions whose first parameter is `self` or `inout self`, have a receiver. An associated function is called as `Type.name(args)` with no value, so `self` means nothing in its body. The diagnostic points at the use of `self`.
+"""
+example = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn current() -> Int {
+        self.count
+    }
+}
+
+fn main() {}
+"""
+fix = "Add `self` as the first parameter to make the function a method, or pass the value as an ordinary parameter."
+fixed = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn current(self) -> Int {
+        self.count
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0225"
+title = "type used as a value"
+sections = ["4.8"]
+summary = "A type name appears where a value is expected."
+explanation = """
+A type name on its own is not a value. To make a struct value, write a struct literal with every field; to call a constructor, write `Type.name(args)`. The diagnostic points at the type name.
+"""
+example = """
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    let p = Point
+    print(p)
+}
+"""
+fix = "Build a value: `Point { x: 0, y: 0 }`, or call an associated function such as `Point.origin()`."
+fixed = """
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    let p = Point { x: 0, y: 0 }
+    print(p)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0226"
+title = "module used as a value"
+sections = ["11.3"]
+summary = "An imported module's name is used as a value."
+explanation = """
+`import json` makes the module's public items available as `json.name`, but the module itself is not a value that can be printed, stored or passed. The diagnostic points at the module name.
+"""
+example = """
+import json
+
+fn main() uses io {
+    print(json)
+}
+"""
+fix = "Refer to an item inside the module, such as `json.parse(text)`."
+fixed = """
+import json
+
+fn main() uses io {
+    print(json.parse("[1, 2]"))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0227"
+title = "unknown name"
+sections = ["11.5"]
+summary = "A name does not refer to any variable, parameter, item, imported name or prelude item in scope."
+explanation = """
+Names are resolved from local variables outward to the module's items, imported names, imported modules and the prelude. A name found in none of them is usually a typo or a missing import. The diagnostic points at the name and suggests close matches from every scope, including public items of standard modules that are not imported, so `sqrt` suggests `import math`.
+"""
+example = """
+fn main() uses io {
+    let total = 3
+    print(totl)
+}
+"""
+fix = "Correct the spelling, declare the name, or add the import the message suggests."
+fixed = """
+fn main() uses io {
+    let total = 3
+    print(total)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0228"
+title = "wrong number of type arguments"
+sections = ["7.1"]
+summary = "A generic type or function is used with more or fewer type arguments than it declares."
+explanation = """
+Each generic item declares a fixed list of type parameters, such as the two of `Map[K, V]`, and every use must supply all of them or none, letting inference fill them in. The diagnostic points at the type arguments and says how many were expected.
+"""
+example = """
+fn main() uses io {
+    let m: Map[Str] = {}
+    print(m)
+}
+"""
+fix = "Give every type argument: `Map[Str, Int]`."
+fixed = """
+fn main() uses io {
+    let m: Map[Str, Int] = {}
+    print(m)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0229"
+title = "module has no such item"
+sections = ["11.3"]
+summary = "An import or a qualified name refers to an item that the module does not provide publicly."
+explanation = """
+`import json.{parse}` and `json.parse` refer to the public items of the `json` module. A name the module does not declare, or declares without `pub`, cannot be reached from another module. The diagnostic points at the name and suggests the closest public item; `vow api` lists a module's interface.
+"""
+example = """
+import json.{parsee}
+
+fn main() {}
+"""
+fix = "Use the item's correct name, here `parse`."
+fixed = """
+import json.{parse}
+
+fn main() uses io {
+    print(parse("[1]"))
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0230"
+title = "method called without a receiver"
+sections = ["6.5"]
+summary = "A method, a function whose first parameter is `self`, is called through its type name as if it were an associated function."
+explanation = """
+A method works on a value, so it is called as `value.method(args)`. Writing `Counter.get()` gives the method no receiver. The diagnostic points at the call and carries a safe fix that rewrites it as a call on a value.
+"""
+example = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+}
+
+fn main() uses io {
+    let c = Counter { count: 3 }
+    print(Counter.get())
+}
+"""
+fix = "Call the method on a value: `c.get()`."
+fixed = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+}
+
+fn main() uses io {
+    let c = Counter { count: 3 }
+    print(c.get())
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0231"
+title = "associated function called on a value"
+sections = ["6.5"]
+summary = "An associated function, one without a `self` parameter, is called on a value with method syntax."
+explanation = """
+Associated functions such as constructors belong to the type, not to a value, so they are called as `Type.name(args)`. Calling one as `value.name()` suggests the value is used when it is not. The diagnostic points at the call and carries a safe fix that rewrites it with the type name.
+"""
+example = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn new() -> Counter {
+        Counter { count: 0 }
+    }
+}
+
+fn main() uses io {
+    let c = Counter { count: 3 }
+    let d = c.new()
+    print(c)
+    print(d)
+}
+"""
+fix = "Call it through the type: `Counter.new()`."
+fixed = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn new() -> Counter {
+        Counter { count: 0 }
+    }
+}
+
+fn main() uses io {
+    let c = Counter { count: 3 }
+    let d = Counter.new()
+    print(c)
+    print(d)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0232"
+title = "conflicting or orphan implementation"
+sections = ["7.4", "7.7"]
+summary = "An interface is implemented for a type outside the packages that declare them, two implementations of an interface can overlap, or `Send` is implemented by hand."
+explanation = """
+An implementation is allowed only in the package that declares the interface or the package that declares the type, and two implementations of one interface may never apply to the same type. These rules keep the implementation for any type unique, so adding a dependency can never change which code runs. `Send` is derived by the compiler and cannot be implemented. The diagnostic points at the `impl` header.
+"""
+example = """
+impl Show for Int {
+    fn show(self) -> Str {
+        "int"
+    }
+}
+
+fn main() {}
+"""
+fix = "Declare your own type that wraps the value and implement the interface for it, or remove the conflicting implementation."
+fixed = """
+struct Celsius {
+    degrees: Int,
+}
+
+impl Show for Celsius {
+    fn show(self) -> Str {
+        "{self.degrees} C"
+    }
+}
+
+fn main() uses io {
+    print(Celsius { degrees: 20 })
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0233"
+title = "interface cannot be used with `any`"
+sections = ["7.10"]
+summary = "`any I` is used with an interface that cannot be called through run-time dispatch."
+explanation = """
+`any I` can hold a value of any type that implements `I` only if every method can be called without knowing that type: each method takes `self` or `inout self`, does not mention `Self` elsewhere, has no type parameters, and does not declare `uses *`, and every associated type is fixed in the `any` type. The diagnostic points at the `any` type and names the method that prevents it.
+"""
+example = """
+interface Job {
+    fn run(self) uses *
+}
+
+struct Hello {}
+
+impl Job for Hello {
+    fn run(self) uses io {
+        print("hello")
+    }
+}
+
+fn main() uses io {
+    let jobs: [any Job] = [Hello {}]
+    print(jobs.len())
+}
+"""
+fix = "Change the interface so that every method qualifies, for example by declaring concrete effects instead of `uses *`, or use a bounded type parameter instead of `any`."
+fixed = """
+interface Job {
+    fn run(self) uses io
+}
+
+struct Hello {}
+
+impl Job for Hello {
+    fn run(self) uses io {
+        print("hello")
+    }
+}
+
+fn main() uses io {
+    let jobs: [any Job] = [Hello {}]
+    print(jobs.len())
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0234"
+title = "missing associated type"
+sections = ["7.6"]
+summary = "An implementation of an interface does not define one of the interface's associated types."
+explanation = """
+An interface with an associated type, such as `Iterator` with `Item`, leaves that type for each implementation to fix, and code using the interface relies on knowing it. The implementation must therefore define it with `type Item = ...`. The diagnostic points at the `impl` header and names the missing type.
+"""
+example = """
+struct Ones {}
+
+impl Iterator for Ones {
+    fn next(inout self) -> Int? {
+        Some(1)
+    }
+}
+
+fn main() {}
+"""
+fix = "Define the associated type in the implementation: `type Item = Int`."
+fixed = """
+struct Ones {}
+
+impl Iterator for Ones {
+    type Item = Int
+    fn next(inout self) -> Int? {
+        Some(1)
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0235"
+title = "unknown associated type"
+sections = ["7.6"]
+summary = "`Self.Name` or `T.Name` refers to an associated type that the interface does not declare."
+explanation = """
+Associated types are reached as `Self.Item` inside an interface and as `T.Item` through a bound, and only the names the interface declares exist. The diagnostic points at the name.
+"""
+example = """
+interface Container {
+    type Item
+    fn items(self) -> [Self.Item]
+}
+
+fn first_item[C: Container](c: C) -> C.Element? {
+    c.items().first()
+}
+
+fn main() {}
+"""
+fix = "Use the associated type the interface declares: `C.Item`."
+fixed = """
+interface Container {
+    type Item
+    fn items(self) -> [Self.Item]
+}
+
+fn first_item[C: Container](c: C) -> C.Item? {
+    c.items().first()
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0236"
+title = "name imported twice"
+sections = ["11.3"]
+summary = "Two imports bring the same name into one module."
+explanation = """
+Each name in a module must refer to one thing, so two imports may not introduce the same name, whether two items with the same name from different modules or two modules with the same last segment. Vow does not pick one silently. The diagnostic points at the second import and suggests renaming one with `as`.
+"""
+example = """
+import fs.{write}
+import io.{write}
+
+fn main() {}
+"""
+fix = "Rename one import with `as`, for example `import io.{write as write_out}`, or use the qualified form `io.write`."
+fixed = """
+import fs.{write}
+import io.{write as write_out}
+
+fn main() uses io, fs {
+    let _ = write("log.txt", "started")
+    let _ = write_out("saved")
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0237"
+title = "unknown loop label"
+sections = ["4.11"]
+summary = "`break` or `continue` names a label that no enclosing loop has."
+explanation = """
+A labeled `break` or `continue` refers to an enclosing loop declared with that label, as in `outer: for ...`. A label with no matching loop is usually a typo or a loop whose label was removed. The diagnostic points at the label.
+"""
+example = """
+fn main() uses io {
+    for i in 0..3 {
+        if i == 1 {
+            break outer
+        }
+        print(i)
+    }
+}
+"""
+fix = "Label the loop, `outer: for i in 0..3 { ... }`, or use a plain `break`."
+fixed = """
+fn main() uses io {
+    outer: for i in 0..3 {
+        if i == 1 {
+            break outer
+        }
+        print(i)
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0238"
+title = "unknown or misplaced attribute"
+sections = ["6.8"]
+summary = "An attribute is not one Vow defines, or is attached to something it does not apply to."
+explanation = """
+Vow 1.0 defines five attributes: `@discardable` and `@deprecated` on items, `@link` on `extern` blocks, `@c_name` on extern functions and `@sendable` on extern handles. Any other attribute, or one of these in the wrong place, is rejected so that it cannot be silently ignored. The diagnostic points at the attribute.
+"""
+example = """
+@inline_always
+fn f() -> Int {
+    1
+}
+
+fn main() uses io {
+    print(f())
+}
+"""
+fix = "Remove the attribute, or move it to an item it applies to."
+fixed = """
+fn f() -> Int {
+    1
+}
+
+fn main() uses io {
+    print(f())
+}
+"""
+fix_safety = "none"
+example_kind = "single"

@@ -1,0 +1,230 @@
+# Catalog entries for E05xx: patterns (spec 16.11).
+
+[[entry]]
+code = "E0501"
+title = "refutable pattern where an irrefutable one is required"
+sections = ["5.8"]
+summary = "A `let`, `var`, parameter or `for` loop uses a pattern that does not match every value of its type."
+explanation = """
+`let`, `var`, function and closure parameters and `for` loops bind unconditionally, so their patterns must match every value: bindings, `_`, tuples and structs of such patterns, and single-variant enums. A pattern like `Some(x)` can fail, and there would be nothing to bind. The diagnostic points at the pattern and suggests `let ... else` or `if let`.
+"""
+example = """
+fn main() uses io {
+    let Some(x) = [1].first()
+    print(x)
+}
+"""
+fix = "Use `let Some(x) = ... else { return }`, `if let`, or a `match` that handles the other case."
+fixed = """
+fn main() uses io {
+    let Some(x) = [1].first() else {
+        return
+    }
+    print(x)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0502"
+title = "pattern does not fit the type"
+sections = ["5.1", "5.2"]
+summary = "A pattern can never match the type of the value it is checked against, or is a literal pattern Vow does not allow."
+explanation = """
+Each pattern is checked against the type of the value it matches: a string literal cannot match an `Int`, and a variant of one enum cannot match another enum. `NaN` float patterns and empty range patterns are also rejected, because they could never match. The diagnostic points at the pattern and shows the value's type.
+"""
+example = """
+fn main() uses io {
+    match 3 {
+        "three" => print("str"),
+        _ => print("other"),
+    }
+}
+"""
+fix = "Write a pattern of the scrutinee's type, here the integer `3`."
+fixed = """
+fn main() uses io {
+    match 3 {
+        3 => print("three"),
+        _ => print("other"),
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0503"
+title = "alternatives bind different names"
+sections = ["5.6"]
+summary = "The alternatives of an `|` pattern do not all bind the same names with the same types."
+explanation = """
+The body of an arm runs after any one of its alternatives matched, so it can only use names that every alternative binds, with the same type in each. An alternative that binds `x` while another binds `y` would leave one of them undefined. The diagnostic points at the alternative whose bindings differ.
+"""
+example = """
+fn main() uses io {
+    let p = (1, 2)
+    match p {
+        (x, 0) | (0, y) => print("axis"),
+        _ => print("other"),
+    }
+}
+"""
+fix = "Bind the same names in every alternative, use `_` for parts you do not need, or split the alternatives into separate arms."
+fixed = """
+fn main() uses io {
+    let p = (1, 2)
+    match p {
+        (_, 0) | (0, _) => print("axis"),
+        _ => print("other"),
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0504"
+title = "wrong number of fields in pattern"
+sections = ["5.4"]
+summary = "A tuple or variant pattern lists a different number of fields than the tuple or variant has."
+explanation = """
+Tuple and variant patterns are positional, so they must list one subpattern for each field. Use `_` for a field you want to ignore. The diagnostic points at the pattern and says how many fields were expected.
+"""
+example = """
+enum Shape {
+    Rect(Float, Float),
+}
+
+fn main() uses io {
+    match Shape.Rect(1.0, 2.0) {
+        Rect(w) => print(w),
+    }
+}
+"""
+fix = "List every field, using `_` for the ones you ignore: `Rect(w, _)`."
+fixed = """
+enum Shape {
+    Rect(Float, Float),
+}
+
+fn main() uses io {
+    match Shape.Rect(1.0, 2.0) {
+        Rect(w, h) => print(w * h),
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0505"
+title = "incomplete struct pattern"
+sections = ["5.4"]
+summary = "A struct pattern leaves out fields and does not end with `..`."
+explanation = """
+A struct pattern names every field, or ends with `..` to say the rest are ignored on purpose. Requiring the `..` means that adding a field to a struct shows up at every pattern that might need to handle it. The diagnostic points at the pattern and carries a safe fix that adds `..`.
+"""
+example = """
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    let P { x } = P { x: 1, y: 2 }
+    print(x)
+}
+"""
+fix = "End the pattern with `..`: `P { x, .. }`, or name the missing fields."
+fixed = """
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    let P { x, .. } = P { x: 1, y: 2 }
+    print(x)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0506"
+title = "non-exhaustive match"
+sections = ["5.9"]
+summary = "A `match` has no unguarded arm for some value of the scrutinee's type."
+explanation = """
+A `match` must handle every value its scrutinee can have, so adding a variant to an enum finds every place that needs updating. Exhaustiveness is decided by variants, `true` and `false`, tuple and struct fields, list lengths and exact integer ranges; strings and floats need a binding or `_`, and arms with guards do not count. The diagnostic points at the arm list, names a value no arm matches written as a pattern, and suggests adding arms.
+"""
+example = """
+enum Shape {
+    Circle(Float),
+    Square(Float),
+    Empty,
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Circle(r) => r * r,
+        Square(w) => w * w,
+    }
+}
+
+fn main() uses io {
+    print(area(Shape.Empty))
+}
+"""
+fix = "Add an arm for each missing case, here `Empty => 0.0`, or a final `_` arm."
+fixed = """
+enum Shape {
+    Circle(Float),
+    Square(Float),
+    Empty,
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Circle(r) => r * r,
+        Square(w) => w * w,
+        Empty => 0.0,
+    }
+}
+
+fn main() uses io {
+    print(area(Shape.Empty))
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0507"
+title = "more than one `..` in a list pattern"
+sections = ["5.5"]
+summary = "A list pattern uses `..` more than once."
+explanation = """
+`..` in a list pattern matches any number of elements, so with two of them the split between them would be ambiguous. One `..` is allowed, at the start, middle or end: `[first, ..]`, `[.., last]`, `[first, .., last]`. The diagnostic points at the second `..`.
+"""
+example = """
+fn main() uses io {
+    match [1, 2, 3] {
+        [.., x, ..] => print(x),
+        _ => print("none"),
+    }
+}
+"""
+fix = "Keep one `..` and say which element you mean, such as `[.., x]` for the last."
+fixed = """
+fn main() uses io {
+    match [1, 2, 3] {
+        [.., x] => print(x),
+        _ => print("none"),
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"

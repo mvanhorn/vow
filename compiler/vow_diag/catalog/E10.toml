@@ -1,0 +1,131 @@
+# Catalog entries for E10xx: C interop (spec 16.11).
+
+[[entry]]
+code = "E1001"
+title = "type cannot cross the C boundary"
+sections = ["18.3", "18.4"]
+summary = "An extern function, extern struct or callback signature uses a type without a fixed C representation, such as `Str`, a list or an ordinary struct."
+explanation = """
+Values cross into C only through the `ffi` types, such as `ffi.CInt`, `ffi.CStr`, `ffi.Ptr` and `ffi.Buf`, and through extern structs and enums, because only these have a fixed C layout. Vow strings and lists are reference-counted values that C must never hold. A `Str` argument is passed for an `ffi.CStr` parameter and copied into a NUL-terminated buffer for the call. The diagnostic points at the type.
+"""
+example = """
+extern {
+    fn puts(s: Str) -> ffi.CInt uses ffi
+}
+
+fn main() {}
+"""
+fix = "Use the matching `ffi` type in the declaration, here `ffi.CStr`."
+fixed = """
+extern {
+    fn puts(s: ffi.CStr) -> ffi.CInt uses ffi
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E1002"
+title = "callback is not a plain function"
+sections = ["18.7"]
+summary = "A closure, or a function that captures values, is passed for an `ffi.FnPtr` parameter."
+explanation = """
+A C function pointer is just a code address, with no room for captured values, so only a named Vow function that captures nothing and uses only `ffi` types can be passed. State that the callback needs goes through the C library's user-data pointer, typically an `ffi.Ptr` from a handle. The diagnostic points at the argument.
+"""
+example = """
+extern {
+    fn qsort(base: ffi.Ptr, n: ffi.CSize, size: ffi.CSize, cmp: ffi.FnPtr[fn(ffi.Ptr, ffi.Ptr) -> ffi.CInt]) uses ffi
+}
+
+fn sort_raw(p: ffi.Ptr, n: Int) uses ffi {
+    let flip: ffi.CInt = -1
+    qsort(p, ffi.CSize.from_int(n), 8, fn(a, b) => flip)
+}
+
+fn main() {}
+"""
+fix = "Declare a named top-level function with the callback's signature and pass it by name."
+fixed = """
+extern {
+    fn qsort(base: ffi.Ptr, n: ffi.CSize, size: ffi.CSize, cmp: ffi.FnPtr[fn(ffi.Ptr, ffi.Ptr) -> ffi.CInt]) uses ffi
+}
+
+fn flip(_a: ffi.Ptr, _b: ffi.Ptr) -> ffi.CInt {
+    -1
+}
+
+fn sort_raw(p: ffi.Ptr, n: Int) uses ffi {
+    qsort(p, ffi.CSize.from_int(n), 8, flip)
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E1003"
+title = "handle release function has the wrong signature"
+sections = ["18.6"]
+summary = "The release function named by an `extern handle` declaration is not a function `fn(ffi.Ptr) uses ffi` in the same module."
+explanation = """
+When the last copy of a handle goes away, the runtime calls its release function exactly once with the wrapped pointer and nothing else. The function must therefore take a single `ffi.Ptr`, declare `uses ffi`, and live in the same module as the handle. The diagnostic points at the handle declaration and shows the release function's signature.
+"""
+example = """
+extern {
+    fn free(p: ffi.Ptr) uses ffi
+}
+
+extern handle Buffer = ffi.Ptr release release_buffer
+
+fn release_buffer(p: ffi.Ptr, extra: Int) uses ffi {
+    free(p)
+}
+
+fn main() {}
+"""
+fix = "Give the release function exactly one `ffi.Ptr` parameter and `uses ffi`."
+fixed = """
+extern {
+    fn free(p: ffi.Ptr) uses ffi
+}
+
+extern handle Buffer = ffi.Ptr release release_buffer
+
+fn release_buffer(p: ffi.Ptr) uses ffi {
+    free(p)
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E1004"
+title = "extern block outside a binding file, or missing `@link`"
+sections = ["18.2", "18.8"]
+summary = "An extern function names a symbol that is not in the C standard library of every supported target, and its block has no `@link` naming the library."
+explanation = """
+Functions from the C standard library need no `@link`, but any other library must be named so that the toolchain knows what to link on every target. Without it the program would fail at link time, or only on some platforms. The diagnostic points at the declaration whose symbol has no library.
+"""
+example = """
+extern {
+    fn sqlite3_libversion() -> ffi.CStr uses ffi
+}
+
+fn main() {}
+"""
+fix = "Add `@link(\"name\")` to the extern block, and list the library under `[native] libs` in `vow.toml` for a package."
+fixed = """
+@link("sqlite3")
+extern {
+    fn sqlite3_libversion() -> ffi.CStr uses ffi
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"

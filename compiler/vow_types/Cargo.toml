@@ -1,0 +1,13 @@
+[package]
+name = "vow_types"
+description = "Type, effect, pattern, mutation and contract checking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

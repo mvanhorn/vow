@@ -1,0 +1,608 @@
+# Catalog entries for E01xx: lexical structure and syntax (spec 16.11).
+
+[[entry]]
+code = "E0101"
+title = "unexpected character or invalid text"
+sections = ["1.1", "1.4"]
+summary = "The source contains a character that is not part of Vow's syntax, a non-ASCII letter in an identifier, a lone carriage return, or bytes that are not valid UTF-8."
+explanation = """
+A Vow file is UTF-8 text made of ASCII identifiers, operators and punctuation; letters outside ASCII may appear only in strings and comments. The lexer rejects anything else at the first offending character, such as `$`, a backtick, `é` in a name, or a lone carriage return. Keeping identifiers ASCII means every tool and every agent reads the same names. The diagnostic points at the character itself.
+"""
+example = """
+fn main() uses io {
+    let price = $5
+    print(price)
+}
+"""
+fix = "Remove the character, or move it into a string or comment. Rename identifiers to use only ASCII letters, digits and `_`."
+fixed = """
+fn main() uses io {
+    let price = 5
+    print(price)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0102"
+title = "integer literal out of range or malformed"
+sections = ["1.6"]
+summary = "An integer literal does not fit its type, or is written with a leading zero."
+explanation = """
+An integer literal has type `Int` unless the expected type is another integer type, and its value must fit that type: `Int` holds -2^63 to 2^63-1. A leading zero followed by more digits, such as `007`, is rejected because other languages read it as octal; Vow writes octal as `0o7`. The diagnostic points at the literal and, for a leading zero, offers a safe fix that removes the zeros.
+"""
+example = """
+fn main() uses io {
+    print(007)
+}
+"""
+fix = "Remove the leading zeros (`7`), or write `0o7` if octal was meant. For a value too large for `Int`, use a wider type such as `UInt64` or a `Float`."
+fixed = """
+fn main() uses io {
+    print(7)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0103"
+title = "single quotes"
+sections = ["1.8"]
+summary = "Single quotes were used for a string or character, and Vow has neither single-quoted strings nor a character type."
+explanation = """
+Strings are always written in double quotes, and a single character is just a one-scalar `Str`. Writing `'a'` is a habit from languages with a `char` type. The diagnostic points at the quoted text and carries a safe fix that replaces the single quotes with double quotes.
+"""
+example = """
+fn main() uses io {
+    let c = 'a'
+    print(c)
+}
+"""
+fix = "Use double quotes: `\"a\"`."
+fixed = """
+fn main() uses io {
+    let c = "a"
+    print(c)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0104"
+title = "unterminated string"
+sections = ["1.8"]
+summary = "A string literal reaches the end of its line, or a raw or multi-line string reaches the end of the file, without its closing delimiter."
+explanation = """
+An ordinary string may not contain a raw newline, so it must close on the line where it opens. Raw strings must close with the same number of `#` they opened with, and a multi-line string must end at a line holding only `\"\"\"`, with no content line indented less than that closing line. The diagnostic points at the opening quote, and the rest of the file is still parsed so other errors are reported too.
+"""
+example = """
+fn main() uses io {
+    let greeting = "hello
+    print(greeting)
+}
+"""
+fix = "Close the string on the same line. For text that spans lines, use `\\n`, a raw string `r\"...\"` or a multi-line string."
+fixed = """
+fn main() uses io {
+    let greeting = "hello"
+    print(greeting)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0105"
+title = "invalid escape sequence"
+sections = ["1.8.1"]
+summary = "A string contains a backslash escape that Vow does not define, or a `\\u{...}` escape that names no Unicode scalar value."
+explanation = '''
+The escapes are `\n`, `\r`, `\t`, `\0`, `\\`, `\"`, `\{`, `\}` and `\u{...}` with one to six hexadecimal digits. Any other escape, and a `\u{...}` that names a surrogate or a value above `10FFFF`, is rejected rather than guessed at. The diagnostic points at the escape.
+'''
+example = '''
+fn main() uses io {
+    print("bad \q escape")
+}
+'''
+fix = "Use one of the defined escapes. To write a backslash itself, double it: `\\\\`. For text with many backslashes, use a raw string `r\"...\"`."
+fixed = '''
+fn main() uses io {
+    print("bad \\q escape")
+}
+'''
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0106"
+title = "bad string interpolation"
+sections = ["1.8.2"]
+summary = "An interpolation in a string is empty, unclosed, or uses a format specifier such as `{x:.2}`."
+explanation = """
+Inside a string, `{` starts an interpolation that holds exactly one expression and runs to the matching `}`. Vow has no format specifiers: width, padding and precision are ordinary method calls such as `fixed`, `pad_left` and `pad_right`, so formatting is visible in the code and checked like any other call. The diagnostic points at the interpolation and names the method that does the same job. A literal brace is written `\\{`.
+"""
+example = """
+fn main() uses io {
+    let price = 3.14159
+    print("price: {price:.2}")
+}
+"""
+fix = "Call the formatting method inside the interpolation, for example `{price.fixed(2)}`, or escape a literal brace as `\\{`."
+fixed = """
+fn main() uses io {
+    let price = 3.14159
+    print("price: {price.fixed(2)}")
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0110"
+title = "unexpected token"
+sections = ["1.3", "1.7", "3.3"]
+summary = "The parser found a token that cannot appear at this point in the program."
+explanation = """
+This is the general syntax error: the message names what the parser expected and what it found. Common causes are a block comment `/* ... */` (Vow has only line comments), a float written without a digit on both sides of the point such as `.5` or `1.`, and assignment used as an expression, as in `if x = 1`. The diagnostic points at the unexpected token.
+"""
+example = """
+fn main() uses io {
+    /* say hello */
+    print("hi")
+}
+"""
+fix = "Rewrite the construct in Vow syntax: use `//` comments, write floats as `0.5` and `1.0`, and compare with `==` in conditions."
+fixed = """
+fn main() uses io {
+    // say hello
+    print("hi")
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0111"
+title = "top-level variable"
+sections = ["3.2", "6.1"]
+summary = "A `let` or `var` declaration appears at the top level of a module, and Vow has no global variables."
+explanation = """
+The top level of a module holds only items: imports, functions, types, `impl` blocks, constants, `extern` blocks and tests. Global mutable state is left out on purpose, because it breaks value semantics and makes functions depend on hidden inputs. The diagnostic points at the declaration and suggests turning it into a constant; if the value must change, pass it through parameters instead.
+"""
+example = """
+var counter = 0
+
+fn main() uses io {
+    print(counter)
+}
+"""
+fix = "Declare a constant with a type and an upper snake case name, `const COUNTER: Int = 0`, or move the variable into the function that uses it."
+fixed = """
+const COUNTER: Int = 0
+
+fn main() uses io {
+    print(COUNTER)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0112"
+title = "`self` not first"
+sections = ["6.5"]
+summary = "A method declares `self` or `inout self` after another parameter."
+explanation = """
+In a method, the receiver must be the first parameter, so that `value.method(args)` maps the value to `self` and the arguments to the rest in order. The diagnostic points at the misplaced `self` and carries a safe fix that moves it to the front.
+"""
+example = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn add(by: Int, self) -> Int {
+        self.count + by
+    }
+}
+
+fn main() {}
+"""
+fix = "Move `self` to the front of the parameter list: `fn add(self, by: Int) -> Int`."
+fixed = """
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn add(self, by: Int) -> Int {
+        self.count + by
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0113"
+title = "parameter without a type"
+sections = ["2.15", "6.3"]
+summary = "A function parameter is declared without a type annotation."
+explanation = """
+Item signatures are explicit in Vow: every parameter of a named function has a written type. Inference stays inside function bodies, so a caller's types never depend on a callee's body. Only closure parameters may omit their types, and only when the expected type supplies them. The diagnostic points at the parameter.
+"""
+example = """
+fn double(x) -> Int {
+    x * 2
+}
+
+fn main() uses io {
+    print(double(2))
+}
+"""
+fix = "Write the parameter's type: `fn double(x: Int) -> Int`."
+fixed = """
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+fn main() uses io {
+    print(double(2))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0114"
+title = "missing return type syntax"
+sections = ["2.15"]
+summary = "A function's return type is written without `->`, for example `fn f(): Int`."
+explanation = """
+A return type follows the parameter list after `->`, as in `fn f() -> Int`; a function with no `->` returns `()`. Writing `: Int` is a habit from TypeScript and Python annotations. The diagnostic points at the `:` and carries a safe fix that replaces it with `->`.
+"""
+example = """
+fn double(x: Int): Int {
+    x * 2
+}
+
+fn main() uses io {
+    print(double(2))
+}
+"""
+fix = "Replace `:` with `->`: `fn double(x: Int) -> Int`."
+fixed = """
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+fn main() uses io {
+    print(double(2))
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0115"
+title = "variant fields use parentheses"
+sections = ["2.13"]
+summary = "An enum variant declares named fields in braces, and Vow variants carry only positional fields."
+explanation = """
+A variant is written `Circle(Float)` or `Rect(Float, Float)`; named-field variants such as `Circle { r: Float }` are not part of Vow. When the fields need names, declare a struct and give the variant that struct as its field. The diagnostic points at the variant and carries a safe fix that converts the braces to positional fields.
+"""
+example = """
+enum Shape {
+    Circle { r: Float },
+    Empty,
+}
+
+fn main() uses io {
+    print(Shape.Empty)
+}
+"""
+fix = "Write the fields positionally: `Circle(Float)`."
+fixed = """
+enum Shape {
+    Circle(Float),
+    Empty,
+}
+
+fn main() uses io {
+    print(Shape.Empty)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0116"
+title = "map type syntax"
+sections = ["2.9"]
+summary = "A map type is written as `{K: V}` or `Map<K, V>` instead of `Map[K, V]`."
+explanation = """
+The map type is `Map[K, V]`. Braces write map values, `{\"a\": 1}`, never map types, and type arguments always use square brackets. The diagnostic points at the type and carries a safe fix that rewrites it as `Map[K, V]`.
+"""
+example = """
+fn main() uses io {
+    let m: {Str: Int} = {}
+    print(m)
+}
+"""
+fix = "Write the type as `Map[Str, Int]`."
+fixed = """
+fn main() uses io {
+    let m: Map[Str, Int] = {}
+    print(m)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0117"
+title = "generics use square brackets"
+sections = ["1.10", "2.16"]
+summary = "Type parameters or type arguments are written in angle brackets, such as `fn first<T>` or `Vec<Int>`."
+explanation = """
+Vow writes generics in square brackets: `fn first[T](xs: [T])`, `Map[Str, Int]`, `List[Int]`. Angle brackets are only comparison operators, which keeps the grammar free of the ambiguity between `<` as an operator and `<` as a bracket. The diagnostic points at the brackets and carries a safe fix that converts them.
+"""
+example = """
+fn first<T>(xs: [T]) -> T? {
+    xs.first()
+}
+
+fn main() uses io {
+    print(first([1]))
+}
+"""
+fix = "Use square brackets: `fn first[T](xs: [T]) -> T?`."
+fixed = """
+fn first[T](xs: [T]) -> T? {
+    xs.first()
+}
+
+fn main() uses io {
+    print(first([1]))
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0118"
+title = "no references or pointers"
+sections = ["1.10"]
+summary = "The program uses `&x`, `*p` or `&mut x`, and Vow has no references or pointers."
+explanation = """
+Every Vow value behaves as an independent value, and passing one to a function never copies its contents, so there is nothing to borrow. A function that needs to change the caller's variable declares the parameter `inout` and the caller writes `inout x`. The diagnostic points at the operator and suggests removing it or using `inout`.
+"""
+example = """
+fn total(xs: [Int]) -> Int {
+    xs.sum()
+}
+
+fn main() uses io {
+    let xs = [1, 2, 3]
+    print(total(&xs))
+}
+"""
+fix = "Pass the value itself: `total(xs)`. To let the callee change the variable, declare the parameter `inout` and pass `inout xs`."
+fixed = """
+fn total(xs: [Int]) -> Int {
+    xs.sum()
+}
+
+fn main() uses io {
+    let xs = [1, 2, 3]
+    print(total(xs))
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0119"
+title = "unclosed block"
+sections = ["4.1"]
+summary = "A `{` that opens a block is never closed before the end of the file."
+explanation = """
+Blocks are delimited by braces, and newlines inside them end statements, so the parser cannot guess where a missing `}` belongs. The diagnostic points at the opening brace that was never closed, which is usually more useful than the end of the file.
+"""
+example = """
+fn main() uses io {
+    print("hi")
+"""
+fix = "Add the missing `}` where the block should end."
+fixed = """
+fn main() uses io {
+    print("hi")
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0120"
+title = "no `++` or `--`"
+sections = ["1.10"]
+summary = "The program uses `++` or `--` to increment or decrement a variable."
+explanation = """
+Vow has no increment or decrement operators, because assignment is a statement and never an expression. Write the compound assignment instead. The diagnostic points at the operator and carries a safe fix that rewrites `x++` as `x += 1` and `x--` as `x -= 1`.
+"""
+example = """
+fn main() uses io {
+    var i = 0
+    i++
+    print(i)
+}
+"""
+fix = "Write `i += 1` (or `i -= 1`)."
+fixed = """
+fn main() uses io {
+    var i = 0
+    i += 1
+    print(i)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0121"
+title = "chained comparison"
+sections = ["4.3"]
+summary = "Comparisons are chained, as in `a < b < c`."
+explanation = """
+Comparison operators do not associate in Vow, so `0 < x < 10` is not a range check: in other languages it means either a mathematical chain or comparing a `Bool` with a number. Write the two comparisons and join them with `&&`. The diagnostic points at the chain and carries a safe fix that does this rewrite.
+"""
+example = """
+fn main() uses io {
+    let x = 5
+    print(0 < x < 10)
+}
+"""
+fix = "Join the comparisons with `&&`: `0 < x && x < 10`."
+fixed = """
+fn main() uses io {
+    let x = 5
+    print(0 < x && x < 10)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0122"
+title = "`not`, `and`, `or`"
+sections = ["1.10"]
+summary = "The words `not`, `and` or `or` are used as logical operators."
+explanation = """
+Vow's logical operators are `!`, `&&` and `||`. The words from Python and other languages are recognized so the diagnostic can name the Vow form, and it carries a safe fix that replaces the word with the operator.
+"""
+example = """
+fn main() uses io {
+    let a = true
+    let b = false
+    if a and b {
+        print("both")
+    }
+}
+"""
+fix = "Use `&&` for `and`, `||` for `or` and `!` for `not`."
+fixed = """
+fn main() uses io {
+    let a = true
+    let b = false
+    if a && b {
+        print("both")
+    }
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0123"
+title = "keyword from another language"
+sections = ["1.5", "1.10"]
+summary = "The program uses a word that Vow reserves because other languages give it a meaning Vow expresses differently, such as `null`, `class`, `def`, `let mut` or `as`."
+explanation = """
+Words such as `null`, `nil`, `class`, `def`, `func`, `mut`, `new`, `try`, `throw` and `async` are reserved so that the compiler can name the Vow equivalent instead of reporting a confusing parse error. For example, absence is `T?` with `None`, `let mut` is `var`, `x as Float` is `x.to_float()`, and functions are declared with `fn`. The diagnostic points at the word and carries a safe fix where the rewrite is mechanical.
+"""
+example = """
+fn main() uses io {
+    let x: Int? = null
+    print(x)
+}
+"""
+fix = "Use the Vow form the message names; here, `None`."
+fixed = """
+fn main() uses io {
+    let x: Int? = None
+    print(x)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0124"
+title = "map literal needs `:`"
+sections = ["4.2"]
+summary = "A map literal separates a key from its value with `=` or `=>` instead of `:`."
+explanation = """
+Map entries are written `key: value`, as in `{\"a\": 1, \"b\": 2}`. The diagnostic points at the separator and carries a safe fix that replaces it with `:`.
+"""
+example = """
+fn main() uses io {
+    let m = {"a" => 1}
+    print(m)
+}
+"""
+fix = "Write the entry as `\"a\": 1`."
+fixed = """
+fn main() uses io {
+    let m = {"a": 1}
+    print(m)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0125"
+title = "match arm needs `=>`"
+sections = ["4.10"]
+summary = "A `match` arm separates its pattern from its body with `->` or `:` instead of `=>`."
+explanation = """
+Each arm of a `match` is `pattern => body`, and arms are separated by commas. `->` is the return-type arrow in Vow, and `:` introduces types, so neither can start an arm body. The diagnostic points at the separator and carries a safe fix that replaces it with `=>`.
+"""
+example = """
+fn main() uses io {
+    match 1 {
+        1 -> print("one"),
+        _ => print("other"),
+    }
+}
+"""
+fix = "Write `1 => print(\"one\")`."
+fixed = """
+fn main() uses io {
+    match 1 {
+        1 => print("one"),
+        _ => print("other"),
+    }
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0126"
+title = "closure syntax"
+sections = ["1.10"]
+summary = "A closure is written in another language's syntax, such as `|x| x + 1`, `x => x + 1` or `lambda x: ...`."
+explanation = """
+A Vow closure starts with `fn`: `fn(x) => x + 1` for an expression body, or `fn(x: Int) -> Int { x + 1 }` with a block. One form for closures and functions keeps them easy to read and to search for. The diagnostic points at the closure and carries a safe fix that rewrites it.
+"""
+example = """
+fn main() uses io {
+    let xs = [1, 2].map(|x| x + 1)
+    print(xs)
+}
+"""
+fix = "Write the closure as `fn(x) => x + 1`."
+fixed = """
+fn main() uses io {
+    let xs = [1, 2].map(fn(x) => x + 1)
+    print(xs)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"

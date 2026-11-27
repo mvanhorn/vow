@@ -1,0 +1,136 @@
+# Catalog entries for E07xx: contracts (spec 16.11).
+
+[[entry]]
+code = "E0701"
+title = "`result` outside `ensures`"
+sections = ["9.2"]
+summary = "`result` is used with its contract meaning outside an `ensures` clause."
+explanation = """
+Inside an `ensures` clause, `result` names the function's return value. A `requires` clause is checked on entry, before there is any result, so `result` has no value there. Elsewhere `result` is an ordinary identifier. The diagnostic points at `result`.
+"""
+example = """
+fn f(n: Int) -> Int
+    requires result > 0
+{
+    n
+}
+
+fn main() {}
+"""
+fix = "Move the condition into an `ensures` clause, or state it over the parameters in `requires`."
+fixed = """
+fn f(n: Int) -> Int
+    ensures result > 0
+{
+    n
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0702"
+title = "`old` outside `ensures`"
+sections = ["9.2"]
+summary = "`old(expr)` is used with its contract meaning outside an `ensures` clause."
+explanation = """
+`old(expr)` names the value `expr` had on entry, so that an `ensures` clause can describe a change to an `inout` parameter. In a `requires` clause everything is already its entry value, so `old` has no meaning there. The diagnostic points at `old`.
+"""
+example = """
+fn f(n: Int) -> Int
+    requires old(n) > 0
+{
+    n
+}
+
+fn main() {}
+"""
+fix = "Remove `old` in `requires` clauses, or move the condition into an `ensures` clause."
+fixed = """
+fn f(n: Int) -> Int
+    requires n > 0
+{
+    n
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0703"
+title = "contract is not a `Bool`"
+sections = ["9.1"]
+summary = "A `requires` or `ensures` clause has a type other than `Bool`."
+explanation = """
+A contract is a condition that holds or fails, so it must be a `Bool` expression. Integers are not truthy in Vow. The diagnostic points at the clause and shows its type.
+"""
+example = """
+fn f(n: Int) -> Int
+    requires n + 1
+{
+    n
+}
+
+fn main() {}
+"""
+fix = "Write a comparison or another `Bool` expression, such as `n + 1 > 0`."
+fixed = """
+fn f(n: Int) -> Int
+    requires n + 1 > 0
+{
+    n
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0704"
+title = "implementation adds a `requires` clause"
+sections = ["9.5"]
+summary = "A method in an interface implementation declares a `requires` clause."
+explanation = """
+A caller that holds only the interface checks the interface method's preconditions and cannot see an implementation's. If an implementation could demand more, a call that satisfies the interface could still fail. Implementations may add `ensures` clauses, which only promise more, but not `requires` clauses. The diagnostic points at the clause.
+"""
+example = """
+interface Sized {
+    fn size(self, scale: Int) -> Int
+}
+
+struct Box {}
+
+impl Sized for Box {
+    fn size(self, scale: Int) -> Int
+        requires scale > 0
+    {
+        scale
+    }
+}
+
+fn main() {}
+"""
+fix = "Move the `requires` clause to the interface method, so every implementation and caller sees it, or handle the case inside the implementation."
+fixed = """
+interface Sized {
+    fn size(self, scale: Int) -> Int
+        requires scale > 0
+}
+
+struct Box {}
+
+impl Sized for Box {
+    fn size(self, scale: Int) -> Int {
+        scale
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"

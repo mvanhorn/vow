@@ -1,0 +1,250 @@
+# Catalog entries for E04xx: effects (spec 16.11).
+
+[[entry]]
+code = "E0401"
+title = "unknown effect"
+sections = ["8.1"]
+summary = "A `uses` list names an effect that does not exist."
+explanation = """
+Vow has exactly nine built-in effects: `io`, `fs`, `net`, `clock`, `rand`, `env`, `proc`, `task` and `ffi`. There are no user-defined effects, so any other name is a typo or a guess from another language. The diagnostic points at the name and suggests the closest effect.
+"""
+example = """
+fn main() uses io, network {
+    print("hi")
+}
+"""
+fix = "Use one of the nine effects, here `net`."
+fixed = """
+fn main() uses io, net {
+    print("hi")
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0402"
+title = "misplaced `uses *`"
+sections = ["8.4"]
+summary = "`uses *` is written somewhere other than the function type of a parameter."
+explanation = """
+`uses *` means \"whatever effects the argument has\", which only makes sense for a function passed in as a parameter: each call site then adds the effects of the function it passes. On a function's own signature, a struct field or a return type it would hide what the code can do. Interface methods may also declare it (8.6). The diagnostic points at `uses *`.
+"""
+example = """
+fn main() uses * {
+    print("x")
+}
+"""
+fix = "List the effects the function uses, here `uses io`. Keep `uses *` for parameters such as `f: fn() uses *`."
+fixed = """
+fn main() uses io {
+    print("x")
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0403"
+title = "extern function without `uses ffi`"
+sections = ["18.2"]
+summary = "A function declared in an `extern` block does not declare `uses ffi`."
+explanation = """
+Every call into C has the `ffi` effect, and native code is outside Vow's checking, so each extern declaration states it in its signature and may declare nothing else. This makes every caller declare `ffi` too, which is how effect policies see native code. The diagnostic points at the declaration and carries a safe fix that adds `uses ffi`.
+"""
+example = """
+extern {
+    fn strlen(s: ffi.CStr) -> ffi.CSize
+}
+
+fn main() {}
+"""
+fix = "Add `uses ffi` to the declaration."
+fixed = """
+extern {
+    fn strlen(s: ffi.CStr) -> ffi.CSize uses ffi
+}
+
+fn main() {}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0404"
+title = "undeclared effect"
+sections = ["8.3"]
+summary = "A call needs an effect that the enclosing function does not declare in its `uses` list."
+explanation = """
+The effects of a function body are the union of the effects of every call it makes, including calls inside closures it calls, and every one must be declared in the signature. That way a function's signature lists everything it can do to the outside world. The diagnostic points at the call, names the effect, and suggests adding it to the enclosing function; this is only a suggestion, because widening a signature changes the function's interface for every caller.
+"""
+example = """
+fn greet(name: Str) {
+    print("hi {name}")
+}
+
+fn main() uses io {
+    greet("x")
+}
+"""
+fix = "Add `io` to the effects of `greet`: `fn greet(name: Str) uses io`. Every caller must then declare it too."
+fixed = """
+fn greet(name: Str) uses io {
+    print("hi {name}")
+}
+
+fn main() uses io {
+    greet("x")
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0405"
+title = "effect in a constant"
+sections = ["6.7", "8.7"]
+summary = "A constant's initializer calls a function that has effects."
+explanation = """
+Constants are evaluated once by the compiler, so their initializers must be pure: literals, operators, other constants, constructors and calls to functions without effects. Reading the environment, a file or the clock at compile time would bake one machine's answer into the program. The diagnostic points at the effectful call.
+"""
+example = """
+import env
+
+const HOME: Str = env.var("HOME").or("")
+
+fn main() uses io {
+    print(HOME)
+}
+"""
+fix = "Compute the value in a function that declares the effect, and call it where the value is needed."
+fixed = """
+import env
+
+fn home() -> Str uses env {
+    env.var("HOME").or("")
+}
+
+fn main() uses io, env {
+    print(home())
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0406"
+title = "effect or assignment in a contract"
+sections = ["8.7", "9.3"]
+summary = "A `requires` or `ensures` clause calls a function with effects or assigns to something."
+explanation = """
+Contracts must be pure: they may call only functions without effects and may not assign. Evaluating a contract must never change what the program does, except by failing, so that checks can be removed with `--unchecked-contracts` without changing behavior. The diagnostic points at the effectful call or the assignment.
+"""
+example = """
+fn f(n: Int) -> Int
+    requires print_true(n)
+{
+    n
+}
+
+fn print_true(n: Int) -> Bool uses io {
+    print(n)
+    true
+}
+
+fn main() uses io {
+    print(f(1))
+}
+"""
+fix = "Write the condition with pure expressions only, and move logging or other effects into the function body."
+fixed = """
+fn f(n: Int) -> Int
+    requires n >= 0
+{
+    n
+}
+
+fn main() uses io {
+    print(f(1))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0407"
+title = "`uses *` parameter escapes the call"
+sections = ["8.4"]
+summary = "A parameter with a `uses *` function type is stored, returned or sent to another task instead of only being called or passed on."
+explanation = """
+A `uses *` parameter's effects are charged to the call that passes it, which is only correct while that call is running. If the function were stored in a value, returned, or sent to a task, it could run later with effects no signature accounts for. So it may only be called, passed to another `uses *` parameter, or captured by closures that are themselves only called or passed on during the call. The diagnostic points at the place where it escapes.
+"""
+example = """
+struct Holder {
+    f: fn(),
+}
+
+fn wrap(f: fn() uses *) -> Holder {
+    Holder { f: f }
+}
+
+fn main() {}
+"""
+fix = "Give the parameter a concrete function type that matches where it is stored, such as `f: fn()` or `f: fn() uses io`, or only call it inside the function."
+fixed = """
+struct Holder {
+    f: fn(),
+}
+
+fn wrap(f: fn()) -> Holder {
+    Holder { f: f }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0408"
+title = "implementation uses more effects than its interface method"
+sections = ["8.6"]
+summary = "A method in an interface implementation uses an effect that the interface method does not declare."
+explanation = """
+An interface method's declared effects are an upper bound for every implementation, because a call through `any I` only knows the interface's signature. An implementation that prints while the interface method is pure would perform effects its callers never declared. The diagnostic points at the implementation's signature.
+"""
+example = """
+interface Greeter {
+    fn greet(self) -> Str
+}
+
+struct Loud {}
+
+impl Greeter for Loud {
+    fn greet(self) -> Str uses io {
+        print("HI")
+        "hi"
+    }
+}
+
+fn main() {}
+"""
+fix = "Declare the effect on the interface method, `fn greet(self) -> Str uses io`, or remove the effect from the implementation."
+fixed = """
+interface Greeter {
+    fn greet(self) -> Str uses io
+}
+
+struct Loud {}
+
+impl Greeter for Loud {
+    fn greet(self) -> Str uses io {
+        print("HI")
+        "hi"
+    }
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
