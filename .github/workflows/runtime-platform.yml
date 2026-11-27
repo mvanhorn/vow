@@ -1,0 +1,146 @@
+name: Runtime platform
+
+# The runtime platform layer (runtime/platform) is its own Cargo workspace, so
+# it has its own workflow: tests on the three native runners, and the
+# staticlib for all eight KTD7 targets, uploaded as artifacts. It runs only
+# when the platform layer or this file changes, and leaves ci.yml alone.
+on:
+  push:
+    paths:
+      - "runtime/platform/**"
+      - ".github/workflows/runtime-platform.yml"
+  pull_request:
+    paths:
+      - "runtime/platform/**"
+      - ".github/workflows/runtime-platform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  # The shipped archives support macOS 11 and later, including the C and
+  # assembly objects ring builds with cc.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
+
+defaults:
+  run:
+    shell: bash
+    working-directory: runtime/platform
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime/platform
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test (C ABI from the Rust harness)
+        run: cargo test --locked
+
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, tool: zig }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, tool: zig }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest, tool: zig }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-latest, tool: zig }
+          - { target: x86_64-apple-darwin, os: macos-latest, tool: cargo }
+          - { target: aarch64-apple-darwin, os: macos-latest, tool: cargo }
+          - { target: x86_64-pc-windows-gnullvm, os: windows-latest, tool: llvm-mingw }
+          - { target: aarch64-pc-windows-gnullvm, os: windows-latest, tool: llvm-mingw }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+      LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime/platform
+          key: ${{ matrix.target }}
+      - name: Install zig
+        if: matrix.tool == 'zig'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Install cargo-zigbuild
+        if: matrix.tool == 'zig'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.23.0
+      - name: Install llvm-mingw
+        if: matrix.tool == 'llvm-mingw'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLo llvm-mingw.zip "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/${LLVM_MINGW}.zip"
+          7z x -y llvm-mingw.zip > /dev/null
+          bin="$(cygpath -w "$PWD/$LLVM_MINGW/bin")"
+          echo "$bin" >> "$GITHUB_PATH"
+          triple="${TARGET%%-*}-w64-mingw32"
+          var="$(echo "$TARGET" | tr '-' '_')"
+          echo "CC_${var}=${triple}-clang" >> "$GITHUB_ENV"
+          echo "AR_${var}=llvm-ar" >> "$GITHUB_ENV"
+      - name: Build staticlib
+        env:
+          RUSTFLAGS: -D warnings --print native-static-libs
+          # The linker flags are captured from this log; no color codes.
+          CARGO_TERM_COLOR: never
+        run: |
+          case "${{ matrix.tool }}" in
+            zig) cargo zigbuild --locked --release --target "$TARGET" 2> build.log || { cat build.log; exit 1; } ;;
+            *) cargo build --locked --release --target "$TARGET" 2> build.log || { cat build.log; exit 1; } ;;
+          esac
+          cat build.log
+          grep -o 'native-static-libs: .*' build.log | head -1 \
+            | sed -e 's/^native-static-libs: //' -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' > native-static-libs.txt
+          test -s native-static-libs.txt
+          cat -v native-static-libs.txt
+      - name: Package
+        run: |
+          out="dist/vow-platform-$TARGET"
+          mkdir -p "$out/include"
+          cp "target/$TARGET/release/libvow_platform.a" "$out/"
+          cp include/vow_platform.h "$out/include/"
+          cp native-static-libs.txt "$out/"
+          # Import libraries a dependency links from its own crate (ring
+          # uses windows-sys 0.52 on aarch64 Windows, which needs
+          # libwindows.0.52.0.a) are not system libraries: ship them next to
+          # the archive, so consumers link with -L<package dir>.
+          for flag in $(cat native-static-libs.txt); do
+            name="${flag#-l}"
+            [ "$name" = "$flag" ] && continue
+            found="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path "*/windows_${TARGET%%-*}_gnullvm-*/lib/lib${name}.a" 2>/dev/null | head -1)"
+            if [ -n "$found" ]; then cp "$found" "$out/"; echo "shipped $found"; fi
+          done
+          ls -la "$out"
+      - name: Header, link and run check
+        run: tests/c/link-smoke.sh "dist/vow-platform-$TARGET" "$TARGET"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vow-platform-${{ matrix.target }}
+          path: runtime/platform/dist/vow-platform-${{ matrix.target }}
+          if-no-files-found: error
