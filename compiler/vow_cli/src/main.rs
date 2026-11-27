@@ -12,6 +12,8 @@ use vow_diag::{catalog, Diagnostic, Location, Safety, Severity};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Exit codes (spec 16.6).
+mod build;
+
 const EXIT_ERRORS: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 const EXIT_BUG: u8 = 3;
@@ -54,6 +56,14 @@ fn main() -> ExitCode {
         Some("check") => guarded(&args[1..], "check", check),
         Some("fix") => guarded(&args[1..], "fix", fix),
         Some("explain") => explain(&args[1..]),
+        Some("run") => match build::parse(&args[1..], "run") {
+            Ok(o) => build::run(o),
+            Err(e) => usage(&e),
+        },
+        Some("test") => match build::parse(&args[1..], "test") {
+            Ok(o) => build::test(o),
+            Err(e) => usage(&e),
+        },
         Some(cmd) => {
             eprintln!("error: `vow {cmd}` is not implemented yet");
             ExitCode::from(EXIT_USAGE)

@@ -13,8 +13,10 @@ path = "src/main.rs"
 
 [dependencies]
 serde_json.workspace = true
+vow_db.workspace = true
 vow_diag.workspace = true
 vow_hir.workspace = true
+vow_ir.workspace = true
 vow_types.workspace = true
 
 [lints]
