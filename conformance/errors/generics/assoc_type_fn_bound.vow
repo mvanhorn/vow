@@ -1,0 +1,10 @@
+// spec: 7.6
+// An associated type bounded by a function type must be a function.
+interface Source {
+    type Item: fn()
+}
+struct Box {}
+impl Source for Box {
+    type Item = Int // error: E0307 @17-20
+}
+fn main() {}

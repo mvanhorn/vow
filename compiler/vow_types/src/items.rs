@@ -1001,23 +1001,67 @@ impl Rules<'_> {
                     .map(|(_, s)| *s)
                     .unwrap_or(Span::new(0, d.self_span.end));
                 let shown = show(self.db, &bi, t);
-                let mut checks: Vec<(Ty, ItemId)> = Vec::new();
+                let mut checks: Vec<(Ty, ItemId, Vec<Ty>)> = Vec::new();
                 for bd in &decl.bounds {
-                    if let crate::lower::Bound::Iface { iface: bif, .. } = bd {
-                        checks.push((t.clone(), *bif));
+                    match bd {
+                        crate::lower::Bound::Iface {
+                            iface: bif, args, ..
+                        } => {
+                            checks.push((t.clone(), *bif, args.iter().map(&norm).collect()));
+                        }
+                        crate::lower::Bound::Fn(f) => {
+                            // A function bound: the chosen type must be a
+                            // function of that shape, with effects it allows.
+                            let want = Ty::Fn(std::sync::Arc::new(crate::ty::FnTy {
+                                star: false,
+                                ..(**f).clone()
+                            }));
+                            let fits = match t {
+                                Ty::Fn(g) => {
+                                    g.params.len() == f.params.len()
+                                        && g.params
+                                            .iter()
+                                            .zip(f.params.iter())
+                                            .all(|(a, b)| a.ty == norm(&b.ty) && a.inout == b.inout)
+                                        && g.ret == norm(&f.ret)
+                                        && (f.star || g.effects.minus(f.effects).is_empty())
+                                }
+                                _ => false,
+                            };
+                            if !fits && !t.has_unknowns() {
+                                let ws = show(self.db, &bi, &want);
+                                let e = Diagnostic::error(
+                                    "E0307",
+                                    self.loc(at),
+                                    format!("`{shown}` is not a `{ws}`, which `{iname}` requires of `type {}`", decl.name),
+                                )
+                                .label(format!("`type {} = {shown}`", decl.name))
+                                .note(format!("`{iname}` bounds its associated type `{}` by a function type, and every implementation's choice must be such a function (7.6)", decl.name));
+                                self.out.push(e);
+                            }
+                        }
                     }
                 }
                 for (pt, bd) in &decl.preds {
-                    if let crate::lower::Bound::Iface { iface: bif, .. } = bd {
-                        checks.push((norm(pt), *bif));
+                    if let crate::lower::Bound::Iface {
+                        iface: bif, args, ..
+                    } = bd
+                    {
+                        checks.push((norm(pt), *bif, args.iter().map(&norm).collect()));
                     }
                 }
-                for (ct, bif) in checks {
+                for (ct, bif, bargs) in checks {
                     if ct.has_unknowns() || contains_assoc(&ct) {
                         continue;
                     }
-                    if env.missing(&ct, bif, 0).is_some() {
-                        let bname = bi.display_name(self.db, bif);
+                    if !env.implements_with_args(&ct, bif, &bargs) {
+                        let bname = if bargs.is_empty() {
+                            bi.display_name(self.db, bif)
+                        } else {
+                            let a: Vec<String> =
+                                bargs.iter().map(|x| show(self.db, &bi, x)).collect();
+                            format!("{}[{}]", bi.display_name(self.db, bif), a.join(", "))
+                        };
                         let cs = show(self.db, &bi, &ct);
                         let e = Diagnostic::error(
                             "E0307",

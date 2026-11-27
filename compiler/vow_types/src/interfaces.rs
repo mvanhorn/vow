@@ -273,6 +273,42 @@ impl Env<'_> {
         None
     }
 
+    /// Whether `ty` implements `iface` with the interface arguments `args`
+    /// (7.6). Arguments that are not fully known are taken to match.
+    pub fn implements_with_args(&self, ty: &Ty, iface: ItemId, args: &[Ty]) -> bool {
+        if args.is_empty() || args.iter().any(|a| a.has_unknowns() || has_param(a)) {
+            return self.missing(ty, iface, 0).is_none();
+        }
+        let Ty::Named(head, _) = ty else {
+            return self.missing(ty, iface, 0).is_none();
+        };
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        idx.for_head(*head).iter().any(|&imp| {
+            let d = impl_def(self.db, imp);
+            let Some((i, iargs)) = &d.iface else {
+                return false;
+            };
+            let mut subst = Vec::new();
+            if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                return false;
+            }
+            if !self.bounds_hold(d, &subst, 0) {
+                return false;
+            }
+            iargs.len() == args.len()
+                && iargs.iter().zip(args).all(|(x, want)| {
+                    let x = x.subst(&|o, k| {
+                        if o == imp {
+                            subst.get(k as usize).cloned().flatten()
+                        } else {
+                            None
+                        }
+                    });
+                    has_param(&x) || x == *want
+                })
+        })
+    }
+
     /// Whether the impl's type parameters, bound to `subst` by matching its
     /// self type, satisfy the impl's bounds.
     fn bounds_hold(&self, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
@@ -648,4 +684,10 @@ pub fn is_ffi_int(db: &dyn Db, b: &Builtins, head: ItemId) -> bool {
                 "CInt" | "CUInt" | "CLong" | "CULong" | "CSize" | "CChar"
             )
         })
+}
+
+fn has_param(t: &Ty) -> bool {
+    let mut p = false;
+    t.walk(&mut |x| p |= matches!(x, Ty::Param(..)));
+    p
 }

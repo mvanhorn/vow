@@ -1,0 +1,19 @@
+// spec: 7.6
+// The bound names `Conv[Int]`; `Meters` implements only `Conv[Str]`.
+interface Conv[T] {
+    fn conv(self) -> T
+}
+interface Source {
+    type Item: Conv[Int]
+}
+struct Meters {}
+impl Conv[Str] for Meters {
+    fn conv(self) -> Str {
+        "m"
+    }
+}
+struct Box {}
+impl Source for Box {
+    type Item = Meters // error: E0307 @17-23
+}
+fn main() {}
