@@ -1,0 +1,128 @@
+// testing (spec 14): effect fakes, property-test helpers. Gen and the
+// Arbitrary interface are in the prelude.
+
+import time
+
+// One effect operation a fake performed (spec 14.6).
+pub struct Op {
+    pub effect: Str,
+    pub name: Str,
+    // Printed forms of the arguments and the result.
+    pub args: [Str],
+    pub result: Str,
+}
+
+pub type FakeFs
+pub type FakeNet
+pub type FakeClock
+pub type FakeRand
+pub type FakeEnv
+pub type FakeProc
+pub type FakeIo
+
+// Discards the current property-test case when cond is false.
+pub fn assume(cond: Bool)
+
+// A generated value, for Arbitrary implementations of compound types.
+pub fn arbitrary[T: Arbitrary](inout g: Gen) -> T
+pub fn shrink[T: Arbitrary](value: T) -> [T]
+
+// Each installs the fake as the effect's handler for the current task and
+// every task spawned during body, and returns body's result.
+pub fn fake_fs[T](inout fake: FakeFs, body: fn() -> T uses *) -> T
+pub fn fake_net[T](inout fake: FakeNet, body: fn() -> T uses *) -> T
+pub fn fake_clock[T](inout fake: FakeClock, body: fn() -> T uses *) -> T
+pub fn fake_rand[T](inout fake: FakeRand, body: fn() -> T uses *) -> T
+pub fn fake_env[T](inout fake: FakeEnv, body: fn() -> T uses *) -> T
+pub fn fake_proc[T](inout fake: FakeProc, body: fn() -> T uses *) -> T
+pub fn fake_io[T](inout fake: FakeIo, body: fn() -> T uses *) -> T
+
+impl FakeFs {
+    pub fn new() -> FakeFs
+    pub fn add_file(inout self, path: Str, text: Str)
+    pub fn add_bytes(inout self, path: Str, bytes: [Byte])
+    pub fn add_dir(inout self, path: Str)
+    // The file's text, or None when it does not exist.
+    pub fn file(self, path: Str) -> Str?
+    pub fn bytes(self, path: Str) -> [Byte]?
+    pub fn exists(self, path: Str) -> Bool
+    pub fn log(self) -> [Op]
+}
+
+impl FakeNet {
+    pub fn new() -> FakeNet
+    // Scripts the HTTP response to a method and URL.
+    pub fn add_response(inout self, method: Str, url: Str, status: Int, body: Str)
+    pub fn log(self) -> [Op]
+}
+
+impl FakeClock {
+    pub fn at(start: time.DateTime) -> FakeClock
+    pub fn advance(inout self, d: time.Duration)
+    pub fn now(self) -> time.DateTime
+    pub fn log(self) -> [Op]
+}
+
+impl FakeRand {
+    pub fn seeded(seed: Int) -> FakeRand
+    pub fn log(self) -> [Op]
+}
+
+impl FakeEnv {
+    pub fn new() -> FakeEnv
+    pub fn set_var(inout self, name: Str, value: Str)
+    pub fn set_args(inout self, args: [Str])
+    pub fn set_current_dir(inout self, path: Str)
+    pub fn log(self) -> [Op]
+}
+
+impl FakeProc {
+    pub fn new() -> FakeProc
+    // Scripts a process: on("git", ["status"], exit: 0, stdout: "...").
+    pub fn on(inout self, cmd: Str, args: [Str], exit: Int, stdout: Str)
+    pub fn log(self) -> [Op]
+}
+
+impl FakeIo {
+    pub fn new() -> FakeIo
+    pub fn with_stdin(text: Str) -> FakeIo
+    // Captured standard output and error.
+    pub fn stdout(self) -> Str
+    pub fn stderr(self) -> Str
+    pub fn log(self) -> [Op]
+}
+
+impl Show for FakeFs {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for FakeNet {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for FakeClock {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for FakeRand {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for FakeEnv {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for FakeProc {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Show for FakeIo {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}

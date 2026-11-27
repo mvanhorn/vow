@@ -4,7 +4,7 @@
 // block forever.
 import task
 
-fn first_only() -> ([Sender[Int]], Receiver[Int], Receiver[Int]) uses task {
+fn first_only() -> ([task.Sender[Int]], task.Receiver[Int], task.Receiver[Int]) uses task {
     let (tx1, rx1) = task.channel[Int](1)
     let (tx2, rx2) = task.channel[Int](1)
     let both = [tx1, tx2]

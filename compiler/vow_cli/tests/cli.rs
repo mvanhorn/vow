@@ -1,21 +1,385 @@
-use std::process::Command;
+//! The `vow` command as a program sees it: exit codes, JSON output,
+//! `explain` and `fix`.
 
-fn vow() -> Command {
+use std::path::PathBuf;
+use std::process::{Command, Output};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn vow(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_vow"))
+        .args(args)
+        .output()
+        .expect("run vow")
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().expect("exit code")
+}
+
+fn file(name: &str, text: &str) -> PathBuf {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "vow-cli-test-{}-{}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    std::fs::write(&p, text).unwrap();
+    p
+}
+
+fn json(o: &Output) -> serde_json::Value {
+    serde_json::from_slice(&o.stdout)
+        .unwrap_or_else(|e| panic!("not JSON ({e}): {}", String::from_utf8_lossy(&o.stdout)))
+}
+
+const OK: &str = "fn main() uses io {\n    print(1)\n}\n";
+const BAD: &str = "fn main() uses io {\n    let x = 1\n    x = 2\n    print(x)\n}\n";
+
+#[test]
+fn check_exits_zero_on_a_clean_program() {
+    let p = file("ok.vow", OK);
+    let o = vow(&["check", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
 }
 
 #[test]
-fn version_prints_name_and_version() {
-    let out = vow().arg("--version").output().unwrap();
-    assert!(out.status.success());
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(stdout.trim(), format!("vow {}", env!("CARGO_PKG_VERSION")));
+fn check_exits_one_on_errors_and_reports_them_as_json() {
+    let p = file("bad.vow", BAD);
+    let o = vow(&["check", "--json", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 1);
+    let v = json(&o);
+    let text = v.to_string();
+    assert!(text.contains("E0601"), "{text}");
+    assert!(text.contains("\"safe\""), "the E0601 fix is safe: {text}");
 }
 
 #[test]
-fn unimplemented_command_is_a_usage_error() {
-    let out = vow().args(["run", "main.vow"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains("not implemented"), "{stderr}");
+fn warnings_alone_do_not_fail_the_check() {
+    let p = file(
+        "warn.vow",
+        "fn main() uses io {\n    let unused = 1\n    print(2)\n}\n",
+    );
+    let o = vow(&["check", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("W0001"));
+}
+
+#[test]
+fn usage_errors_exit_two() {
+    assert_eq!(code(&vow(&[])), 2);
+    assert_eq!(code(&vow(&["check"])), 2);
+    assert_eq!(code(&vow(&["check", "/no/such/file.vow"])), 2);
+    assert_eq!(code(&vow(&["explain"])), 2);
+    assert_eq!(code(&vow(&["explain", "--bogus", "E0301"])), 2);
+}
+
+#[test]
+fn explain_prints_a_catalog_entry() {
+    let o = vow(&["explain", "E0601"]);
+    assert_eq!(code(&o), 0);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        text.contains("assignment to an immutable variable"),
+        "{text}"
+    );
+    // Codes are case-insensitive.
+    assert_eq!(code(&vow(&["explain", "e0601"])), 0);
+}
+
+#[test]
+fn explain_json_has_the_fields_an_agent_needs() {
+    let o = vow(&["explain", "--json", "E0306"]);
+    assert_eq!(code(&o), 0);
+    let v = json(&o);
+    for k in [
+        "code",
+        "title",
+        "explanation",
+        "example",
+        "fix",
+        "fix_safety",
+        "kind",
+        "schema",
+    ] {
+        assert!(v.get(k).is_some(), "missing `{k}` in {v}");
+    }
+}
+
+#[test]
+fn explain_suggests_a_close_code() {
+    let o = vow(&["explain", "E9999"]);
+    assert_eq!(code(&o), 2);
+    let o = vow(&["explain", "E030"]);
+    assert_eq!(code(&o), 2);
+    assert!(String::from_utf8_lossy(&o.stderr).contains("did you mean"));
+}
+
+#[test]
+fn fix_plan_lists_safe_edits_without_writing() {
+    let p = file("plan.vow", BAD);
+    let o = vow(&["fix", "--plan", "--json", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0);
+    let v = json(&o);
+    assert_eq!(v["kind"], "fix_plan");
+    assert_eq!(v["fixes"][0]["code"], "E0601");
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        BAD,
+        "--plan must not write"
+    );
+}
+
+#[test]
+fn fix_applies_safe_fixes_and_the_program_then_checks() {
+    let p = file("fixme.vow", BAD);
+    let o = vow(&["fix", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let fixed = std::fs::read_to_string(&p).unwrap();
+    assert!(fixed.contains("var x = 1"), "{fixed}");
+    assert_eq!(code(&vow(&["check", p.to_str().unwrap()])), 0);
+}
+
+#[test]
+fn fix_removes_an_unused_import() {
+    let p = file(
+        "imports.vow",
+        "import json\n\nfn main() uses io {\n    print(1)\n}\n",
+    );
+    let o = vow(&["fix", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let fixed = std::fs::read_to_string(&p).unwrap();
+    assert!(!fixed.contains("import"), "{fixed}");
+}
+
+#[test]
+fn a_bare_file_name_is_checked_and_fixed_in_place() {
+    let p = file("bare.vow", BAD);
+    let dir = p.parent().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(code(&run(&["check", "bare.vow"])), 1);
+    assert_eq!(code(&run(&["fix", "bare.vow"])), 0);
+    assert!(std::fs::read_to_string(&p).unwrap().contains("var x = 1"));
+}
+
+/// Runs `vow fix` then `vow check` on a file and returns the fixed text.
+fn fix_then_check(name: &str, text: &str) -> String {
+    let p = file(name, text);
+    let o = vow(&["fix", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let fixed = std::fs::read_to_string(&p).unwrap();
+    let o = vow(&["check", p.to_str().unwrap()]);
+    assert_eq!(
+        code(&o),
+        0,
+        "fixed program still has errors:\n{fixed}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    fixed
+}
+
+#[test]
+fn a_block_comment_with_code_after_it_keeps_the_code() {
+    let p = file(
+        "inline_comment.vow",
+        "fn main() uses io {\n    let x = /* note */ 5\n    print(x)\n}\n",
+    );
+    let before = std::fs::read_to_string(&p).unwrap();
+    vow(&["fix", p.to_str().unwrap()]);
+    let after = std::fs::read_to_string(&p).unwrap();
+    assert!(
+        after.contains("5"),
+        "the initializer was commented out:\n{after}"
+    );
+    assert_eq!(after, before, "no safe fix applies here:\n{after}");
+}
+
+#[test]
+fn a_block_comment_on_its_own_line_is_converted() {
+    let fixed = fix_then_check(
+        "own_line_comment.vow",
+        "fn main() uses io {\n    /* note */\n    print(1)\n}\n",
+    );
+    assert!(fixed.contains("// note"), "{fixed}");
+}
+
+#[test]
+fn the_var_fix_changes_the_innermost_let() {
+    let fixed = fix_then_check(
+        "nested_let.vow",
+        "fn main() uses io {\n    let f = fn() -> Int {\n        let x = 1\n        x = 2\n        x\n    }\n    print(f())\n}\n",
+    );
+    assert!(fixed.contains("let f"), "{fixed}");
+    assert!(fixed.contains("var x"), "{fixed}");
+}
+
+fn package(manifest: &str) -> PathBuf {
+    let main = file("main.vow", OK);
+    let dir = main.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::rename(&main, dir.join("src/main.vow")).unwrap();
+    std::fs::write(dir.join("vow.toml"), manifest).unwrap();
+    dir
+}
+
+const MANIFEST: &str =
+    "[package]\nname = \"demo/app\"\nversion = \"0.1.0\"\nvow = \"1.0\"\n\n[effects]\n";
+
+#[test]
+fn a_misspelled_effect_in_the_manifest_is_fixed_in_either_quote_style() {
+    for (allow, want) in [
+        ("allow = [\"io\", \"netw\"]\n", "\"net\""),
+        ("allow = ['io', 'netw']\n", "'net'"),
+    ] {
+        let dir = package(&format!("{MANIFEST}{allow}"));
+        let d = dir.to_str().unwrap();
+        assert_eq!(code(&vow(&["check", d])), 1, "{allow}");
+        let o = vow(&["fix", d]);
+        assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+        let manifest = std::fs::read_to_string(dir.join("vow.toml")).unwrap();
+        assert!(manifest.starts_with("[package]"), "{manifest}");
+        assert!(manifest.contains(want), "{manifest}");
+        let o = vow(&["check", d]);
+        assert_eq!(
+            code(&o),
+            0,
+            "{manifest}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+
+#[test]
+fn an_internal_fault_exits_three_with_a_compiler_bug_record() {
+    let p = file("ice.vow", OK);
+    let o = Command::new(env!("CARGO_BIN_EXE_vow"))
+        .args(["check", "--json", p.to_str().unwrap()])
+        .env("VOW_FORCE_INTERNAL_FAULT", "1")
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 3);
+    let v = json(&o);
+    assert_eq!(v["kind"], "compiler_bug", "{v}");
+    assert!(v["message"].as_str().is_some_and(|m| !m.is_empty()), "{v}");
+}
+
+#[test]
+fn fix_leaves_a_suggestion_only_fix_alone() {
+    let text = "fn get(x: &Int) -> Int {\n    x\n}\n\nfn main() uses io {\n    print(get(1))\n}\n";
+    let p = file("suggestion.vow", text);
+    let plan = json(&vow(&["check", "--json", p.to_str().unwrap()]));
+    assert!(plan.to_string().contains("E0118"), "{plan}");
+    assert!(plan.to_string().contains("\"suggestion\""), "{plan}");
+    vow(&["fix", p.to_str().unwrap()]);
+    assert_eq!(std::fs::read_to_string(&p).unwrap(), text);
+}
+
+fn error_tests(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            error_tests(&p, out);
+        } else if p.extension().is_some_and(|x| x == "vow") {
+            out.push(p);
+        }
+    }
+}
+
+fn is_code(s: &str) -> bool {
+    s.len() == 5
+        && (s.starts_with('E') || s.starts_with('W'))
+        && s[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Checks one `vow check --json` document against the published shape
+/// (spec 16.5) and returns what is wrong with it.
+fn schema_problems(v: &serde_json::Value) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut need = |ok: bool, what: &str| {
+        if !ok {
+            bad.push(what.to_string());
+        }
+    };
+    need(v["schema"] == 1, "schema version 1");
+    need(v["kind"] == "diagnostics", "kind");
+    need(v["errors"].is_u64() && v["warnings"].is_u64(), "counts");
+    need(v["truncated"].is_boolean(), "truncated");
+    let Some(diags) = v["diagnostics"].as_array() else {
+        need(false, "diagnostics array");
+        return bad;
+    };
+    for d in diags {
+        let code = d["code"].as_str().unwrap_or("");
+        need(is_code(code), "code");
+        need(
+            matches!(d["severity"].as_str(), Some("error" | "warning")),
+            "severity",
+        );
+        need(
+            d["message"].as_str().is_some_and(|m| !m.is_empty()),
+            "message",
+        );
+        need(d["explain"] == format!("vow explain {code}"), "explain");
+        need(d["notes"].is_array(), "notes");
+        let locs =
+            std::iter::once(&d["primary"]).chain(d["secondary"].as_array().into_iter().flatten());
+        for l in locs {
+            need(l["file"].is_string(), "location file");
+            for k in [
+                "line",
+                "column",
+                "end_line",
+                "end_column",
+                "start_byte",
+                "end_byte",
+            ] {
+                need(l[k].is_u64(), k);
+            }
+            need(l["line"].as_u64().is_some_and(|n| n >= 1), "1-based line");
+        }
+        for f in d["fixes"].as_array().into_iter().flatten() {
+            need(
+                matches!(f["safety"].as_str(), Some("safe" | "suggestion")),
+                "fix safety",
+            );
+            need(f["message"].is_string(), "fix message");
+            need(
+                f["edits"].as_array().is_some_and(|e| !e.is_empty()),
+                "fix edits",
+            );
+        }
+    }
+    bad
+}
+
+#[test]
+fn check_json_matches_the_schema_for_every_error_test() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/errors");
+    let mut files = Vec::new();
+    error_tests(&root, &mut files);
+    assert!(files.len() > 50, "found only {} error tests", files.len());
+    let mut failures = Vec::new();
+    for f in &files {
+        let o = vow(&["check", "--json", f.to_str().unwrap()]);
+        let v = json(&o);
+        let bad = schema_problems(&v);
+        if code(&o) != 1 || v["errors"].as_u64() == Some(0) {
+            failures.push(format!(
+                "{}: expected errors, exit {}",
+                f.display(),
+                code(&o)
+            ));
+        }
+        if !bad.is_empty() {
+            failures.push(format!("{}: {bad:?}", f.display()));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

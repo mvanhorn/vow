@@ -1,0 +1,85 @@
+// hash (spec 15.16): digests and encodings over Str and [Byte]. Pure. sha1
+// and md5 are unsuitable for security.
+
+// The inputs a digest accepts: Str (its UTF-8 bytes) and [Byte].
+pub interface ByteSource {
+    fn to_bytes(self) -> [Byte]
+}
+
+impl ByteSource for Str {
+    fn to_bytes(self) -> [Byte]
+}
+
+impl ByteSource for List[Byte] {
+    fn to_bytes(self) -> [Byte]
+}
+
+pub type Digest
+
+pub enum Algorithm {
+    Sha256,
+    Sha512,
+    Sha1,
+    Md5,
+    Blake3,
+    Crc32,
+    Fnv1a,
+}
+
+// Incremental hashing; this Hasher is not the prelude's Hasher of Hash.
+pub type Hasher
+
+pub enum DecodeError {
+    // A character that is not part of the encoding: byte offset.
+    InvalidCharacter(Int),
+    // The input length is not valid for the encoding.
+    InvalidLength(Int),
+}
+
+impl DecodeError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for DecodeError {}
+
+pub fn sha256[T: ByteSource](data: T) -> Digest
+pub fn sha512[T: ByteSource](data: T) -> Digest
+pub fn sha1[T: ByteSource](data: T) -> Digest
+pub fn md5[T: ByteSource](data: T) -> Digest
+pub fn blake3[T: ByteSource](data: T) -> Digest
+pub fn crc32[T: ByteSource](data: T) -> Digest
+pub fn fnv1a[T: ByteSource](data: T) -> Digest
+pub fn hmac_sha256[K: ByteSource, M: ByteSource](key: K, message: M) -> Digest
+pub fn base64_encode[T: ByteSource](data: T) -> Str
+pub fn base64_decode(text: Str) -> Result[[Byte], DecodeError]
+pub fn hex_encode[T: ByteSource](data: T) -> Str
+pub fn hex_decode(text: Str) -> Result[[Byte], DecodeError]
+
+impl Digest {
+    // Lowercase hexadecimal.
+    pub fn hex(self) -> Str
+    pub fn bytes(self) -> [Byte]
+    pub fn algorithm(self) -> Algorithm
+}
+
+impl Hasher {
+    pub fn new(algorithm: Algorithm) -> Hasher
+    pub fn update[T: ByteSource](inout self, data: T)
+    pub fn finish(self) -> Digest
+}
+
+impl Eq for Digest {
+    fn eq(self, other: Digest) -> Bool
+}
+
+// No Hash impl for Digest: inside this module `Hasher` names the type above,
+// so the prelude's Hasher cannot be written here.
+
+impl Show for Digest {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Digest {}
+
+impl Send for Hasher {}

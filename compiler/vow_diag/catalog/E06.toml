@@ -1,0 +1,219 @@
+# Catalog entries for E06xx: mutation and exclusivity (spec 16.11).
+
+[[entry]]
+code = "E0601"
+title = "assignment to an immutable variable"
+sections = ["3.3"]
+summary = "An assignment or compound assignment changes a place whose root variable is declared with `let`."
+explanation = """
+`let` declares an immutable variable and `var` a mutable one. Assigning to the variable, or to a field or element of it, requires the root variable to be a `var`, so a reader can tell from the declaration whether a value changes. The diagnostic points at the assignment and carries a safe fix that changes the declaration to `var`.
+"""
+example = """
+fn main() uses io {
+    let x = 1
+    x = 2
+    print(x)
+}
+"""
+fix = "Declare the variable with `var`."
+fixed = """
+fn main() uses io {
+    var x = 1
+    x = 2
+    print(x)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0602"
+title = "invalid assignment target"
+sections = ["3.3"]
+summary = "The left side of an assignment is not a place, such as a call result or a literal."
+explanation = """
+Only places can be assigned: a variable, a field of a place, an element of a list place or a value in a map place. A call result or a literal is a temporary value with nowhere to store the new value. The diagnostic points at the target.
+"""
+example = """
+fn f() -> Int {
+    1
+}
+
+fn main() {
+    f() = 2
+}
+"""
+fix = "Assign to a variable instead, for example store the result in a `var` and change that."
+fixed = """
+fn f() -> Int {
+    1
+}
+
+fn main() uses io {
+    var n = f()
+    n = 2
+    print(n)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0603"
+title = "missing or extra `inout` at a call site"
+sections = ["3.4"]
+summary = "An argument for an `inout` parameter is not written `inout place`, or `inout` is written for a parameter that is not `inout`."
+explanation = """
+A call that can change the caller's variable says so at the call site with `inout`, so mutation is visible where it happens and not only in the callee's signature. The marker must match the parameter exactly. The diagnostic points at the argument and carries a safe fix that adds or removes `inout`.
+"""
+example = """
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    var n = 1
+    bump(n)
+    print(n)
+}
+"""
+fix = "Write `bump(inout n)`."
+fixed = """
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    var n = 1
+    bump(inout n)
+    print(n)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0604"
+title = "closure assigns to a captured variable"
+sections = ["3.6"]
+summary = "A closure assigns to a variable it captured from the enclosing function."
+explanation = """
+Closures capture variables by value when they are created, so an assignment inside the closure would change only its own copy and the enclosing function would never see it. Vow rejects the assignment instead of letting it silently do nothing. Return the new value from the closure, or pass the variable `inout` to a function. The diagnostic points at the assignment.
+"""
+example = """
+fn main() uses io {
+    var count = 0
+    let inc = fn() { count += 1 }
+    inc()
+    print(count)
+}
+"""
+fix = "Have the closure return the new value and assign it in the enclosing function: `count = inc(count)`."
+fixed = """
+fn main() uses io {
+    var count = 0
+    let inc = fn(n: Int) -> Int { n + 1 }
+    count = inc(count)
+    print(count)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0605"
+title = "overlapping `inout` arguments"
+sections = ["3.5"]
+summary = "One call passes a place `inout` and also passes the same place, or part of it, through another argument."
+explanation = """
+During a call, a place passed `inout` may not be reached through any other argument. Two places overlap when one is the other or contains it, such as `x` and `x.a`, or `xs[i]` and `xs[j]` unless `i` and `j` are distinct integer literals. This exclusivity rule is Vow's only aliasing rule and is what lets `inout` be passed by address. The diagnostic points at the overlapping arguments.
+"""
+example = """
+fn swap(inout a: Int, inout b: Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    swap(inout xs[0], inout xs[0])
+    print(xs)
+}
+"""
+fix = "Pass places that do not overlap, or copy the value into a separate variable first."
+fixed = """
+fn swap(inout a: Int, inout b: Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    swap(inout xs[0], inout xs[1])
+    print(xs)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0606"
+title = "`inout` argument is not mutable"
+sections = ["3.4"]
+summary = "An `inout` argument is a place rooted in a `let` variable or is not a place at all."
+explanation = """
+An `inout` argument is written back when the call returns, so it must be a place rooted in a `var`. Passing a `let` variable would change something declared immutable. The diagnostic points at the argument and carries a safe fix that changes the declaration to `var`.
+"""
+example = """
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    let n = 1
+    bump(inout n)
+    print(n)
+}
+"""
+fix = "Declare the variable with `var`."
+fixed = """
+fn bump(inout n: Int) {
+    n += 1
+}
+
+fn main() uses io {
+    var n = 1
+    bump(inout n)
+    print(n)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0607"
+title = "mutating method on an immutable value"
+sections = ["3.4"]
+summary = "A method declared with `inout self`, such as `push`, is called on a receiver rooted in a `let` variable."
+explanation = """
+A method with `inout self` changes its receiver, so the receiver must be a place rooted in a `var`, the same rule as for `inout` arguments. The diagnostic points at the call and carries a safe fix that changes the declaration to `var`. If you wanted a new value instead, use the non-mutating counterpart, such as `sorted` for `sort`.
+"""
+example = """
+fn main() uses io {
+    let xs = [1]
+    xs.push(2)
+    print(xs)
+}
+"""
+fix = "Declare the variable with `var`."
+fixed = """
+fn main() uses io {
+    var xs = [1]
+    xs.push(2)
+    print(xs)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"

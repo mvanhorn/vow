@@ -1,0 +1,29 @@
+# Catalog entries for E11xx: testing (spec 16.11).
+
+[[entry]]
+code = "E1101"
+title = "property test parameter type is not `Arbitrary`"
+sections = ["14.4"]
+summary = "A property test declares a parameter whose type does not implement `Arbitrary`."
+explanation = """
+A property test, `test \"name\" for (x: T) { ... }`, runs its body with generated values and shrinks failing ones, which needs `T` to implement `Arbitrary`. Every built-in type does, and structs, enums and tuples of such types derive it, but handles such as channel endpoints cannot be generated. The diagnostic points at the parameter.
+"""
+example = """
+import task
+
+test "channels" for (rx: task.Receiver[Int]) {
+    assert(true)
+}
+
+fn main() {}
+"""
+fix = "Generate plain data, such as `[Int]`, and build the value in the test body, or implement `Arbitrary` for your own type."
+fixed = """
+test "reverse twice" for (xs: [Int]) {
+    assert_eq(xs.reversed().reversed(), xs)
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"

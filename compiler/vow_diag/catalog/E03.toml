@@ -1,0 +1,672 @@
+# Catalog entries for E03xx: types and expressions (spec 16.11).
+
+[[entry]]
+code = "E0301"
+title = "mismatched types"
+sections = ["2.4", "4.4", "4.11"]
+summary = "An expression has a different type from the one its context requires."
+explanation = """
+Vow never converts between types implicitly: an `Int` is not a `Float`, an integer is not a `Bool`, and a `Str` is not a number. Conditions must be `Bool`, arithmetic operands must have the same numeric type, and `break value` is allowed only in `loop`. The diagnostic points at the expression, shows the expected and the found type, and suggests a conversion when one exists, such as `to_float()` or `parse_int()`.
+"""
+example = """
+fn main() uses io {
+    let n: Int = "five"
+    print(n)
+}
+"""
+fix = "Give a value of the expected type, or convert explicitly with a method such as `to_float()`, `to_str()` or `parse_int()`."
+fixed = """
+fn main() uses io {
+    let n: Int = 5
+    print(n)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0302"
+title = "wrong number of arguments"
+sections = ["4.8"]
+summary = "A call passes more or fewer arguments than the function declares."
+explanation = """
+Vow has no default arguments and no variadic functions, so every call passes exactly one argument per parameter. The diagnostic points at the call and shows the function's signature.
+"""
+example = """
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    print(add(1))
+}
+"""
+fix = "Pass one argument for each parameter: `add(1, 2)`."
+fixed = """
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    print(add(1, 2))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0303"
+title = "cannot negate this type"
+sections = ["4.4"]
+summary = "Prefix `-` is applied to a value of an unsigned integer type or another type without negation."
+explanation = """
+Negation is defined for signed integers, floats, and types that implement `Neg`. An unsigned value such as a `UInt8` has no negative counterpart, so `-n` is rejected rather than wrapped. The diagnostic points at the operator.
+"""
+example = """
+fn main() uses io {
+    let n: UInt8 = 5
+    print(-n)
+}
+"""
+fix = "Convert to a signed type first, `-n.to_int()`, or use the `wrapping_neg` method if wrapping is intended."
+fixed = """
+fn main() uses io {
+    let n: UInt8 = 5
+    print(-n.to_int())
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0304"
+title = "cannot compare these values"
+sections = ["4.5"]
+summary = "`==`, `!=`, `<` or another comparison is applied to values of different types, or to a type that does not implement `Eq` or `Ord`."
+explanation = """
+Equality requires both operands to have the same type implementing `Eq`, and ordering requires `Ord`. Comparing an `Int` with a `Float` is rejected, as is comparing functions, which implement neither interface. The diagnostic points at the comparison and names the type or the missing interface.
+"""
+example = """
+fn main() uses io {
+    let f = fn(x: Int) => x
+    print(f == f)
+}
+"""
+fix = "Compare values of one type that implements `Eq` or `Ord`, converting one side if needed. Functions cannot be compared; compare their results instead."
+fixed = """
+fn main() uses io {
+    let f = fn(x: Int) => x
+    print(f(1) == f(1))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0305"
+title = "missing return value"
+sections = ["4.14"]
+summary = "A function with a return type can reach the end of its body without producing a value of that type."
+explanation = """
+A function declared `-> T` must end every path with a value of type `T` or leave through `return`. When the last statement is not an expression of the return type and some path reaches it, the function would have nothing to return. The diagnostic points at the body's last statement.
+"""
+example = """
+fn sign(n: Int) -> Int {
+    if n > 0 {
+        return 1
+    }
+    print_nothing(n)
+}
+
+fn print_nothing(n: Int) {}
+
+fn main() uses io {
+    print(sign(1))
+}
+"""
+fix = "End the body with a value of the return type, or add a `return` on the path that falls through."
+fixed = """
+fn sign(n: Int) -> Int {
+    if n > 0 {
+        return 1
+    }
+    0
+}
+
+fn main() uses io {
+    print(sign(1))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0306"
+title = "ignored `Result`"
+sections = ["4.1", "10.2"]
+summary = "A `Result` value is discarded as an expression statement."
+explanation = """
+A `Result` carries a possible error, and dropping it silently loses that error, so Vow rejects it. Handle it with `match`, propagate it with `?`, convert or unwrap it with a method, or discard it deliberately with `let _ =`. The diagnostic points at the statement and suggests `let _ =`, which keeps the decision visible in the code.
+"""
+example = """
+import fs
+
+fn main() uses fs {
+    fs.write("out.txt", "x")
+}
+"""
+fix = "Handle the error with `match` or `?`, or write `let _ = fs.write(\"out.txt\", \"x\")` to discard it on purpose."
+fixed = """
+import fs
+
+fn main() uses fs {
+    let _ = fs.write("out.txt", "x")
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0307"
+title = "missing interface implementation"
+sections = ["4.3", "7.2", "7.8"]
+summary = "A type is used where an interface is required, by a bound, an operator or a structural derivation, and the type does not implement it."
+explanation = """
+Generic functions state what they need with bounds, and operators are defined by interfaces: `+` needs `Add`, `<` needs `Ord`. A call or operator on a type that does not implement the required interface is rejected, as is a derived `Eq`, `Ord`, `Hash` or `Show` for a type with a field that lacks it. The diagnostic points at the use, names the missing interface, and names the field or method involved when there is one.
+"""
+example = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+fn describe[T: Shape](s: T) -> Float {
+    s.area()
+}
+
+fn main() uses io {
+    print(describe(Sq { side: 1.0 }))
+}
+"""
+fix = "Implement the interface for the type, or add the bound the generic code needs."
+fixed = """
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+}
+
+fn describe[T: Shape](s: T) -> Float {
+    s.area()
+}
+
+fn main() uses io {
+    print(describe(Sq { side: 1.0 }))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0308"
+title = "cannot infer type"
+sections = ["2.8", "2.15"]
+summary = "The type of an expression cannot be determined from the expression and its expected type."
+explanation = """
+Inference in Vow is local: an expression's type comes from the expression itself and the type its context expects. An empty list `[]`, an empty `{}`, `None` or a closure with unannotated parameters has no type of its own, so without an expected type there is nothing to infer from. The diagnostic points at the expression and suggests an annotation when one can be named.
+"""
+example = """
+fn main() uses io {
+    let xs = []
+    print(xs.len())
+}
+"""
+fix = "Add a type annotation: `let xs: [Int] = []`."
+fixed = """
+fn main() uses io {
+    let xs: [Int] = []
+    print(xs.len())
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0309"
+title = "`?` in a function that cannot return the error"
+sections = ["10.3"]
+summary = "`?` is used in a function whose return type cannot carry the `Err` or `None` it would return."
+explanation = """
+`expr?` returns early with the error or `None`, so the enclosing function must return a `Result` whose error type is the same or implements `From` for it, or an option for an option operand. A function returning `()` or a plain value has no way to pass the failure on. The diagnostic points at the `?` and suggests `ok_or(...)` or `.ok()` when the kinds differ.
+"""
+example = """
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn main() uses io {
+    let n = parse("1")?
+    print(n)
+}
+"""
+fix = "Make the function return a `Result` (for `main`, `Result[(), E]`), or handle the error with `match`."
+fixed = """
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn main() -> Result[(), Str] uses io {
+    let n = parse("1")?
+    print(n)
+    Ok(())
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0310"
+title = "unused value of a pure computation"
+sections = ["4.1"]
+summary = "An expression statement computes a value with no other effect and then discards it."
+explanation = """
+A literal, a variable, an operator expression, or a call to a function with no effects, no `inout` parameters and a non-`()` result does nothing when its value is thrown away. This is almost always a mistake, typically expecting `sorted` or `trim` to change their receiver. The diagnostic points at the statement and names the mutating counterpart when one exists, such as `sort` for `sorted`. Functions marked `@discardable` are exempt.
+"""
+example = """
+fn main() uses io {
+    let xs = [3, 1, 2]
+    xs.sorted()
+    print(xs)
+}
+"""
+fix = "Use the result (`let ys = xs.sorted()`), or call the mutating counterpart on a `var`: `xs.sort()`."
+fixed = """
+fn main() uses io {
+    var xs = [3, 1, 2]
+    xs.sort()
+    print(xs)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0311"
+title = "variable read before assignment"
+sections = ["3.2"]
+summary = "A variable declared without an initializer is read on a path where it has not been assigned."
+explanation = """
+A `var` may be declared without a value only when it has a type annotation and every path assigns it before any read. The check follows the program's branches, so an `if` without an `else` leaves the variable unassigned on one path. The diagnostic points at the read.
+"""
+example = """
+fn main() uses io {
+    let ready = true
+    var label: Str
+    if ready {
+        label = "x"
+    }
+    print(label)
+}
+"""
+fix = "Assign the variable on every path, for example by adding an `else` branch, or give it an initial value."
+fixed = """
+fn main() uses io {
+    let ready = true
+    var label: Str
+    if ready {
+        label = "x"
+    } else {
+        label = "y"
+    }
+    print(label)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0312"
+title = "`break` or `continue` outside a loop"
+sections = ["4.11"]
+summary = "`break` or `continue` appears where no loop encloses it."
+explanation = """
+`break` leaves the innermost `while`, `for` or `loop`, and `continue` starts its next iteration, so both need an enclosing loop in the same function. A closure body is a separate function, so a loop outside the closure does not count. To leave a function early, use `return`. The diagnostic points at the statement.
+"""
+example = """
+fn main() uses io {
+    let i = 3
+    if i == 3 {
+        break
+    }
+    print(i)
+}
+"""
+fix = "Put the statement inside a loop, or use `return` to leave the function."
+fixed = """
+fn main() uses io {
+    for i in 0..10 {
+        if i == 3 {
+            break
+        }
+        print(i)
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0313"
+title = "not iterable"
+sections = ["7.9"]
+summary = "A `for` loop iterates over a value whose type is neither `Iterable` nor an `Iterator`."
+explanation = """
+`for` works with lists, maps, sets, strings, ranges, channel receivers and any type implementing `Iterable` or `Iterator`. A plain number is not a sequence; to count, iterate a range such as `0..n`. The diagnostic points at the iterated expression.
+"""
+example = """
+fn main() uses io {
+    for x in 42 {
+        print(x)
+    }
+}
+"""
+fix = "Iterate a range or a collection, for example `for x in 0..42`."
+fixed = """
+fn main() uses io {
+    for x in 0..42 {
+        print(x)
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0314"
+title = "unknown field"
+sections = ["4.2", "4.8"]
+summary = "A field access or struct literal names a field that the struct does not have."
+explanation = """
+A struct's fields are exactly those it declares. Reading or giving any other field is usually a typo or a field that was renamed. The diagnostic points at the field name and suggests the closest declared field.
+"""
+example = """
+struct P {
+    x: Int,
+}
+
+fn main() uses io {
+    let p = P { x: 1 }
+    print(p.y)
+}
+"""
+fix = "Use a declared field, or add the field to the struct."
+fixed = """
+struct P {
+    x: Int,
+}
+
+fn main() uses io {
+    let p = P { x: 1 }
+    print(p.x)
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0315"
+title = "not a function"
+sections = ["4.8"]
+summary = "A value that is not a function or closure is called."
+explanation = """
+Only named functions and values of function type can be called with `f(args)`. Calling a number, string or struct is usually a missing operator or a name that refers to a different value than intended. The diagnostic points at the call and shows the callee's type.
+"""
+example = """
+fn main() uses io {
+    let total = 10
+    print(total(2))
+}
+"""
+fix = "Call a function, or write the operator you meant, such as `total * 2`."
+fixed = """
+fn main() uses io {
+    let total = 10
+    print(total * 2)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0316"
+title = "unknown method"
+sections = ["4.8"]
+summary = "A method call names a method that the receiver's type and the interfaces in scope do not provide."
+explanation = """
+Methods are looked up among the type's own methods and then among methods of interfaces in scope that the type implements. Names borrowed from other languages often miss, so the diagnostic lists close matches and names the Vow method for common ones: `length` to `len`, `append` to `push`, `unwrap_or` to `or`. For those known aliases it carries a safe fix.
+"""
+example = """
+fn main() uses io {
+    let xs = [1, 2]
+    print(xs.length())
+}
+"""
+fix = "Use the Vow method name the message gives, here `len()`."
+fixed = """
+fn main() uses io {
+    let xs = [1, 2]
+    print(xs.len())
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0317"
+title = "wrong argument label"
+sections = ["4.8"]
+summary = "A labeled argument's label does not match the name of the parameter in that position."
+explanation = """
+An argument may carry its parameter's name as a label, `clamp(x, lo: 0, hi: 10)`, and the compiler checks that it matches. Labels cannot reorder arguments, so a wrong label means either a typo or arguments in the wrong order. The diagnostic points at the label and carries a safe fix with the parameter's name.
+"""
+example = """
+fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn main() uses io {
+    print(clamp(5, low: 0, hi: 9))
+}
+"""
+fix = "Use the parameter's name as the label (`lo:`), or remove the label."
+fixed = """
+fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn main() uses io {
+    print(clamp(5, lo: 0, hi: 9))
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "E0318"
+title = "cannot index this value"
+sections = ["4.7"]
+summary = "`v[i]` is used on a type that does not support indexing with that index, such as a `Str` with a single integer."
+explanation = """
+Lists index by `Int` and by ranges, maps by key, and other types only when they implement `Index`. A string is UTF-8 bytes with no character type, so `s[i]` with one integer is rejected; slice it with a byte range or ask for a character with `char_at`. The diagnostic points at the index expression and suggests the alternative.
+"""
+example = """
+fn main() uses io {
+    let word = "vow"
+    print(word[0])
+}
+"""
+fix = "Slice with a range, `word[0..1]`, or call `word.char_at(0)`."
+fixed = """
+fn main() uses io {
+    let word = "vow"
+    print(word[0..1])
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0319"
+title = "enum used as a struct"
+sections = ["2.13"]
+summary = "An enum is built or matched with struct literal syntax."
+explanation = """
+An enum value is one of its variants, and variants carry positional fields, so `Shape { r: 1.0 }` does not say which variant to build. Construct a variant instead, qualified or unqualified. The diagnostic points at the literal.
+"""
+example = """
+enum Shape {
+    Circle(Float),
+    Empty,
+}
+
+fn main() uses io {
+    let s = Shape { r: 1.0 }
+    print(s)
+}
+"""
+fix = "Build a variant: `Shape.Circle(1.0)`."
+fixed = """
+enum Shape {
+    Circle(Float),
+    Empty,
+}
+
+fn main() uses io {
+    let s = Shape.Circle(1.0)
+    print(s)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0320"
+title = "missing struct fields"
+sections = ["4.2"]
+summary = "A struct literal leaves out one or more fields and has no `..base` to copy them from."
+explanation = """
+Vow has no default field values: a struct literal gives every field exactly once, or ends with `..base` to copy the remaining fields from another value. This keeps every value fully initialized. The diagnostic points at the literal, names the missing fields, and suggests adding them.
+"""
+example = """
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    print(P { x: 1 })
+}
+"""
+fix = "Give the missing fields, `P { x: 1, y: 2 }`, or copy them from another value with `..base`."
+fixed = """
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    print(P { x: 1, y: 2 })
+}
+"""
+fix_safety = "suggestion"
+example_kind = "single"
+
+[[entry]]
+code = "E0323"
+title = "`let else` block does not diverge"
+sections = ["4.12"]
+summary = "The `else` block of a `let ... else` can finish normally instead of leaving the enclosing scope."
+explanation = """
+`let pattern = expr else { ... }` binds names that the code after it relies on, so when the pattern does not match, the `else` block must not fall through. It has to end with `return`, `break`, `continue`, a panic or another expression of type `Never`. The diagnostic points at the `else` block.
+"""
+example = """
+fn main() uses io {
+    let Some(x) = [1].first() else {
+        print("none")
+    }
+    print(x)
+}
+"""
+fix = "End the `else` block with `return`, `break`, `continue` or a panic."
+fixed = """
+fn main() uses io {
+    let Some(x) = [1].first() else {
+        print("none")
+        return
+    }
+    print(x)
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0324"
+title = "invalid `main` return type"
+sections = ["6.9"]
+summary = "`main` declares a return type other than `()` or `Result[(), E]`."
+explanation = """
+`main` either returns `()` and exits with code 0, or returns `Result[(), E]` where `E` implements `Show`, in which case an `Err` prints `error: ` and the error and exits with code 1. Other return types, such as an `Int` exit code, are rejected; to exit with a specific code, call `proc.exit`. The diagnostic points at the return type.
+"""
+example = """
+fn main() -> Int {
+    1
+}
+"""
+fix = "Return `Result[(), E]` and report failure with `Err`, or exit with a code through `proc.exit(code)`."
+fixed = """
+fn main() -> Result[(), Str] {
+    Err("one check failed")
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0326"
+title = "constant evaluation panicked"
+sections = ["6.7"]
+summary = "Evaluating a constant's initializer at compile time panics."
+explanation = """
+Constants are evaluated once, by the compiler, so a constant whose evaluation would panic, through an index out of bounds, an overflow or a division by zero, is a compile-time error rather than a crash at startup. The diagnostic points at the initializer and gives the panic message.
+"""
+example = """
+const ITEMS: [Int] = [1, 2]
+const THIRD: Int = ITEMS[2]
+
+fn main() uses io {
+    print(THIRD)
+}
+"""
+fix = "Change the initializer so that it cannot panic, for example by using an index within bounds."
+fixed = """
+const ITEMS: [Int] = [1, 2]
+const SECOND: Int = ITEMS[1]
+
+fn main() uses io {
+    print(SECOND)
+}
+"""
+fix_safety = "none"
+example_kind = "single"

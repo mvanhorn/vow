@@ -1,0 +1,192 @@
+# Catalog entries for W0xxx: warnings (spec 16.11).
+
+[[entry]]
+code = "W0001"
+title = "unused variable"
+sections = ["3.2"]
+summary = "A variable is declared and never read."
+explanation = """
+A variable that is never read is usually a leftover from an edit or a sign that the wrong variable is used somewhere else. Prefix the name with `_` to keep it on purpose. The diagnostic points at the declaration and carries a safe fix that adds the prefix.
+"""
+example = """
+fn main() uses io {
+    let total = 2 + 3
+    let count = 4
+    print(total)
+}
+"""
+fix = "Use the variable, remove it, or rename it with a leading `_`: `_count`."
+fixed = """
+fn main() uses io {
+    let total = 2 + 3
+    let _count = 4
+    print(total)
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "W0002"
+title = "unused import"
+sections = ["11.3"]
+summary = "A module or item is imported and never used."
+explanation = """
+An unused import adds a dependency between modules that the code does not need and makes readers look for a use that is not there. The diagnostic points at the import and carries a safe fix that removes it.
+"""
+example = """
+import json
+
+fn main() uses io {
+    print("hi")
+}
+"""
+fix = "Remove the import."
+fixed = """
+fn main() uses io {
+    print("hi")
+}
+"""
+fix_safety = "safe"
+example_kind = "single"
+
+[[entry]]
+code = "W0003"
+title = "unreachable code"
+sections = ["4.14"]
+summary = "Code follows a `return`, `break`, `continue`, panic or other expression of type `Never` in the same block, so it never runs."
+explanation = """
+An expression of type `Never` does not produce a value, so the statements after it in the same block can never run. That is usually an early `return` left in by mistake or code meant for another branch. The diagnostic points at the first unreachable statement.
+"""
+example = """
+fn double(n: Int) -> Int {
+    return n * 2
+    n + 1
+}
+
+fn main() uses io {
+    print(double(2))
+}
+"""
+fix = "Remove the unreachable code, or move it before the statement that leaves the block."
+fixed = """
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+fn main() uses io {
+    print(double(2))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "W0004"
+title = "unreachable match arm"
+sections = ["5.9"]
+summary = "A `match` arm can never be chosen because earlier unguarded arms already match every value it matches."
+explanation = """
+Arms are tried in order, so an arm that follows a catch-all such as `_`, or one whose values are all covered by earlier arms, never runs. This is usually arms in the wrong order. The diagnostic points at the unreachable arm.
+"""
+example = """
+fn describe(n: Int) -> Str {
+    match n {
+        _ => "any",
+        0 => "zero",
+    }
+}
+
+fn main() uses io {
+    print(describe(0))
+}
+"""
+fix = "Move the more specific arm before the general one, or remove it."
+fixed = """
+fn describe(n: Int) -> Str {
+    match n {
+        0 => "zero",
+        _ => "any",
+    }
+}
+
+fn main() uses io {
+    print(describe(0))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "W0005"
+title = "contract can never fail"
+sections = ["9.4", "14.8"]
+summary = "A `requires` or `ensures` clause is found to hold for every input, so it documents and protects nothing."
+explanation = """
+A contract is only useful if some wrong program or wrong input could make it fail. The compiler may report a clause it proves always holds, such as `ensures true`, and `vow test --check-contracts` finds vacuous clauses more generally by mutating function bodies and generating inputs. The diagnostic points at the clause and gives the reason it was judged vacuous.
+"""
+example = """
+fn abs(x: Int) -> Int
+    ensures true
+{
+    if x < 0 { -x } else { x }
+}
+
+fn main() uses io {
+    print(abs(-3))
+}
+"""
+fix = "State the property the function actually guarantees, such as `ensures result >= 0`, or remove the clause."
+fixed = """
+fn abs(x: Int) -> Int
+    ensures result >= 0
+{
+    if x < 0 { -x } else { x }
+}
+
+fn main() uses io {
+    print(abs(-3))
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "W0006"
+title = "use of a deprecated item"
+sections = ["6.8"]
+summary = "Code uses an item marked `@deprecated`."
+explanation = """
+`@deprecated(\"message\")` marks an item that still works but should no longer be used, usually because a replacement exists. Each use produces this warning with the item's message, so callers can migrate before the item is removed. The diagnostic points at the use.
+"""
+example = """
+@deprecated("use total instead")
+fn sum_all(xs: [Int]) -> Int {
+    xs.sum()
+}
+
+fn total(xs: [Int]) -> Int {
+    xs.sum()
+}
+
+fn main() uses io {
+    print(sum_all([1, 2]))
+}
+"""
+fix = "Switch to the replacement the message names, here `total`."
+fixed = """
+@deprecated("use total instead")
+fn sum_all(xs: [Int]) -> Int {
+    xs.sum()
+}
+
+fn total(xs: [Int]) -> Int {
+    xs.sum()
+}
+
+fn main() uses io {
+    print(total([1, 2]))
+}
+"""
+fix_safety = "none"
+example_kind = "single"

@@ -1,0 +1,105 @@
+// fs (spec 15.9): operations of the fs effect.
+
+import task
+import time
+
+// Each variant carries the path involved.
+pub enum FsError {
+    NotFound(Str),
+    PermissionDenied(Str),
+    AlreadyExists(Str),
+    NotADirectory(Str),
+    IsADirectory(Str),
+    DirectoryNotEmpty(Str),
+    InvalidPath(Str),
+    // The file is not valid UTF-8 where text was expected.
+    InvalidUtf8(Str),
+    // The operation on a closed File handle.
+    Closed(Str),
+    Cancelled(Str),
+    // Any other operating-system error: path, message.
+    Other(Str, Str),
+}
+
+impl FsError {
+    pub fn kind(self) -> ErrorKind
+    pub fn path(self) -> Str
+}
+
+impl Error for FsError {}
+
+pub enum FileKind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+pub struct Metadata {
+    pub size: Int,
+    pub kind: FileKind,
+    pub modified: time.DateTime,
+    pub readonly: Bool,
+    // Unix permission bits; on Windows only the write bits are meaningful.
+    pub mode: Int,
+}
+
+pub enum OpenMode {
+    Read,
+    // Creates or truncates.
+    Write,
+    // Creates or appends.
+    Append,
+    ReadWrite,
+}
+
+pub enum FsEvent {
+    Created(Str),
+    Modified(Str),
+    Removed(Str),
+    Renamed(Str, Str),
+}
+
+// A sendable handle to an open file.
+pub type File
+
+pub fn read(path: Str) -> Result[Str, FsError] uses fs
+pub fn read_bytes(path: Str) -> Result[[Byte], FsError] uses fs
+pub fn write(path: Str, text: Str) -> Result[(), FsError] uses fs
+pub fn write_bytes(path: Str, bytes: [Byte]) -> Result[(), FsError] uses fs
+pub fn append(path: Str, text: Str) -> Result[(), FsError] uses fs
+pub fn exists(path: Str) -> Bool uses fs
+pub fn metadata(path: Str) -> Result[Metadata, FsError] uses fs
+// Entry names, sorted by bytes.
+pub fn list_dir(path: Str) -> Result[[Str], FsError] uses fs
+// Every path below dir, recursive and sorted.
+pub fn walk(dir: Str) -> Result[[Str], FsError] uses fs
+pub fn create_dir(path: Str) -> Result[(), FsError] uses fs
+pub fn create_dir_all(path: Str) -> Result[(), FsError] uses fs
+pub fn remove(path: Str) -> Result[(), FsError] uses fs
+pub fn remove_dir_all(path: Str) -> Result[(), FsError] uses fs
+pub fn rename(from: Str, to: Str) -> Result[(), FsError] uses fs
+pub fn copy(from: Str, to: Str) -> Result[(), FsError] uses fs
+pub fn open(path: Str, mode: OpenMode) -> Result[File, FsError] uses fs
+// The system's directory for temporary files.
+pub fn temp_dir() -> Str uses fs
+pub fn watch(path: Str) -> Result[task.Receiver[FsEvent], FsError] uses fs
+
+impl File {
+    // The next line without its newline, or None at the end of the file.
+    pub fn read_line(self) -> Result[Str?, FsError] uses fs
+    // Up to max bytes; an empty list at the end of the file.
+    pub fn read_chunk(self, max: Int) -> Result[[Byte], FsError] uses fs
+    pub fn read_all(self) -> Result[Str, FsError] uses fs
+    pub fn write(self, text: Str) -> Result[(), FsError] uses fs
+    pub fn write_bytes(self, bytes: [Byte]) -> Result[(), FsError] uses fs
+    pub fn flush(self) -> Result[(), FsError] uses fs
+    pub fn close(self) -> Result[(), FsError] uses fs
+}
+
+impl Show for File {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for File {}

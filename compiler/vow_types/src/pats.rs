@@ -1,0 +1,1274 @@
+//! Patterns (chapter 5): checking them against a type, the names they
+//! bind, and exhaustiveness of `match`.
+
+use vow_diag::{Diagnostic, Safety, Span};
+use vow_hir::items::ItemKind;
+use vow_hir::ItemId;
+use vow_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
+
+use crate::expr::{variant_index, Res};
+use crate::infer::{ident, Infer};
+use crate::lower::{adt_def, info};
+use crate::ty::Ty;
+
+pub fn is_pattern(k: SyntaxKind) -> bool {
+    matches!(
+        k,
+        WILDCARD_PAT
+            | BIND_PAT
+            | AT_PAT
+            | LITERAL_PAT
+            | RANGE_PAT
+            | TUPLE_PAT
+            | VARIANT_PAT
+            | PATH_PAT
+            | STRUCT_PAT
+            | LIST_PAT
+            | REST_PAT
+            | OR_PAT
+            | UNIT_PAT
+    )
+}
+
+fn sub_patterns(n: &SyntaxNode) -> Vec<SyntaxNode> {
+    n.children().filter(|c| is_pattern(c.kind())).collect()
+}
+
+/// What a path in a pattern names.
+enum PatPath {
+    Variant(ItemId, u32),
+    Struct(ItemId),
+    Const(Ty),
+    Unknown,
+}
+
+impl Infer<'_> {
+    fn pat_path(&mut self, n: &SyntaxNode, t: &Ty) -> PatPath {
+        let segs = crate::lower::segments(n);
+        let Some((last, lspan)) = segs.last().cloned() else {
+            return PatPath::Unknown;
+        };
+        let rt = self.resolve(t);
+        if segs.len() == 1 {
+            // A bare variant of the scrutinee's enum.
+            if let Ty::Named(e, _) = &rt {
+                if let Some(i) = variant_index(self.db, *e, &last) {
+                    return PatPath::Variant(*e, i);
+                }
+            }
+            match self.resolve_name(&last, lspan, Some(&rt)) {
+                Some(Res::Variant(e, i)) => PatPath::Variant(e, i),
+                Some(Res::Type(Ty::Named(s, _))) => PatPath::Struct(s),
+                Some(Res::Item(id, ItemKind::Const)) => {
+                    PatPath::Const(crate::lower::const_ty(self.db, id).clone())
+                }
+                Some(Res::Error) => PatPath::Unknown,
+                _ => {
+                    if let Ty::Named(e, _) = &rt {
+                        if info(self.db, *e).map(|i| i.kind) == Some(ItemKind::Enum) {
+                            self.unknown_variant(*e, &last, lspan);
+                            return PatPath::Unknown;
+                        }
+                    }
+                    self.unknown_name(&last, lspan);
+                    PatPath::Unknown
+                }
+            }
+        } else {
+            // `Enum.Variant` or `module.Type` or `module.Enum.Variant`.
+            let mut res: Option<Res> = None;
+            for (i, (name, span)) in segs.iter().enumerate() {
+                res = Some(match (i, res.take()) {
+                    (0, _) => match self.resolve_name(name, *span, None) {
+                        Some(r) => r,
+                        None => {
+                            self.unknown_name(name, *span);
+                            return PatPath::Unknown;
+                        }
+                    },
+                    (_, Some(Res::Module(m))) => self.module_item(m, name, *span),
+                    (_, Some(Res::Type(Ty::Named(e, _)))) => {
+                        match variant_index(self.db, e, name) {
+                            Some(v) => Res::Variant(e, v),
+                            None => {
+                                self.unknown_variant(e, name, *span);
+                                return PatPath::Unknown;
+                            }
+                        }
+                    }
+                    _ => return PatPath::Unknown,
+                });
+            }
+            match res {
+                Some(Res::Variant(e, i)) => PatPath::Variant(e, i),
+                Some(Res::Type(Ty::Named(s, _))) => PatPath::Struct(s),
+                Some(Res::Item(id, ItemKind::Const)) => {
+                    PatPath::Const(crate::lower::const_ty(self.db, id).clone())
+                }
+                _ => PatPath::Unknown,
+            }
+        }
+    }
+
+    fn pattern_mismatch(&mut self, p: &SyntaxNode, what: &str, t: &Ty) {
+        let s = self.show(t);
+        let d = Diagnostic::error(
+            "E0502",
+            self.loc(p.trimmed_span()),
+            format!("this pattern matches {what}, but the value is `{s}`"),
+        )
+        .label(format!("expected a pattern for `{s}`"));
+        self.err(d);
+    }
+
+    /// The field types of variant `i` of `e`, with the arguments of `t`.
+    fn variant_fields(&mut self, e: ItemId, i: u32, t: &Ty) -> Vec<Ty> {
+        let (ety, fields) = self.instantiate_variant(e, i, Some(t));
+        self.unify(&ety, t);
+        fields
+    }
+
+    /// Checks pattern `p` against type `t`, reporting E0502, E0504, E0505
+    /// and E0507.
+    pub fn check_pattern(&mut self, p: &SyntaxNode, t: &Ty) {
+        let rt = self.shallow(t);
+        let unknown = matches!(rt, Ty::Error);
+        match p.kind() {
+            WILDCARD_PAT | BIND_PAT | REST_PAT => {}
+            AT_PAT => {
+                for s in sub_patterns(p) {
+                    self.check_pattern(&s, t);
+                }
+            }
+            OR_PAT => {
+                let alts = sub_patterns(p);
+                let mut first: Option<Vec<String>> = None;
+                for a in &alts {
+                    self.check_pattern(a, t);
+                    let mut names = Vec::new();
+                    self.pattern_bindings(a, &Ty::Error, &mut names);
+                    let mut ns: Vec<String> = names.into_iter().map(|b| b.0).collect();
+                    ns.sort();
+                    match &first {
+                        None => first = Some(ns),
+                        Some(f) if *f != ns => {
+                            let fl = if f.is_empty() {
+                                "no names".to_string()
+                            } else {
+                                f.iter()
+                                    .map(|x| format!("`{x}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            };
+                            let al = if ns.is_empty() {
+                                "no names".to_string()
+                            } else {
+                                ns.iter()
+                                    .map(|x| format!("`{x}`"))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            };
+                            let d = Diagnostic::error("E0503", self.loc(p.trimmed_span()), format!("alternatives of `|` must bind the same names: one binds {fl}, another {al}"))
+                                .label("different bindings")
+                                .note("each alternative must bind the same names with the same types, so the arm's body can use them whichever matched (5.4)");
+                            self.err(d);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            LITERAL_PAT => {
+                let lt = self.literal_pattern_type(p, &rt);
+                if !unknown && !self.unify(&lt, t) {
+                    let what = format!("`{}`", self.show(&lt));
+                    self.pattern_mismatch(p, &format!("values of type {what}"), &rt);
+                }
+            }
+            RANGE_PAT => {
+                for s in sub_patterns(p) {
+                    self.check_pattern(&s, t);
+                }
+            }
+            UNIT_PAT => {
+                if !unknown && !self.unify(&Ty::unit(), t) {
+                    self.pattern_mismatch(p, "`()`", &rt);
+                }
+            }
+            TUPLE_PAT => {
+                let subs = sub_patterns(p);
+                let rest = subs.iter().filter(|s| s.kind() == REST_PAT).count();
+                self.two_rests(p, &subs);
+                match self.shallow(t) {
+                    Ty::Tuple(ts) => {
+                        if rest == 0 && subs.len() != ts.len() {
+                            let d = Diagnostic::error(
+                                "E0504",
+                                self.loc(p.trimmed_span()),
+                                format!(
+                                    "this pattern has {} element{}, but the tuple has {}",
+                                    subs.len(),
+                                    if subs.len() == 1 { "" } else { "s" },
+                                    ts.len()
+                                ),
+                            )
+                            .label(format!("expected {} elements", ts.len()));
+                            self.err(d);
+                            return;
+                        }
+                        self.positional(&subs, &ts);
+                    }
+                    Ty::Var(_) => {
+                        let vars: Vec<Ty> = subs.iter().map(|_| self.fresh()).collect();
+                        if rest == 0 {
+                            self.unify(t, &Ty::Tuple(vars.clone().into()));
+                        }
+                        for (s, v) in subs.iter().zip(vars.iter()) {
+                            self.check_pattern(s, v);
+                        }
+                    }
+                    Ty::Error => {
+                        for s in &subs {
+                            self.check_pattern(s, &Ty::Error);
+                        }
+                    }
+                    other => {
+                        self.pattern_mismatch(p, "a tuple", &other);
+                    }
+                }
+            }
+            LIST_PAT => {
+                let subs = sub_patterns(p);
+                self.two_rests(p, &subs);
+                let elem = match self.resolve(t) {
+                    Ty::Named(h, a) if Some(h) == self.b.list => a[0].clone(),
+                    Ty::Error | Ty::Var(_) => {
+                        let e = self.fresh();
+                        let lt = self.list_of(e.clone());
+                        self.unify(t, &lt);
+                        e
+                    }
+                    other => {
+                        self.pattern_mismatch(p, "a list", &other);
+                        return;
+                    }
+                };
+                for s in subs.iter().filter(|s| s.kind() != REST_PAT) {
+                    self.check_pattern(s, &elem);
+                }
+            }
+            PATH_PAT | VARIANT_PAT => {
+                let path = p.child(PATH);
+                let Some(path) = path else { return };
+                let subs = sub_patterns(p);
+                match self.pat_path(&path, &rt) {
+                    PatPath::Variant(e, i) => {
+                        let enum_ty = self.instantiate_variant(e, i, Some(&rt)).0;
+                        if !unknown && !self.unify(&enum_ty, t) {
+                            let en = self.b.display_name(self.db, e);
+                            self.pattern_mismatch(p, &format!("`{en}`"), &rt);
+                            return;
+                        }
+                        let fields = self.variant_fields(e, i, t);
+                        let vname = adt_def(self.db, e)
+                            .variants
+                            .get(i as usize)
+                            .map(|v| v.name.clone())
+                            .unwrap_or_default();
+                        let rest = subs.iter().any(|s| s.kind() == REST_PAT);
+                        if p.kind() == PATH_PAT && !fields.is_empty() {
+                            let d = Diagnostic::error(
+                                "E0504",
+                                self.loc(p.trimmed_span()),
+                                format!(
+                                    "variant `{vname}` has {} field{}, and the pattern has none",
+                                    fields.len(),
+                                    if fields.len() == 1 { "" } else { "s" }
+                                ),
+                            )
+                            .label("fields missing")
+                            .fix_edit(
+                                Safety::Suggestion,
+                                "match the fields",
+                                self.loc(Span::at(p.trimmed_span().end)),
+                                format!("({})", vec!["_"; fields.len()].join(", ")),
+                            );
+                            self.err(d);
+                            return;
+                        }
+                        if p.kind() == VARIANT_PAT && !rest && subs.len() != fields.len() {
+                            let d = Diagnostic::error(
+                                "E0504",
+                                self.loc(p.trimmed_span()),
+                                format!(
+                                    "variant `{vname}` has {} field{}, but the pattern has {}",
+                                    fields.len(),
+                                    if fields.len() == 1 { "" } else { "s" },
+                                    subs.len()
+                                ),
+                            )
+                            .label(format!(
+                                "expected {} field{}",
+                                fields.len(),
+                                if fields.len() == 1 { "" } else { "s" }
+                            ))
+                            .note("match every field, or use `..` for the rest (5.3)");
+                            self.err(d);
+                            for s in &subs {
+                                self.check_pattern(s, &Ty::Error);
+                            }
+                            return;
+                        }
+                        self.positional(&subs, &fields);
+                    }
+                    PatPath::Const(ct) => {
+                        if !unknown && !self.unify(&ct, t) {
+                            let s = self.show(&ct);
+                            self.pattern_mismatch(p, &format!("`{s}`"), &rt);
+                        }
+                    }
+                    PatPath::Struct(s) => {
+                        let sname = self.b.display_name(self.db, s);
+                        let d = Diagnostic::error(
+                            "E0502",
+                            self.loc(p.trimmed_span()),
+                            format!(
+                                "`{sname}` is a struct; match it with `{sname} {{ field, .. }}`"
+                            ),
+                        )
+                        .label("struct name");
+                        self.err(d);
+                    }
+                    PatPath::Unknown => {
+                        for s in &subs {
+                            self.check_pattern(s, &Ty::Error);
+                        }
+                    }
+                }
+            }
+            STRUCT_PAT => {
+                let Some(path) = p.child(PATH) else { return };
+                let sid = match self.pat_path(&path, &rt) {
+                    PatPath::Struct(s) => s,
+                    PatPath::Unknown => return,
+                    _ => {
+                        let d = Diagnostic::error(
+                            "E0502",
+                            self.loc(path.trimmed_span()),
+                            "this is not a struct",
+                        )
+                        .label("not a struct");
+                        self.err(d);
+                        return;
+                    }
+                };
+                let n = crate::lower::generic_count(self.db, sid);
+                let args: Vec<Ty> = match self.shallow(t) {
+                    Ty::Named(h, a) if h == sid => a.to_vec(),
+                    _ => (0..n).map(|_| self.fresh()).collect(),
+                };
+                let st = Ty::named(sid, args.clone());
+                if !unknown && !self.unify(&st, t) {
+                    let s = self.b.display_name(self.db, sid);
+                    self.pattern_mismatch(p, &format!("`{s}`"), &rt);
+                    return;
+                }
+                let def = adt_def(self.db, sid);
+                let sname = self.b.display_name(self.db, sid);
+                let mut seen = Vec::new();
+                for f in p.children_of(STRUCT_PAT_FIELD) {
+                    let Some(name) = ident(&f) else { continue };
+                    match def.fields.iter().find(|x| x.name == name.text()) {
+                        Some(field) => {
+                            seen.push(field.name.clone());
+                            let ft = field.ty.subst(&|o, k| {
+                                if o == sid {
+                                    args.get(k as usize).cloned()
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(sp) = sub_patterns(&f).first() {
+                                self.check_pattern(sp, &ft);
+                            }
+                        }
+                        None => self.unknown_field(def, &sname, name.text(), name.span()),
+                    }
+                }
+                let rest = p.child(REST_PAT).is_some();
+                let missing: Vec<&str> = def
+                    .fields
+                    .iter()
+                    .filter(|f| !seen.contains(&f.name))
+                    .map(|f| f.name.as_str())
+                    .collect();
+                if !rest && !missing.is_empty() {
+                    let list = missing
+                        .iter()
+                        .map(|m| format!("`{m}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let mut d = Diagnostic::error("E0505", self.loc(p.trimmed_span()), format!("this pattern does not mention field{} {list} of `{sname}`", if missing.len() == 1 { "" } else { "s" }))
+                        .label("fields missing")
+                        .note("a struct pattern names every field, or ends with `..` to ignore the rest (5.3)");
+                    if let Some(rb) = p.token(R_BRACE) {
+                        let last = p.children_of(STRUCT_PAT_FIELD).last();
+                        let (at, text) = match last {
+                            Some(l) => (l.trimmed_span().end, ", ..".to_string()),
+                            None => (rb.span().start, ".. ".to_string()),
+                        };
+                        d = d.fix_edit(
+                            Safety::Safe,
+                            "ignore the other fields with `..`",
+                            self.loc(Span::at(at)),
+                            text,
+                        );
+                    }
+                    self.err(d);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn two_rests(&mut self, p: &SyntaxNode, subs: &[SyntaxNode]) {
+        let rests: Vec<&SyntaxNode> = subs.iter().filter(|s| s.kind() == REST_PAT).collect();
+        if rests.len() > 1 {
+            let d = Diagnostic::error(
+                "E0507",
+                self.loc(rests[1].trimmed_span()),
+                "a pattern may contain `..` only once",
+            )
+            .label("second `..`")
+            .secondary(self.loc(rests[0].trimmed_span()), "first `..`")
+            .note(
+                "with two `..` the elements between them could be any of several positions (5.3)",
+            );
+            self.err(d);
+            let _ = p;
+        }
+    }
+
+    /// Checks positional sub-patterns, one of which may be `..`.
+    fn positional(&mut self, subs: &[SyntaxNode], tys: &[Ty]) {
+        let rest_at = subs.iter().position(|s| s.kind() == REST_PAT);
+        match rest_at {
+            None => {
+                for (s, t) in subs.iter().zip(tys.iter()) {
+                    self.check_pattern(s, t);
+                }
+            }
+            Some(r) => {
+                let after = subs.len() - r - 1;
+                for (i, s) in subs.iter().enumerate() {
+                    if i < r {
+                        if let Some(t) = tys.get(i) {
+                            self.check_pattern(s, t);
+                        }
+                    } else if i > r {
+                        let k = tys.len().saturating_sub(after) + (i - r - 1);
+                        if let Some(t) = tys.get(k) {
+                            self.check_pattern(s, t);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn literal_pattern_type(&mut self, p: &SyntaxNode, want: &Ty) -> Ty {
+        let tok = p
+            .tokens()
+            .find(|t| !matches!(t.kind(), MINUS | WHITESPACE | NEWLINE | COMMENT))
+            .map(|t| t.kind());
+        match tok {
+            Some(INT) => {
+                let v = self.fresh_kind(crate::infer::VarKind::Int);
+                if let Ty::Named(h, _) = self.shallow(want) {
+                    if self.b.int_kind(h).is_some() {
+                        self.unify(&v, want);
+                    }
+                }
+                v
+            }
+            Some(FLOAT) => self.fresh_kind(crate::infer::VarKind::Float),
+            Some(TRUE_KW) | Some(FALSE_KW) => self.bool_ty(),
+            _ => self.str_ty(),
+        }
+    }
+
+    /// The names a pattern binds, with their types.
+    pub fn pattern_bindings(
+        &mut self,
+        p: &SyntaxNode,
+        t: &Ty,
+        out: &mut Vec<(String, Ty, Span, bool)>,
+    ) {
+        let rt = self.shallow(t);
+        match p.kind() {
+            BIND_PAT => {
+                if let Some(name) = ident(p) {
+                    out.push((
+                        name.text().to_string(),
+                        t.clone(),
+                        name.span(),
+                        p.token(VAR_KW).is_some(),
+                    ));
+                }
+            }
+            AT_PAT => {
+                if let Some(name) = ident(p) {
+                    out.push((name.text().to_string(), t.clone(), name.span(), false));
+                }
+                for s in sub_patterns(p) {
+                    self.pattern_bindings(&s, t, out);
+                }
+            }
+            OR_PAT => {
+                if let Some(first) = sub_patterns(p).first() {
+                    self.pattern_bindings(first, t, out);
+                }
+            }
+            REST_PAT => {
+                // `[first, ..rest]` binds the rest as a list.
+                if let Some(name) = ident(p) {
+                    out.push((name.text().to_string(), t.clone(), name.span(), false));
+                }
+            }
+            TUPLE_PAT => {
+                let subs = sub_patterns(p);
+                let tys: Vec<Ty> = match rt {
+                    Ty::Tuple(ts) => ts.to_vec(),
+                    _ => vec![Ty::Error; subs.len()],
+                };
+                self.bind_positional(&subs, &tys, out);
+            }
+            LIST_PAT => {
+                let lt = self.resolve(t);
+                let elem = match &lt {
+                    Ty::Named(h, a) if Some(*h) == self.b.list => a[0].clone(),
+                    _ => Ty::Error,
+                };
+                for s in sub_patterns(p) {
+                    if s.kind() == REST_PAT {
+                        self.pattern_bindings(&s, &lt, out);
+                    } else {
+                        self.pattern_bindings(&s, &elem, out);
+                    }
+                }
+            }
+            VARIANT_PAT => {
+                let subs = sub_patterns(p);
+                let fields = match p.child(PATH).map(|path| self.pat_path_quiet(&path, &rt)) {
+                    Some(Some((e, i))) => self.instantiate_variant(e, i, Some(&rt)).1,
+                    _ => vec![Ty::Error; subs.len()],
+                };
+                self.bind_positional(&subs, &fields, out);
+            }
+            STRUCT_PAT => {
+                let (sid, args) = match self.resolve(t) {
+                    Ty::Named(h, a) => (Some(h), a.to_vec()),
+                    _ => (None, Vec::new()),
+                };
+                for f in p.children_of(STRUCT_PAT_FIELD) {
+                    let Some(name) = ident(&f) else { continue };
+                    let ft = sid
+                        .and_then(|s| {
+                            let def = adt_def(self.db, s);
+                            def.fields.iter().find(|x| x.name == name.text()).map(|x| {
+                                x.ty.subst(&|o, k| {
+                                    if o == s {
+                                        args.get(k as usize).cloned()
+                                    } else {
+                                        None
+                                    }
+                                })
+                            })
+                        })
+                        .unwrap_or(Ty::Error);
+                    match sub_patterns(&f).first() {
+                        Some(sp) => self.pattern_bindings(sp, &ft, out),
+                        None => out.push((
+                            name.text().to_string(),
+                            ft,
+                            name.span(),
+                            f.token(VAR_KW).is_some(),
+                        )),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn bind_positional(
+        &mut self,
+        subs: &[SyntaxNode],
+        tys: &[Ty],
+        out: &mut Vec<(String, Ty, Span, bool)>,
+    ) {
+        let rest_at = subs.iter().position(|s| s.kind() == REST_PAT);
+        let after = rest_at.map(|r| subs.len() - r - 1).unwrap_or(0);
+        for (i, s) in subs.iter().enumerate() {
+            let k = match rest_at {
+                Some(r) if i > r => tys.len().saturating_sub(after) + (i - r - 1),
+                _ => i,
+            };
+            let t = tys.get(k).cloned().unwrap_or(Ty::Error);
+            self.pattern_bindings(s, &t, out);
+        }
+    }
+
+    /// Resolves a variant path without reporting.
+    fn pat_path_quiet(&mut self, path: &SyntaxNode, t: &Ty) -> Option<(ItemId, u32)> {
+        let n = self.diags.len();
+        let r = match self.pat_path(path, t) {
+            PatPath::Variant(e, i) => Some((e, i)),
+            _ => None,
+        };
+        self.diags.truncate(n);
+        r
+    }
+
+    /// Reports E0501 when `p` might not match a value of type `t`.
+    pub fn irrefutable(&mut self, p: &SyntaxNode, t: &Ty, where_: &str) {
+        let rt = self.resolve(t);
+        if rt.has_error() {
+            return;
+        }
+        let rows = vec![vec![self.lower_pat(p, &rt)]];
+        if let Some(w) = self.useful_witness(&rows, std::slice::from_ref(&rt)) {
+            let text = p.text().trim().to_string();
+            let mut d = Diagnostic::error("E0501", self.loc(p.trimmed_span()), format!("the pattern `{text}` in {where_} might not match: `{}` is not covered", w.join(", ")))
+                .label("refutable pattern")
+                .note("a `let` pattern must match every value; use `let ... else { ... }` or `match` for patterns that can fail (5.6)");
+            if where_ == "a `let`" {
+                if let Some(stmt) = self.body_root.clone().and_then(|r| {
+                    r.descendants()
+                        .filter(|s| {
+                            s.kind() == LET_STMT
+                                && s.trimmed_span().contains(p.trimmed_span().start)
+                        })
+                        .last()
+                }) {
+                    let end = stmt.trimmed_span().end;
+                    d = d.fix_edit(
+                        Safety::Suggestion,
+                        "handle the other case with `else`",
+                        self.loc(Span::at(end)),
+                        " else { return }",
+                    );
+                }
+            }
+            self.err(d);
+        }
+    }
+
+    /// Reports E0506 when the arms do not cover every value.
+    pub fn exhaustive(&mut self, n: &SyntaxNode, t: &Ty, arms: &[SyntaxNode]) {
+        let rt = self.resolve(t);
+        if rt.has_error() || matches!(rt, Ty::Var(_)) {
+            return;
+        }
+        let mut rows: Vec<Vec<Pat>> = Vec::new();
+        for a in arms {
+            let Some(p) = a.children().find(|c| is_pattern(c.kind())) else {
+                continue;
+            };
+            let row = vec![self.lower_pat(&p, &rt)];
+            // W0004: an arm whose values earlier arms already match (5.9).
+            let expanded: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand_or(r)).collect();
+            if !self.useful(&expanded, &row, std::slice::from_ref(&rt), 0) {
+                let d = Diagnostic::error("W0004", self.loc(p.trimmed_span()), "this arm can never match")
+                    .label("unreachable arm")
+                    .note("arms are tried in order, and the arms before this one already match every value it matches (5.9); move it before the more general arm, or remove it");
+                self.err(d);
+            }
+            if a.child(MATCH_GUARD).is_none() {
+                rows.push(row);
+            }
+        }
+        if let Some(w) = self.useful_witness(&rows, std::slice::from_ref(&rt)) {
+            let missing = w.join(", ");
+            let mut d = Diagnostic::error("E0506", self.loc(n.first_token().map(|t| t.span()).unwrap_or(n.trimmed_span())), format!("this `match` does not cover `{missing}`"))
+                .label("not exhaustive")
+                .note("a `match` must handle every possible value (5.5); add an arm for the missing case, or `_ =>` for the rest");
+            if let Some(list) = n.child(MATCH_ARM_LIST) {
+                if let (Some(last), Some(_)) =
+                    (list.children_of(MATCH_ARM).last(), list.token(R_BRACE))
+                {
+                    let indent = "        ";
+                    let sep = if last.text().trim_end().ends_with(',') {
+                        ""
+                    } else {
+                        ","
+                    };
+                    d = d.fix_edit(
+                        Safety::Suggestion,
+                        format!("add an arm for `{missing}`"),
+                        self.loc(Span::at(last.trimmed_span().end)),
+                        format!("{sep}\n{indent}{missing} => todo(),"),
+                    );
+                }
+            }
+            self.err(d);
+        }
+    }
+}
+
+// ----- Exhaustiveness by usefulness (Maranget) -----
+
+#[derive(Clone, Debug)]
+pub enum Pat {
+    Wild,
+    /// A constructor with sub-patterns.
+    Ctor(Ctor, Vec<Pat>),
+    Or(Vec<Pat>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ctor {
+    Variant(u32),
+    Bool(bool),
+    Tuple,
+    Struct,
+    /// An integer interval, inclusive.
+    Int(i128, i128),
+    /// A list of exactly n elements, or at least n with a rest.
+    List(usize, bool),
+    /// A literal of a type with infinitely many values.
+    Other(String),
+}
+
+impl Infer<'_> {
+    pub fn lower_pat(&mut self, p: &SyntaxNode, t: &Ty) -> Pat {
+        let rt = self.resolve(t);
+        match p.kind() {
+            WILDCARD_PAT | BIND_PAT | REST_PAT => Pat::Wild,
+            AT_PAT => sub_patterns(p)
+                .first()
+                .map(|s| self.lower_pat(s, &rt))
+                .unwrap_or(Pat::Wild),
+            OR_PAT => Pat::Or(
+                sub_patterns(p)
+                    .iter()
+                    .map(|s| self.lower_pat(s, &rt))
+                    .collect(),
+            ),
+            UNIT_PAT => Pat::Ctor(Ctor::Tuple, Vec::new()),
+            LITERAL_PAT => {
+                let text = p.text().split_whitespace().collect::<String>();
+                if let Some(v) = parse_int(&text) {
+                    return Pat::Ctor(Ctor::Int(v, v), Vec::new());
+                }
+                match text.as_str() {
+                    "true" => Pat::Ctor(Ctor::Bool(true), Vec::new()),
+                    "false" => Pat::Ctor(Ctor::Bool(false), Vec::new()),
+                    _ => Pat::Ctor(Ctor::Other(text), Vec::new()),
+                }
+            }
+            RANGE_PAT => {
+                let ends: Vec<String> = sub_patterns(p)
+                    .iter()
+                    .map(|s| s.text().split_whitespace().collect())
+                    .collect();
+                let inclusive = p.token(DOT2EQ).is_some();
+                match (
+                    ends.first().and_then(|a| parse_int(a)),
+                    ends.get(1).and_then(|b| parse_int(b)),
+                ) {
+                    (Some(a), Some(b)) => {
+                        Pat::Ctor(Ctor::Int(a, if inclusive { b } else { b - 1 }), Vec::new())
+                    }
+                    _ => Pat::Ctor(Ctor::Other(p.text()), Vec::new()),
+                }
+            }
+            TUPLE_PAT => {
+                let subs = sub_patterns(p);
+                let tys: Vec<Ty> = match &rt {
+                    Ty::Tuple(ts) => ts.to_vec(),
+                    _ => return Pat::Wild,
+                };
+                Pat::Ctor(Ctor::Tuple, self.expand_rest(&subs, &tys))
+            }
+            VARIANT_PAT | PATH_PAT => {
+                let Some(path) = p.child(PATH) else {
+                    return Pat::Wild;
+                };
+                match self.pat_path_quiet(&path, &rt) {
+                    Some((e, i)) => {
+                        let fields = self.instantiate_variant(e, i, Some(&rt)).1;
+                        let subs = sub_patterns(p);
+                        let ps = if p.kind() == PATH_PAT {
+                            fields.iter().map(|_| Pat::Wild).collect()
+                        } else {
+                            self.expand_rest(&subs, &fields)
+                        };
+                        if Some(e) == self.b.bool_ {
+                            return Pat::Wild;
+                        }
+                        Pat::Ctor(Ctor::Variant(i), ps)
+                    }
+                    None => Pat::Ctor(Ctor::Other(p.text()), Vec::new()),
+                }
+            }
+            STRUCT_PAT => {
+                let Ty::Named(sid, args) = &rt else {
+                    return Pat::Wild;
+                };
+                let def = adt_def(self.db, *sid);
+                let mut ps = vec![Pat::Wild; def.fields.len()];
+                for f in p.children_of(STRUCT_PAT_FIELD) {
+                    let Some(name) = ident(&f) else { continue };
+                    if let Some(k) = def.fields.iter().position(|x| x.name == name.text()) {
+                        if let Some(sp) = sub_patterns(&f).first() {
+                            let ft = def.fields[k].ty.subst(&|o, j| {
+                                if o == *sid {
+                                    args.get(j as usize).cloned()
+                                } else {
+                                    None
+                                }
+                            });
+                            ps[k] = self.lower_pat(sp, &ft);
+                        }
+                    }
+                }
+                Pat::Ctor(Ctor::Struct, ps)
+            }
+            LIST_PAT => {
+                let subs = sub_patterns(p);
+                let elem = match &rt {
+                    Ty::Named(_, a) if a.len() == 1 => a[0].clone(),
+                    _ => Ty::Error,
+                };
+                let has_rest = subs.iter().any(|s| s.kind() == REST_PAT);
+                let fixed: Vec<Pat> = subs
+                    .iter()
+                    .filter(|s| s.kind() != REST_PAT)
+                    .map(|s| self.lower_pat(s, &elem))
+                    .collect();
+                if has_rest {
+                    // Elements after the rest are matched from the end; for
+                    // coverage, treat the pattern as "at least n".
+                    let n = fixed.len();
+                    let before = subs.iter().position(|s| s.kind() == REST_PAT).unwrap_or(0);
+                    if before == n {
+                        return Pat::Ctor(Ctor::List(n, true), fixed);
+                    }
+                    return Pat::Ctor(Ctor::List(n, true), vec![Pat::Wild; n]);
+                }
+                Pat::Ctor(Ctor::List(fixed.len(), false), fixed)
+            }
+            _ => Pat::Wild,
+        }
+    }
+
+    fn expand_rest(&mut self, subs: &[SyntaxNode], tys: &[Ty]) -> Vec<Pat> {
+        let rest_at = subs.iter().position(|s| s.kind() == REST_PAT);
+        let mut out = vec![Pat::Wild; tys.len()];
+        let after = rest_at.map(|r| subs.len() - r - 1).unwrap_or(0);
+        for (i, s) in subs.iter().enumerate() {
+            if s.kind() == REST_PAT {
+                continue;
+            }
+            let k = match rest_at {
+                Some(r) if i > r => tys.len().saturating_sub(after) + (i - r - 1),
+                _ => i,
+            };
+            if let Some(t) = tys.get(k) {
+                out[k] = self.lower_pat(s, t);
+            }
+        }
+        out
+    }
+
+    /// The constructors of a type, or `None` when it has too many to list.
+    fn ctors(&self, t: &Ty, column: &[&Pat]) -> Option<Vec<(Ctor, Vec<Ty>)>> {
+        let b = &self.b;
+        match t {
+            Ty::Tuple(ts) => Some(vec![(Ctor::Tuple, ts.to_vec())]),
+            Ty::Named(h, args) => {
+                if Some(*h) == b.bool_ {
+                    return Some(vec![
+                        (Ctor::Bool(false), vec![]),
+                        (Ctor::Bool(true), vec![]),
+                    ]);
+                }
+                if let Some(k) = b.int_kind(*h) {
+                    // Split the domain at the bounds the patterns mention.
+                    let mut cuts = vec![k.min(), k.max() + 1];
+                    for p in column {
+                        collect_cuts(p, &mut cuts);
+                    }
+                    cuts.retain(|c| *c >= k.min() && *c <= k.max() + 1);
+                    cuts.sort();
+                    cuts.dedup();
+                    return Some(
+                        cuts.windows(2)
+                            .map(|w| (Ctor::Int(w[0], w[1] - 1), vec![]))
+                            .collect(),
+                    );
+                }
+                if Some(*h) == b.list {
+                    let elem = args.first().cloned().unwrap_or(Ty::Error);
+                    let mut max = 0;
+                    for p in column {
+                        list_len(p, &mut max);
+                    }
+                    let mut out: Vec<(Ctor, Vec<Ty>)> = (0..=max)
+                        .map(|n| (Ctor::List(n, false), vec![elem.clone(); n]))
+                        .collect();
+                    out.push((Ctor::List(max + 1, true), vec![elem.clone(); max + 1]));
+                    return Some(out);
+                }
+                match info(self.db, *h).map(|i| i.kind) {
+                    Some(ItemKind::Enum) => {
+                        let def = adt_def(self.db, *h);
+                        Some(
+                            def.variants
+                                .iter()
+                                .enumerate()
+                                .map(|(i, v)| {
+                                    (
+                                        Ctor::Variant(i as u32),
+                                        v.fields
+                                            .iter()
+                                            .map(|f| {
+                                                f.subst(&|o, k| {
+                                                    if o == *h {
+                                                        args.get(k as usize).cloned()
+                                                    } else {
+                                                        None
+                                                    }
+                                                })
+                                            })
+                                            .collect(),
+                                    )
+                                })
+                                .collect(),
+                        )
+                    }
+                    Some(ItemKind::Struct) => {
+                        let def = adt_def(self.db, *h);
+                        Some(vec![(
+                            Ctor::Struct,
+                            def.fields
+                                .iter()
+                                .map(|f| {
+                                    f.ty.subst(&|o, k| {
+                                        if o == *h {
+                                            args.get(k as usize).cloned()
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                })
+                                .collect(),
+                        )])
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// A value not matched by any row, as text per column, or `None` if the
+    /// rows cover everything.
+    pub fn useful_witness(&self, rows: &[Vec<Pat>], tys: &[Ty]) -> Option<Vec<String>> {
+        let rows: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand_or(r)).collect();
+        self.witness(&rows, tys, 0)
+    }
+
+    fn witness(&self, rows: &[Vec<Pat>], tys: &[Ty], depth: u32) -> Option<Vec<String>> {
+        if tys.is_empty() {
+            return if rows.is_empty() {
+                Some(Vec::new())
+            } else {
+                None
+            };
+        }
+        if depth > 40 {
+            return None;
+        }
+        let t = &tys[0];
+        let column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
+        let any_ctor = column.iter().any(|p| matches!(p, Pat::Ctor(..)));
+        let all = if any_ctor {
+            self.ctors(t, &column)
+        } else {
+            None
+        };
+        match all {
+            Some(ctors) => {
+                // Constructors no row names explicitly.
+                let missing: Vec<&(Ctor, Vec<Ty>)> = ctors
+                    .iter()
+                    .filter(|(c, ftys)| {
+                        !rows.iter().any(|r| {
+                            matches!(r[0], Pat::Ctor(..)) && specialize(r, c, ftys.len()).is_some()
+                        })
+                    })
+                    .collect();
+                if let Some((mc, mtys)) = missing.first() {
+                    // Incomplete: only rows starting with a wildcard can
+                    // cover the missing constructor.
+                    let defaults: Vec<Vec<Pat>> = rows
+                        .iter()
+                        .filter(|r| matches!(r[0], Pat::Wild))
+                        .map(|r| r[1..].to_vec())
+                        .collect();
+                    let w = self.witness(&defaults, &tys[1..], depth + 1)?;
+                    let args = vec!["_".to_string(); mtys.len()];
+                    let mut out = vec![self.show_ctor(t, mc, &args)];
+                    out.extend(w);
+                    return Some(out);
+                }
+                for (c, ftys) in ctors {
+                    let spec: Vec<Vec<Pat>> = rows
+                        .iter()
+                        .filter_map(|r| specialize(r, &c, ftys.len()))
+                        .collect();
+                    let mut sub_tys = ftys.clone();
+                    sub_tys.extend_from_slice(&tys[1..]);
+                    if let Some(w) = self.witness(&spec, &sub_tys, depth + 1) {
+                        let (args, rest) = w.split_at(ftys.len().min(w.len()));
+                        let mut out = vec![self.show_ctor(t, &c, args)];
+                        out.extend_from_slice(rest);
+                        return Some(out);
+                    }
+                }
+                None
+            }
+            None => {
+                // No constructor here, or too many to list: only wildcard
+                // rows cover the column.
+                let defaults: Vec<Vec<Pat>> = rows
+                    .iter()
+                    .filter(|r| matches!(r[0], Pat::Wild))
+                    .map(|r| r[1..].to_vec())
+                    .collect();
+                let w = self.witness(&defaults, &tys[1..], depth + 1)?;
+                let mut out = vec!["_".to_string()];
+                out.extend(w);
+                Some(out)
+            }
+        }
+    }
+
+    /// Whether some value matches `q` and no row (usefulness, Maranget).
+    fn useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty], depth: u32) -> bool {
+        if q.is_empty() || rows.is_empty() {
+            return rows.is_empty();
+        }
+        if depth > 40 || tys.is_empty() {
+            return true;
+        }
+        let t = &tys[0];
+        match &q[0] {
+            Pat::Or(alts) => alts.iter().any(|a| {
+                let mut r = vec![a.clone()];
+                r.extend_from_slice(&q[1..]);
+                self.useful(rows, &r, tys, depth + 1)
+            }),
+            Pat::Ctor(c, args) => {
+                let mut column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
+                column.push(&q[0]);
+                let mut split: Vec<(Ctor, Vec<Ty>)> = match self.ctors(t, &column) {
+                    Some(all) => all
+                        .into_iter()
+                        .filter(|(k, f)| specialize(q, k, f.len()).is_some())
+                        .collect(),
+                    None => Vec::new(),
+                };
+                if split.is_empty() {
+                    split.push((c.clone(), vec![Ty::Error; args.len()]));
+                }
+                split.iter().any(|(k, ftys)| {
+                    let spec: Vec<Vec<Pat>> = rows
+                        .iter()
+                        .filter_map(|r| specialize(r, k, ftys.len()))
+                        .collect();
+                    let Some(sq) = specialize(q, k, ftys.len()) else {
+                        return false;
+                    };
+                    let mut sub = ftys.clone();
+                    sub.extend_from_slice(&tys[1..]);
+                    self.useful(&spec, &sq, &sub, depth + 1)
+                })
+            }
+            Pat::Wild => {
+                let column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
+                let any_ctor = column.iter().any(|p| matches!(p, Pat::Ctor(..)));
+                let all = if any_ctor {
+                    self.ctors(t, &column)
+                } else {
+                    None
+                };
+                if let Some(ctors) = all {
+                    let complete = ctors.iter().all(|(c, f)| {
+                        rows.iter().any(|r| {
+                            matches!(r[0], Pat::Ctor(..)) && specialize(r, c, f.len()).is_some()
+                        })
+                    });
+                    if complete {
+                        return ctors.iter().any(|(c, ftys)| {
+                            let spec: Vec<Vec<Pat>> = rows
+                                .iter()
+                                .filter_map(|r| specialize(r, c, ftys.len()))
+                                .collect();
+                            let Some(sq) = specialize(q, c, ftys.len()) else {
+                                return false;
+                            };
+                            let mut sub = ftys.clone();
+                            sub.extend_from_slice(&tys[1..]);
+                            self.useful(&spec, &sq, &sub, depth + 1)
+                        });
+                    }
+                }
+                let defaults: Vec<Vec<Pat>> = rows
+                    .iter()
+                    .filter(|r| matches!(r[0], Pat::Wild))
+                    .map(|r| r[1..].to_vec())
+                    .collect();
+                self.useful(&defaults, &q[1..], &tys[1..], depth + 1)
+            }
+        }
+    }
+
+    fn show_ctor(&self, t: &Ty, c: &Ctor, args: &[String]) -> String {
+        match c {
+            Ctor::Bool(b) => b.to_string(),
+            Ctor::Int(a, b) => {
+                if a == b {
+                    a.to_string()
+                } else {
+                    format!("{a}..={b}")
+                }
+            }
+            Ctor::Tuple => format!("({})", args.join(", ")),
+            Ctor::Struct => match t {
+                Ty::Named(h, _) => {
+                    let def = adt_def(self.db, *h);
+                    let fs: Vec<String> = def
+                        .fields
+                        .iter()
+                        .zip(args.iter())
+                        .map(|(f, a)| format!("{}: {a}", f.name))
+                        .collect();
+                    format!(
+                        "{} {{ {} }}",
+                        self.b.display_name(self.db, *h),
+                        fs.join(", ")
+                    )
+                }
+                _ => "_".into(),
+            },
+            Ctor::Variant(i) => match t {
+                Ty::Named(h, _) => {
+                    let def = adt_def(self.db, *h);
+                    let name = def
+                        .variants
+                        .get(*i as usize)
+                        .map(|v| v.name.clone())
+                        .unwrap_or_default();
+                    if args.is_empty() {
+                        name
+                    } else {
+                        format!("{name}({})", args.join(", "))
+                    }
+                }
+                _ => "_".into(),
+            },
+            Ctor::List(n, rest) => {
+                let mut items: Vec<String> = args.iter().take(*n).cloned().collect();
+                if *rest {
+                    items.push("..".into());
+                }
+                format!("[{}]", items.join(", "))
+            }
+            Ctor::Other(s) => s.clone(),
+        }
+    }
+}
+
+fn expand_or(row: &[Pat]) -> Vec<Vec<Pat>> {
+    match row.first() {
+        Some(Pat::Or(alts)) => alts
+            .iter()
+            .flat_map(|a| {
+                let mut r = vec![a.clone()];
+                r.extend_from_slice(&row[1..]);
+                expand_or(&r)
+            })
+            .collect(),
+        _ => vec![row.to_vec()],
+    }
+}
+
+/// The row with its first column specialized to constructor `c` of arity
+/// `n`, or `None` if the row does not match `c`.
+fn specialize(row: &[Pat], c: &Ctor, n: usize) -> Option<Vec<Pat>> {
+    let mut out: Vec<Pat> = match &row[0] {
+        Pat::Wild => vec![Pat::Wild; n],
+        Pat::Or(_) => return None,
+        Pat::Ctor(pc, args) => {
+            let covers = match (pc, c) {
+                (Ctor::Int(a, b), Ctor::Int(x, y)) => a <= x && y <= b,
+                (Ctor::List(pn, prest), Ctor::List(cn, crest)) => {
+                    if *prest {
+                        cn >= pn
+                    } else {
+                        !crest && pn == cn
+                    }
+                }
+                _ => pc == c,
+            };
+            if !covers {
+                return None;
+            }
+            let mut a: Vec<Pat> = args.clone();
+            a.resize(n, Pat::Wild);
+            a
+        }
+    };
+    out.extend_from_slice(&row[1..]);
+    Some(expand_or(&out).into_iter().next().unwrap_or_default())
+}
+
+fn collect_cuts(p: &Pat, cuts: &mut Vec<i128>) {
+    match p {
+        Pat::Ctor(Ctor::Int(a, b), _) => {
+            cuts.push(*a);
+            cuts.push(b + 1);
+        }
+        Pat::Or(alts) => alts.iter().for_each(|a| collect_cuts(a, cuts)),
+        _ => {}
+    }
+}
+
+fn list_len(p: &Pat, max: &mut usize) {
+    match p {
+        Pat::Ctor(Ctor::List(n, _), _) => *max = (*max).max(*n),
+        Pat::Or(alts) => alts.iter().for_each(|a| list_len(a, max)),
+        _ => {}
+    }
+}
+
+pub fn parse_int(text: &str) -> Option<i128> {
+    let (neg, t) = match text.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, text),
+    };
+    let t = t.replace('_', "");
+    let v = if let Some(h) = t.strip_prefix("0x") {
+        i128::from_str_radix(h, 16).ok()?
+    } else if let Some(b) = t.strip_prefix("0b") {
+        i128::from_str_radix(b, 2).ok()?
+    } else if let Some(o) = t.strip_prefix("0o") {
+        i128::from_str_radix(o, 8).ok()?
+    } else {
+        t.parse::<i128>().ok()?
+    };
+    Some(if neg { -v } else { v })
+}

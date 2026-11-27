@@ -1,0 +1,138 @@
+// math (spec 15.20). Pure.
+
+pub fn gcd(a: Int, b: Int) -> Int
+pub fn lcm(a: Int, b: Int) -> Int
+pub fn isqrt(n: Int) -> Int
+pub fn pow_mod(base: Int, exp: Int, modulus: Int) -> Int
+
+// Statistics; None for an empty list.
+pub fn mean(xs: [Float]) -> Float?
+pub fn median(xs: [Float]) -> Float?
+pub fn stddev(xs: [Float]) -> Float?
+// p is in 0.0..=100.0.
+pub fn percentile(xs: [Float], p: Float) -> Float?
+
+// Arbitrary-precision integers.
+pub type BigInt
+
+// Base-10 fixed-point numbers, for money.
+pub type Decimal
+
+impl BigInt {
+    pub fn from_int(n: Int) -> BigInt
+    pub fn parse(s: Str) -> BigInt?
+    pub fn to_int(self) -> Int?
+    pub fn to_str(self) -> Str
+    pub fn abs(self) -> BigInt
+    pub fn pow(self, exp: Int) -> BigInt
+    pub fn sign(self) -> Int
+}
+
+impl Decimal {
+    pub fn from_int(n: Int) -> Decimal
+    pub fn parse(s: Str) -> Decimal?
+    // Rounds halfway cases away from zero.
+    pub fn round(self, places: Int) -> Decimal
+    pub fn scale(self) -> Int
+    pub fn to_str(self) -> Str
+    pub fn to_float(self) -> Float
+    pub fn abs(self) -> Decimal
+}
+
+impl Eq for BigInt {
+    fn eq(self, other: BigInt) -> Bool
+}
+
+impl Ord for BigInt {
+    fn cmp(self, other: BigInt) -> Int
+}
+
+impl Hash for BigInt {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for BigInt {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Default for BigInt {
+    fn default() -> BigInt
+}
+
+impl Add for BigInt {
+    fn add(self, other: BigInt) -> BigInt
+}
+
+impl Sub for BigInt {
+    fn sub(self, other: BigInt) -> BigInt
+}
+
+impl Mul for BigInt {
+    fn mul(self, other: BigInt) -> BigInt
+}
+
+impl Div for BigInt {
+    fn div(self, other: BigInt) -> BigInt
+}
+
+impl Rem for BigInt {
+    fn rem(self, other: BigInt) -> BigInt
+}
+
+impl Neg for BigInt {
+    fn neg(self) -> BigInt
+}
+
+impl From[Int] for BigInt {
+    fn from(value: Int) -> BigInt
+}
+
+impl Send for BigInt {}
+
+impl Eq for Decimal {
+    fn eq(self, other: Decimal) -> Bool
+}
+
+impl Ord for Decimal {
+    fn cmp(self, other: Decimal) -> Int
+}
+
+impl Hash for Decimal {
+    fn hash(self, inout h: Hasher)
+}
+
+impl Show for Decimal {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Default for Decimal {
+    fn default() -> Decimal
+}
+
+impl Add for Decimal {
+    fn add(self, other: Decimal) -> Decimal
+}
+
+impl Sub for Decimal {
+    fn sub(self, other: Decimal) -> Decimal
+}
+
+impl Mul for Decimal {
+    fn mul(self, other: Decimal) -> Decimal
+}
+
+impl Div for Decimal {
+    fn div(self, other: Decimal) -> Decimal
+}
+
+impl Neg for Decimal {
+    fn neg(self) -> Decimal
+}
+
+impl From[Int] for Decimal {
+    fn from(value: Int) -> Decimal
+}
+
+impl Send for Decimal {}

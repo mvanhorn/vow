@@ -1,0 +1,69 @@
+// task (spec 13): structured concurrency and channels. Channel operations
+// are not effects; spawning is the task effect.
+
+// Usable only inside the scope call that received it (E0903).
+pub type Scope
+pub type Task[T]
+// Sendable handles to the two ends of a channel.
+pub type Sender[T]
+pub type Receiver[T]
+
+// Returns what body returns, after every task spawned in the scope has ended.
+pub fn scope[T](body: fn(Scope) -> T uses *) -> T uses task
+// A capacity of 0 makes a rendezvous channel. T must be sendable (E0901).
+pub fn channel[T](capacity: Int) -> (Sender[T], Receiver[T])
+// Whether the current task has been cancelled.
+pub fn cancelled() -> Bool
+
+impl Scope {
+    pub fn spawn[T](self, f: fn() -> T uses *) -> Task[T] uses task
+}
+
+impl[T] Task[T] {
+    // Waits for the task and returns its result; joining again returns it again.
+    pub fn join(self) -> T
+    pub fn is_done(self) -> Bool
+    pub fn cancel(self)
+}
+
+impl[T] Sender[T] {
+    // Waits for room; false when every receiver is gone or the channel is closed.
+    @discardable
+    pub fn send(self, value: T) -> Bool
+    pub fn try_send(self, value: T) -> Bool
+    pub fn close(self)
+}
+
+impl[T] Receiver[T] {
+    // Waits for a value; None when the channel is closed and empty.
+    pub fn recv(self) -> T?
+    pub fn try_recv(self) -> T?
+    pub fn iter(self) -> Iter[T]
+}
+
+impl[T] Iterable for Receiver[T] {
+    type Item = T
+    type Iter = Iter[T]
+    fn iter(self) -> Iter[T]
+}
+
+impl[T] Show for Task[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for Task[T] {}
+
+impl[T] Show for Sender[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for Sender[T] {}
+
+impl[T] Show for Receiver[T] {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl[T: Send] Send for Receiver[T] {}

@@ -1,0 +1,93 @@
+// proc (spec 15.11): operations of the proc effect. Arguments are passed as a
+// list, never through a shell.
+
+import task
+
+pub enum ProcError {
+    // The command was not found: the command.
+    NotFound(Str),
+    PermissionDenied(Str),
+    // The process could not be started or waited on: command, message.
+    Failed(Str, Str),
+    // An operation on a pipe that was not requested or is closed.
+    NoPipe,
+    Cancelled,
+}
+
+impl ProcError {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for ProcError {}
+
+pub struct Output {
+    pub status: Int,
+    pub stdout: Str,
+    pub stderr: Str,
+}
+
+// Where a child's standard stream goes.
+pub enum Stdio {
+    Inherit,
+    Piped,
+    Null,
+}
+
+pub struct SpawnOptions {
+    pub cwd: Str?,
+    // Variables added to or replacing the inherited environment.
+    pub env: Map[Str, Str],
+    pub stdin: Stdio,
+    pub stdout: Stdio,
+    pub stderr: Stdio,
+}
+
+impl SpawnOptions {
+    // Inherits the working directory, environment and all three streams.
+    pub fn new() -> SpawnOptions
+}
+
+// A sendable handle to a running child process.
+pub type Child
+
+// One end of a child's standard stream.
+pub type Pipe
+
+pub fn run(cmd: Str, args: [Str]) -> Result[Output, ProcError] uses proc
+pub fn spawn(cmd: Str, args: [Str], options: SpawnOptions) -> Result[Child, ProcError] uses proc
+// Flushes standard output and error; does not release handles.
+pub fn exit(code: Int) -> Never uses proc
+pub fn pid() -> Int uses proc
+pub fn on_interrupt() -> task.Receiver[()] uses proc
+
+impl Child {
+    // Waits for the child and returns its exit status.
+    pub fn wait(self) -> Result[Int, ProcError] uses proc
+    pub fn kill(self) -> Result[(), ProcError] uses proc
+    pub fn id(self) -> Int
+    // The streams opened with Stdio.Piped.
+    pub fn stdin(self) -> Pipe?
+    pub fn stdout(self) -> Pipe?
+    pub fn stderr(self) -> Pipe?
+}
+
+impl Pipe {
+    pub fn write(self, text: Str) -> Result[(), ProcError] uses proc
+    pub fn read_line(self) -> Result[Str?, ProcError] uses proc
+    pub fn read_all(self) -> Result[Str, ProcError] uses proc
+    pub fn close(self) uses proc
+}
+
+impl Show for Child {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Child {}
+
+impl Show for Pipe {
+    fn show(self) -> Str
+    fn write_to(self, inout out: StrBuilder)
+}
+
+impl Send for Pipe {}

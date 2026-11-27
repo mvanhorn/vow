@@ -1,0 +1,111 @@
+# Catalog entries for E09xx: concurrency (spec 16.11).
+
+[[entry]]
+code = "E0901"
+title = "value that is not sendable crosses tasks"
+sections = ["13.2", "13.4", "13.8"]
+summary = "A value that is not sendable is captured by a spawned closure, sent over a channel, or returned from a task."
+explanation = """
+Values cross between tasks in three places: the closure passed to `spawn` with its captures, values sent over channels, and task results returned through `join`. Each must be sendable, which every value is except C handles not declared `@sendable` and values containing them, because many C libraries require their objects to stay on one thread. The diagnostic points at the crossing and names the captured variable or field that is not sendable.
+"""
+example = """
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(_p: ffi.Ptr) uses ffi {}
+
+fn use_conn(_c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn) uses task {
+    task.scope(fn(s) {
+        let _ = s.spawn(fn() => use_conn(c))
+    })
+}
+
+fn main() {}
+"""
+fix = "Keep the value in the task that owns it and send plain data instead, or declare the handle `@sendable` if the C library allows use from any thread."
+fixed = """
+import task
+
+@sendable
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(_p: ffi.Ptr) uses ffi {}
+
+fn use_conn(_c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn) uses task {
+    task.scope(fn(s) {
+        let _ = s.spawn(fn() => use_conn(c))
+    })
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0902"
+title = "malformed `select`"
+sections = ["13.5"]
+summary = "A `select` has no arms, or has more than one `default` arm."
+explanation = """
+`select` waits for the first of several channel operations to be ready, so it needs at least one arm to wait on. A `default` arm runs when nothing else is ready, and two of them would leave the choice undefined. The diagnostic points at the `select`.
+"""
+example = """
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](1)
+    tx.send(7)
+    select {}
+}
+"""
+fix = "Add the arms to wait on, such as `recv(rx) -> v => ...`, and keep at most one `default`."
+fixed = """
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](1)
+    tx.send(7)
+    select {
+        recv(rx) -> v => print("got {v}"),
+    }
+}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
+code = "E0903"
+title = "task scope escapes its block"
+sections = ["13.2"]
+summary = "A `Scope` value is returned from its `task.scope` body, stored in a value that outlives the call, or sent to another task."
+explanation = """
+Concurrency in Vow is structured: a scope does not end until all of its tasks have ended, and it never outlives the code that opened it. The `Scope` passed to the body of `task.scope` can therefore be used only during that call. Letting it escape would allow spawning tasks into a scope that has already finished. The diagnostic points at the place where it escapes.
+"""
+example = """
+import task
+
+fn main() uses task {
+    let leaked = task.scope(fn(s) => s)
+}
+"""
+fix = "Spawn and join tasks inside the body, and return the results rather than the scope."
+fixed = """
+import task
+
+fn main() uses io, task {
+    let n = task.scope(fn(s) => s.spawn(fn() => 1).join())
+    print(n)
+}
+"""
+fix_safety = "none"
+example_kind = "single"

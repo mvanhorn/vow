@@ -1,0 +1,27 @@
+// log (spec 15.18): leveled logging to standard error as text or JSON lines.
+
+pub enum Level {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+pub enum Format {
+    Text,
+    Json,
+}
+
+// Reads the level from VOW_LOG once.
+pub fn init() uses io, env
+pub fn set_level(level: Level) uses io
+pub fn set_format(format: Format) uses io
+pub fn debug(message: Str) uses io
+pub fn info(message: Str) uses io
+pub fn warn(message: Str) uses io
+pub fn error(message: Str) uses io
+// The same with key-value fields.
+pub fn debug_with(message: Str, fields: [(Str, Str)]) uses io
+pub fn info_with(message: Str, fields: [(Str, Str)]) uses io
+pub fn warn_with(message: Str, fields: [(Str, Str)]) uses io
+pub fn error_with(message: Str, fields: [(Str, Str)]) uses io

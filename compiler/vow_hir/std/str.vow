@@ -1,0 +1,28 @@
+// str (spec 15.4): Unicode text beyond the prelude methods. Pure.
+
+// Unicode normalization forms.
+pub enum NormalForm {
+    NFC,
+    NFD,
+    NFKC,
+    NFKD,
+}
+
+// UTF-16 input with an unpaired surrogate; the field is its index.
+pub enum Utf16Error {
+    UnpairedSurrogate(Int),
+}
+
+impl Utf16Error {
+    pub fn kind(self) -> ErrorKind
+}
+
+impl Error for Utf16Error {}
+
+// Extended grapheme clusters, in order.
+pub fn graphemes(s: Str) -> [Str]
+pub fn normalize(s: Str, form: NormalForm) -> Str
+// Terminal columns.
+pub fn width(s: Str) -> Int
+pub fn encode_utf16(s: Str) -> [UInt16]
+pub fn decode_utf16(units: [UInt16]) -> Result[Str, Utf16Error]

@@ -1,21 +1,35 @@
 [workspace]
 resolver = "2"
 members = ["compiler/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/mvanhorn/vow"
-rust-version = "1.85"
+rust-version = "1.95"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
+# The query engine. Pinned exactly and vendored under vendor/ (see
+# vendor/README.md): Salsa is pre-1.0 and changes its API between releases.
+salsa = { version = "=0.28.6", default-features = false, features = ["macros", "inventory"] }
+vow_diag = { path = "compiler/vow_diag" }
+vow_syntax = { path = "compiler/vow_syntax" }
+vow_db = { path = "compiler/vow_db" }
+vow_hir = { path = "compiler/vow_hir" }
+vow_types = { path = "compiler/vow_types" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[patch.crates-io]
+salsa = { path = "vendor/salsa" }
+salsa-macros = { path = "vendor/salsa-macros" }
+salsa-macro-rules = { path = "vendor/salsa-macro-rules" }
 
 [profile.dev]
 opt-level = 1
