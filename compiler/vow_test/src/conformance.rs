@@ -216,10 +216,6 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8
     })
 }
 
-// ---------------------------------------------------------------------------
-// Discovery
-// ---------------------------------------------------------------------------
-
 /// Finds every test under `suite`. Problems with individual tests (a missing
 /// `// spec:` tag, a malformed directive) are returned as lint messages
 /// rather than aborting discovery.
@@ -248,16 +244,9 @@ fn collect(
         if is_hidden(&entry) {
             continue;
         }
-        if entry.is_dir() {
-            if is_test_dir(&entry) {
-                match parse_test(suite, &entry, category) {
-                    Ok(t) => tests.push(t),
-                    Err(problems) => lint.extend(problems),
-                }
-            } else {
-                collect(suite, &entry, category, tests, lint)?;
-            }
-        } else if entry.extension().is_some_and(|e| e == "vow") {
+        if entry.is_dir() && !is_test_dir(&entry) {
+            collect(suite, &entry, category, tests, lint)?;
+        } else if entry.is_dir() || entry.extension().is_some_and(|e| e == "vow") {
             match parse_test(suite, &entry, category) {
                 Ok(t) => tests.push(t),
                 Err(problems) => lint.extend(problems),
@@ -339,7 +328,6 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
         problems.push(format!("{id}: missing a `// spec: <section>` directive"));
     }
 
-    // `// error:` directives may sit in any source file of a directory test.
     let mut errors = Vec::new();
     let sources: Vec<PathBuf> = if is_dir {
         let mut v = Vec::new();
@@ -429,7 +417,6 @@ fn dir_main_file(dir: &Path) -> PathBuf {
     }
 }
 
-/// Returns the value of `// key: value` when it appears on `line`.
 fn directive<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let marker = format!("// {key}:");
     let at = line.find(&marker)?;
@@ -488,10 +475,6 @@ pub fn section_covers(listed: &str, section: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('.'))
 }
 
-// ---------------------------------------------------------------------------
-// The specification's section numbers
-// ---------------------------------------------------------------------------
-
 /// Reads every numbered heading in the specification's Markdown files:
 /// `# 4. Expressions` yields `4`, `## 4.2 Operators` yields `4.2`.
 pub fn spec_sections(spec_dir: &Path) -> io::Result<BTreeSet<String>> {
@@ -529,10 +512,6 @@ fn chapters(sections: &BTreeSet<String>) -> Vec<&str> {
     v.sort_by_key(|s| s.parse::<u32>().unwrap_or(u32::MAX));
     v
 }
-
-// ---------------------------------------------------------------------------
-// The expected-failure list
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -644,10 +623,6 @@ impl ExpectedFail {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Lint
-// ---------------------------------------------------------------------------
-
 /// Checks the suite against the specification: every cited section exists,
 /// and every chapter is cited by at least one test.
 pub fn lint_against_spec(tests: &[ConformanceTest], spec: &BTreeSet<String>) -> Vec<String> {
@@ -672,10 +647,6 @@ pub fn lint_against_spec(tests: &[ConformanceTest], spec: &BTreeSet<String>) -> 
     }
     problems
 }
-
-// ---------------------------------------------------------------------------
-// Running
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -1015,7 +986,6 @@ fn evaluate(
 ) -> Result<(), String> {
     let path = absolute(&test.path);
     let path_arg = path.to_string_lossy().into_owned();
-    let stdin = fs::read(test.in_path()).ok();
     let invoke = |args: Vec<String>, stdin: Option<Vec<u8>>| -> Result<ProcessOutput, String> {
         let inv = Invocation {
             args,
@@ -1047,7 +1017,7 @@ fn evaluate(
             let mut args = vec![cmd.to_string(), "--backend".to_string(), backend];
             args.extend(test.args.iter().cloned());
             args.push(path_arg);
-            let out = invoke(args, stdin)?;
+            let out = invoke(args, fs::read(test.in_path()).ok())?;
             check_output(test, &out, bless)
         }
         Kind::Check => {
@@ -1065,12 +1035,12 @@ fn evaluate(
             let out = invoke(args.clone(), Some(input))?;
             check_output(test, &out, bless)?;
             if out.status == Some(0) {
-                let formatted = out.stdout.clone();
-                let again = invoke(args, Some(formatted.clone()))?;
-                if normalize(&again.stdout) != normalize(&formatted) {
+                let again = invoke(args, Some(out.stdout.clone()))?;
+                let (first, second) = (normalize(&out.stdout), normalize(&again.stdout));
+                if first != second {
                     return Err(format!(
                         "formatting is not idempotent: formatting the output again changed it\n{}",
-                        diff(&normalize(&formatted), &normalize(&again.stdout))
+                        diff(&first, &second)
                     ));
                 }
             }

@@ -1,9 +1,4 @@
 //! The `vow` command.
-//!
-//! Only `--version` and `help` work today. Every other command reports that it
-//! is not implemented yet and exits with the usage-error code, so the
-//! conformance runner sees each test fail the same way until the compiler
-//! lands.
 
 use std::process::ExitCode;
 
