@@ -136,6 +136,8 @@ pub struct Infer<'a> {
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
+    /// Decisions kept for code generation, when requested.
+    pub rec: Option<Box<crate::record::Record>>,
 }
 
 pub fn show(db: &dyn Db, b: &Builtins, t: &Ty) -> String {
@@ -186,6 +188,7 @@ impl<'a> Infer<'a> {
             last_call_effects: Effects::NONE,
             last_captures: Vec::new(),
             discard_tail: false,
+            rec: None,
         }
     }
 
@@ -444,6 +447,7 @@ impl<'a> Infer<'a> {
             if !matches!(f, Ty::Any(..) | Ty::Var(_) | Ty::Error) {
                 let rf = self.resolve(&f);
                 if self.env().implements(&rf, *i) {
+                    self.rec_coercion(span, &w);
                     return true;
                 }
             }
@@ -547,6 +551,7 @@ impl<'a> Infer<'a> {
     }
 
     pub fn declare(&mut self, l: Local) {
+        self.rec_bind(l.span, &l.ty);
         if let Some(s) = self.scopes.last_mut() {
             s.push(l);
         }

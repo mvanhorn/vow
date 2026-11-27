@@ -1,0 +1,8 @@
+//! The Vow IR: lowering from checked programs, reference counting, and the
+//! reference interpreter.
+
+pub mod fmt;
+pub mod interp;
+pub mod ir;
+pub mod lower;
+pub mod rc;

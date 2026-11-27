@@ -38,12 +38,26 @@ fn sub_patterns(n: &SyntaxNode) -> Vec<SyntaxNode> {
 enum PatPath {
     Variant(ItemId, u32),
     Struct(ItemId),
-    Const(Ty),
+    Const(Ty, ItemId),
     Unknown,
 }
 
 impl Infer<'_> {
     fn pat_path(&mut self, n: &SyntaxNode, t: &Ty) -> PatPath {
+        let r = self.pat_path_inner(n, t);
+        match &r {
+            PatPath::Variant(e, i) => {
+                self.rec_value(n.trimmed_span(), crate::record::ValueRec::Variant(*e, *i))
+            }
+            PatPath::Const(_, id) => {
+                self.rec_value(n.trimmed_span(), crate::record::ValueRec::Const(*id, None))
+            }
+            _ => {}
+        }
+        r
+    }
+
+    fn pat_path_inner(&mut self, n: &SyntaxNode, t: &Ty) -> PatPath {
         let segs = crate::lower::segments(n);
         let Some((last, lspan)) = segs.last().cloned() else {
             return PatPath::Unknown;
@@ -60,7 +74,7 @@ impl Infer<'_> {
                 Some(Res::Variant(e, i)) => PatPath::Variant(e, i),
                 Some(Res::Type(Ty::Named(s, _))) => PatPath::Struct(s),
                 Some(Res::Item(id, ItemKind::Const)) => {
-                    PatPath::Const(crate::lower::const_ty(self.db, id).clone())
+                    PatPath::Const(crate::lower::const_ty(self.db, id).clone(), id)
                 }
                 Some(Res::Error) => PatPath::Unknown,
                 _ => {
@@ -103,7 +117,7 @@ impl Infer<'_> {
                 Some(Res::Variant(e, i)) => PatPath::Variant(e, i),
                 Some(Res::Type(Ty::Named(s, _))) => PatPath::Struct(s),
                 Some(Res::Item(id, ItemKind::Const)) => {
-                    PatPath::Const(crate::lower::const_ty(self.db, id).clone())
+                    PatPath::Const(crate::lower::const_ty(self.db, id).clone(), id)
                 }
                 _ => PatPath::Unknown,
             }
@@ -131,6 +145,7 @@ impl Infer<'_> {
     /// Checks pattern `p` against type `t`, reporting E0502, E0504, E0505
     /// and E0507.
     pub fn check_pattern(&mut self, p: &SyntaxNode, t: &Ty) {
+        self.rec_pat(p, t);
         let rt = self.shallow(t);
         let unknown = matches!(rt, Ty::Error);
         match p.kind() {
@@ -321,7 +336,7 @@ impl Infer<'_> {
                         }
                         self.positional(&subs, &fields);
                     }
-                    PatPath::Const(ct) => {
+                    PatPath::Const(ct, _) => {
                         if !unknown && !self.unify(&ct, t) {
                             let s = self.show(&ct);
                             self.pattern_mismatch(p, &format!("`{s}`"), &rt);

@@ -38,6 +38,8 @@ pub struct Callee {
     pub generic_args: Vec<Ty>,
     /// Calls through a `uses *` value perform unknown effects.
     pub star_value: bool,
+    /// The owner's type arguments and `Self`, for code generation.
+    pub inst: crate::record::Inst,
 }
 
 impl Infer<'_> {
@@ -77,6 +79,11 @@ impl Infer<'_> {
             }
         }
         let st = self_ty.clone();
+        let inst = crate::record::Inst {
+            owner_args: owner_args.clone(),
+            self_ty: self_ty.clone(),
+            ..Default::default()
+        };
         let subst = move |t: &Ty| -> Ty {
             t.subst(&|o, i| {
                 if o == id {
@@ -105,6 +112,7 @@ impl Infer<'_> {
         let callee = self.finish_callee(id, name, &sig, params, ret, &subst, self_ty.is_some());
         let mut c = callee;
         c.generic_args = sig.generics.params.iter().map(|g| subst(&g.ty)).collect();
+        c.inst = inst;
         c
     }
 
@@ -161,6 +169,7 @@ impl Infer<'_> {
             self_inout: if method { sig.self_param } else { None },
             generic_args: Vec::new(),
             star_value: sig.star,
+            inst: crate::record::Inst::default(),
         }
     }
 
@@ -232,6 +241,7 @@ impl Infer<'_> {
             self_inout: None,
             generic_args: Vec::new(),
             star_value,
+            inst: crate::record::Inst::default(),
         }
     }
 
@@ -305,7 +315,7 @@ impl Infer<'_> {
                     .get(i as usize)
                     .map(|v| v.name.clone())
                     .unwrap_or_default();
-                let c = Callee {
+                let mut c = Callee {
                     name: vname,
                     item: None,
                     params: fields
@@ -321,7 +331,9 @@ impl Infer<'_> {
                     self_inout: None,
                     generic_args: Vec::new(),
                     star_value: false,
+                    inst: crate::record::Inst::default(),
                 };
+                c.inst.variant = Some((e, i));
                 self.call(c, args.as_ref(), span, None, want)
             }
             Some((Res::Error, _, _)) => {
@@ -435,6 +447,7 @@ impl Infer<'_> {
         let arg_nodes: Vec<SyntaxNode> = args
             .map(|a| a.children_of(ARG).collect())
             .unwrap_or_default();
+        self.rec_call(span, &c, recv.is_some());
         if let Some(id) = c.item {
             let callee_span = args
                 .map(|a| Span::new(span.start, a.trimmed_span().start))
@@ -763,7 +776,21 @@ impl Infer<'_> {
             _ => {}
         }
         let rt = self.expr(&recv, None);
-        let r = self.resolve(&rt);
+        let mut r = self.resolve(&rt);
+        // A method of a bare literal (`2.5.round()`): the literal takes its
+        // default type, as it would at the end of the body.
+        if let Ty::Var(v) = r {
+            let d = match self.kinds[v as usize] {
+                crate::infer::VarKind::Int => self.b.int,
+                crate::infer::VarKind::Float => self.b.float,
+                crate::infer::VarKind::General => None,
+            };
+            if let Some(d) = d {
+                let dt = Ty::named(d, vec![]);
+                self.unify(&r, &dt);
+                r = dt;
+            }
+        }
         if matches!(r, Ty::Error | Ty::Var(_)) {
             self.skip_args(args.as_ref());
             return Ty::Error;
@@ -952,7 +979,7 @@ impl Infer<'_> {
         if let Ty::Named(e, _) = &r {
             if let Some(i) = crate::expr::variant_index(self.db, *e, name) {
                 let (ety, fields) = self.instantiate_variant(*e, i, want);
-                let c = Callee {
+                let mut c = Callee {
                     name: name.to_string(),
                     item: None,
                     params: fields
@@ -968,7 +995,9 @@ impl Infer<'_> {
                     self_inout: None,
                     generic_args: Vec::new(),
                     star_value: false,
+                    inst: crate::record::Inst::default(),
                 };
+                c.inst.variant = Some((*e, i));
                 return self.call(c, args, span, None, want);
             }
             if crate::lower::info(self.db, *e).map(|i| i.kind) == Some(ItemKind::Enum)
@@ -995,6 +1024,7 @@ impl Infer<'_> {
                     // `Type.method(value, ...)`: the receiver is the first
                     // argument.
                     c.params.insert(0, ("self".into(), r.clone(), false));
+                    c.inst.self_arg = true;
                 }
                 c.name = format!("{}.{name}", self.show(&r));
                 self.call(c, args, span, None, want)
@@ -1174,10 +1204,22 @@ impl Infer<'_> {
                     Some(m) => {
                         let k = info(self.db, m.item).map(|i| i.kind);
                         if k == Some(ItemKind::AssocConst) {
+                            self.rec_value(
+                                name.span(),
+                                crate::record::ValueRec::Const(m.item, Some(r.clone())),
+                            );
                             let ct = crate::lower::const_ty(self.db, m.item).clone();
                             replace_self(&ct, &r)
                         } else {
                             let c = self.callee_of(m.item, Some(&m), None);
+                            self.rec_value(
+                                name.span(),
+                                crate::record::ValueRec::Fn {
+                                    item: m.item,
+                                    generic_args: c.generic_args.clone(),
+                                    inst: c.inst.clone(),
+                                },
+                            );
                             Ty::Fn(Arc::new(FnTy {
                                 params: c
                                     .params
@@ -1702,7 +1744,15 @@ impl Infer<'_> {
     // ----- Closures -----
 
     /// Checks a closure; returns its type and the names it captures.
+    /// Checks a closure; its type is recorded for code generation, also
+    /// when it is checked as an argument rather than through `expr`.
     pub fn closure(&mut self, n: &SyntaxNode, want: Option<FnTy>) -> (Ty, Vec<String>) {
+        let r = self.closure_inner(n, want);
+        self.rec_expr(n, &r.0);
+        r
+    }
+
+    fn closure_inner(&mut self, n: &SyntaxNode, want: Option<FnTy>) -> (Ty, Vec<String>) {
         let params: Vec<SyntaxNode> = n
             .child(PARAM_LIST)
             .map(|p| p.children_of(CLOSURE_PARAM).collect())

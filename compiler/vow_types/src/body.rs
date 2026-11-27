@@ -26,9 +26,9 @@ pub fn body_diagnostics(db: &dyn Db, id: ItemId) -> Arc<Vec<Diag>> {
         return Arc::new(Vec::new());
     }
     let diags = match it.kind {
-        ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn),
-        ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test),
-        ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name),
+        ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn, false).0,
+        ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test, false).0,
+        ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name, false).0,
         _ => Vec::new(),
     };
     Arc::new(diags)
@@ -64,8 +64,50 @@ fn package_cap(db: &dyn Db, id: ItemId) -> Option<(Effects, &'static str)> {
     cap.map(|c| (c, "policy"))
 }
 
-fn check_fn(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, kind: BodyKind) -> Vec<Diag> {
+/// The checked body of `id` with every decision recorded, for code
+/// generation. Standard library bodies are checked too.
+pub fn typed(db: &dyn Db, id: ItemId) -> crate::record::TypedBody {
+    let (Some(it), Some(n)) = (info(db, id), syntax(db, id)) else {
+        return Default::default();
+    };
+    let (diags, rec) = match it.kind {
+        ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn, true),
+        ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test, true),
+        ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name, true),
+        _ => (Vec::new(), None),
+    };
+    crate::record::TypedBody {
+        rec: rec.map(|r| *r).unwrap_or_default(),
+        errors: diags
+            .iter()
+            .any(|d| d.severity == vow_diag::Severity::Error),
+        messages: diags
+            .iter()
+            .filter(|d| d.severity == vow_diag::Severity::Error)
+            .map(|d| {
+                (
+                    d.primary.loc.span.start,
+                    format!("{}: {}", d.code, d.message),
+                )
+            })
+            .collect(),
+    }
+}
+
+type Checked = (Vec<Diag>, Option<Box<crate::record::Record>>);
+
+fn check_fn(
+    db: &dyn Db,
+    id: ItemId,
+    n: &SyntaxNode,
+    name: &str,
+    kind: BodyKind,
+    record: bool,
+) -> Checked {
     let mut cx = Infer::new(db, id, kind);
+    if record {
+        cx.rec = Some(Default::default());
+    }
     cx.fn_name = if kind == BodyKind::Test {
         format!("test {name}")
     } else {
@@ -292,8 +334,11 @@ fn arbitrary(cx: &Infer, t: &Ty, arb: ItemId) -> bool {
     }
 }
 
-fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str) -> Vec<Diag> {
+fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool) -> Checked {
     let mut cx = Infer::new(db, id, BodyKind::Const);
+    if record {
+        cx.rec = Some(Default::default());
+    }
     cx.fn_name = name.to_string();
     cx.body_root = Some(n.clone());
     if let Some(o) = item_info(db, id).clone().and_then(|i| i.parent) {
@@ -310,13 +355,13 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str) -> Vec<Diag>
     }
     let refs = cx.const_refs.clone();
     let mut out = finish(cx);
-    out.extend(crate::consts::const_checks(db, id, &refs));
+    out.0.extend(crate::consts::const_checks(db, id, &refs));
     out
 }
 
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
-fn finish(mut cx: Infer) -> Vec<Diag> {
+fn finish(mut cx: Infer) -> Checked {
     cx.default_literals();
     // E0102: integer literals out of range of their type.
     for (span, text, neg, t) in std::mem::take(&mut cx.int_literals) {
@@ -376,5 +421,6 @@ fn finish(mut cx: Infer) -> Vec<Diag> {
             cx.err(d);
         }
     }
-    cx.diags
+    cx.resolve_record();
+    (cx.diags, cx.rec)
 }

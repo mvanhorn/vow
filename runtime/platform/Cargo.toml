@@ -1,0 +1,46 @@
+[package]
+name = "vow_platform"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/mvanhorn/vow"
+rust-version = "1.85"
+description = "Vow runtime platform layer: a precompiled staticlib with a small C ABI"
+publish = false
+
+# The platform layer is its own workspace so that it can set panic=abort for
+# every profile and be cross-built per target without touching the compiler
+# workspace at the repository root.
+[workspace]
+
+[lib]
+name = "vow_platform"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+polling = "3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = { version = "1", features = ["std"] }
+webpki-roots = "1"
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(not(windows))'.dependencies]
+corosensei = "0.3"
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_System_Threading"] }
+
+[dev-dependencies]
+socket2 = { version = "0.6", features = ["all"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"

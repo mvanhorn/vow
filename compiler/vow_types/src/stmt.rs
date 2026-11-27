@@ -258,6 +258,7 @@ impl Infer<'_> {
                     let l = self.local(at).clone();
                     if !l.init {
                         let lt = l.ty.clone();
+                        self.rec_use(name.span(), l.span);
                         self.check(value, &lt);
                         if !l.mutable {
                             self.not_mutable(target, &l);

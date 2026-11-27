@@ -22,6 +22,7 @@ vow_syntax = { path = "compiler/vow_syntax" }
 vow_db = { path = "compiler/vow_db" }
 vow_hir = { path = "compiler/vow_hir" }
 vow_types = { path = "compiler/vow_types" }
+vow_ir = { path = "compiler/vow_ir" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -38,17 +38,30 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 pub enum Target {
     Cranelift,
     Llvm,
+    /// The reference interpreter over the IR (`--backend interp`).
+    Interp,
     Check,
     Fmt,
 }
 
 impl Target {
-    pub const ALL: [Target; 4] = [Target::Cranelift, Target::Llvm, Target::Check, Target::Fmt];
+    /// The targets a run checks when none is named. The interpreter is the
+    /// reference for the backends and runs only when asked for.
+    pub const DEFAULT: [Target; 4] = [Target::Cranelift, Target::Llvm, Target::Check, Target::Fmt];
+
+    pub const ALL: [Target; 5] = [
+        Target::Cranelift,
+        Target::Llvm,
+        Target::Interp,
+        Target::Check,
+        Target::Fmt,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Target::Cranelift => "cranelift",
             Target::Llvm => "llvm",
+            Target::Interp => "interp",
             Target::Check => "check",
             Target::Fmt => "fmt",
         }
@@ -75,7 +88,7 @@ pub enum Kind {
 impl Kind {
     pub fn targets(self) -> &'static [Target] {
         match self {
-            Kind::Run | Kind::Test => &[Target::Cranelift, Target::Llvm],
+            Kind::Run | Kind::Test => &[Target::Cranelift, Target::Llvm, Target::Interp],
             Kind::Check => &[Target::Check],
             Kind::Fmt => &[Target::Fmt],
         }
@@ -593,6 +606,8 @@ pub struct ExpectedFail {
     #[serde(default)]
     pub llvm: TargetEntries,
     #[serde(default)]
+    pub interp: TargetEntries,
+    #[serde(default)]
     pub check: TargetEntries,
     #[serde(default)]
     pub fmt: TargetEntries,
@@ -615,6 +630,7 @@ impl ExpectedFail {
         match target {
             Target::Cranelift => &self.cranelift,
             Target::Llvm => &self.llvm,
+            Target::Interp => &self.interp,
             Target::Check => &self.check,
             Target::Fmt => &self.fmt,
         }
@@ -943,7 +959,7 @@ pub fn run(cfg: &Config, compiler: &dyn Compiler) -> io::Result<Report> {
         tests.retain(|t| t.id.contains(f.as_str()));
     }
     let targets: Vec<Target> = if cfg.targets.is_empty() {
-        Target::ALL.to_vec()
+        Target::DEFAULT.to_vec()
     } else {
         cfg.targets.clone()
     };

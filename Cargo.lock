@@ -385,8 +385,10 @@ name = "vow_cli"
 version = "0.1.0"
 dependencies = [
  "serde_json",
+ "vow_db",
  "vow_diag",
  "vow_hir",
+ "vow_ir",
  "vow_types",
 ]
 
@@ -415,6 +417,18 @@ dependencies = [
  "vow_db",
  "vow_diag",
  "vow_syntax",
+]
+
+[[package]]
+name = "vow_ir"
+version = "0.1.0"
+dependencies = [
+ "salsa",
+ "vow_db",
+ "vow_diag",
+ "vow_hir",
+ "vow_syntax",
+ "vow_types",
 ]
 
 [[package]]

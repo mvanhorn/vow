@@ -81,6 +81,7 @@ impl Infer<'_> {
     /// is not yet checked against `want`; see [`Infer::check`].
     pub fn expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
         let t = self.expr_inner(n, want);
+        self.rec_expr(n, &t);
         if self.is_never(&t) {
             self.diverged = true;
         }
@@ -575,6 +576,7 @@ impl Infer<'_> {
     pub fn use_local(&mut self, at: (usize, usize), span: Span) -> Ty {
         self.local_mut(at).used = true;
         let l = self.local(at).clone();
+        self.rec_use(span, l.span);
         if !l.init {
             if !self.reported.contains(&l.span) {
                 self.reported.push(l.span);
@@ -632,6 +634,14 @@ impl Infer<'_> {
         match kind {
             ItemKind::Fn | ItemKind::ExternFn | ItemKind::Method => {
                 let c = self.callee_of(id, None, None);
+                self.rec_value(
+                    span,
+                    crate::record::ValueRec::Fn {
+                        item: id,
+                        generic_args: c.generic_args.clone(),
+                        inst: c.inst.clone(),
+                    },
+                );
                 Ty::Fn(Arc::new(FnTy {
                     params: c
                         .params
@@ -651,6 +661,7 @@ impl Infer<'_> {
                 if self.kind == BodyKind::Const {
                     self.const_refs.push((id, span));
                 }
+                self.rec_value(span, crate::record::ValueRec::Const(id, None));
                 crate::lower::const_ty(self.db, id).clone()
             }
             _ => {
@@ -665,7 +676,8 @@ impl Infer<'_> {
     }
 
     /// A variant used as a value: a unit variant, or a constructor function.
-    pub fn variant_value(&mut self, e: ItemId, i: u32, _span: Span, want: Option<&Ty>) -> Ty {
+    pub fn variant_value(&mut self, e: ItemId, i: u32, span: Span, want: Option<&Ty>) -> Ty {
+        self.rec_value(span, crate::record::ValueRec::Variant(e, i));
         let (ety, fields) = self.instantiate_variant(e, i, want);
         if fields.is_empty() {
             ety

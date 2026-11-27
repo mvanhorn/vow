@@ -48,3 +48,10 @@ jobs:
           runner=target/debug/vow-conformance
           if [ "$RUNNER_OS" = "Windows" ]; then runner=target/debug/vow-conformance.exe; fi
           "$runner" --suite conformance --spec spec
+      - name: Conformance on the reference interpreter, with the leak check
+        env:
+          VOW_LEAK_CHECK: "1"
+        run: |
+          runner=target/debug/vow-conformance
+          if [ "$RUNNER_OS" = "Windows" ]; then runner=target/debug/vow-conformance.exe; fi
+          "$runner" --suite conformance --spec spec --target interp
