@@ -172,7 +172,25 @@ impl Env<'_> {
         }
         let b = self.b;
         match ty {
-            Ty::Var(_) | Ty::Error | Ty::Assoc(..) => None,
+            Ty::Var(_) | Ty::Error => None,
+            Ty::Assoc(base, owner, name) => {
+                // Not known yet: decided once the base is.
+                if base.has_unknowns() || base.has_error() {
+                    return None;
+                }
+                // A rigid associated type has the interfaces its declaration
+                // and `where` clauses give it, and no others (7.6).
+                let declared = crate::lower::interface_assoc_decls(self.db, *owner)
+                    .iter()
+                    .filter(|d| d.name.as_str() == &**name)
+                    .flat_map(|d| d.bounds.iter())
+                    .any(|bd| matches!(bd, Bound::Iface { iface: i, .. } if with_supers(self.db, *i).contains(&iface)));
+                if declared || self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
             Ty::Param(..) => {
                 if self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
                     None

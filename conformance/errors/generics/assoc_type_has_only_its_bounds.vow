@@ -1,0 +1,11 @@
+// spec: 7.6, 7.2
+// `type Item` has no bounds, so values of `T.Item` cannot be compared.
+interface B {
+    type Item
+}
+
+fn less[T: B](x: T.Item, y: T.Item) -> Bool {
+    x < y // error: E0304 @5-10
+}
+
+fn main() {}

@@ -1,0 +1,55 @@
+// spec: 7.6
+// mode: check
+// An associated type has the interfaces its declaration and `where` clauses
+// give it, equals what a `where` clause fixes it to, and is resolved once the
+// type it belongs to is known.
+interface Ordered {
+    type Item: Ord
+}
+
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct I {}
+
+impl Ordered for I {
+    type Item = Int
+}
+
+impl Source for I {
+    type Item = Int
+    fn get(self) -> Int {
+        7
+    }
+}
+
+fn less[T: Ordered](x: T.Item, y: T.Item) -> Bool {
+    x < y
+}
+
+fn same[T: Ordered](x: T.Item) -> T.Item {
+    x
+}
+
+fn pick[T: Source](x: T.Item) -> Int where T.Item == Int {
+    x
+}
+
+fn below[T: Source](x: T.Item, y: T.Item) -> Bool where T.Item: Ord {
+    x < y
+}
+
+fn twice[T: Source](t: T) -> (T.Item, T.Item) {
+    (t.get(), t.get())
+}
+
+fn main() uses io {
+    print(less[I](1, 2))
+    print(same[I](3))
+    print(pick[I](4))
+    let (a, b) = twice(I {})
+    print(a + b)
+    print(below[I](a, b))
+}

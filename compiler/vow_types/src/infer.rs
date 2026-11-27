@@ -439,10 +439,17 @@ impl<'a> Infer<'a> {
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
                 let ra = self.where_eq(&self.resolve(&a));
                 let rb = self.where_eq(&self.resolve(&b));
-                if matches!(ra, Ty::Assoc(..)) || matches!(rb, Ty::Assoc(..)) {
-                    true
-                } else {
-                    self.unify(&ra, &rb)
+                // An associated type of a type still being inferred may
+                // become anything. One of a type parameter is rigid: it is
+                // only itself (7.6).
+                let open = |t: &Ty| matches!(t, Ty::Assoc(base, ..) if base.has_unknowns() || base.has_error());
+                match (&ra, &rb) {
+                    _ if open(&ra) || open(&rb) => true,
+                    (Ty::Assoc(..), Ty::Assoc(..)) => ra == rb,
+                    (Ty::Assoc(..), Ty::Var(_) | Ty::Error)
+                    | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => self.unify(&ra, &rb),
+                    (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => false,
+                    _ => self.unify(&ra, &rb),
                 }
             }
             _ => false,
