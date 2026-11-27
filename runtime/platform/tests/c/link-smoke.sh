@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Checks one packaged platform archive the way a consumer uses it:
 #   1. compiles the shipped header as strict C11 and as C++17,
-#   2. links tests/c/smoke.c against the archive with only the shipped
-#      native-static-libs.txt flags, so an unresolved symbol or a missing
-#      system or import library fails,
+#   2. links tests/c/smoke.c against the archive with -L<package dir> and
+#      only the shipped native-static-libs.txt flags, so an unresolved
+#      symbol or a missing system or import library fails,
 #   3. runs the program when the runner can execute the target.
 # Usage: tests/c/link-smoke.sh <package-dir> <rust-target>
 set -euo pipefail
@@ -59,7 +59,7 @@ echo "header: strict C11 and C++17 ok"
 
 # shellcheck disable=SC2086 # the flags are a word list by design
 "${cc[@]}" -std=c11 "${strict[@]}" -I"$pkg/include" "$here/smoke.c" \
-  "$pkg/libvow_platform.a" $flags -o "$out/$exe"
+  "$pkg/libvow_platform.a" -L"$pkg" $flags -o "$out/$exe"
 echo "link: ok ($flags)"
 
 case "$run" in

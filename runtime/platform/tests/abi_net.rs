@@ -317,7 +317,7 @@ extern "C" {
 
 /// Drives a non-blocking connect to completion through the poller.
 unsafe fn finish_connect(p: *mut VowPoller, s: *mut VowTcpStream) -> i32 {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let mut evs = [VowPollEvent::default(); 4];
     loop {
         let st = vow_tcp_connect_finish(s);
@@ -373,7 +373,14 @@ fn nonblocking_connect_completes_through_the_poller() {
         let st = vow_tcp_connect_start(&a, &mut c);
         if st == OK {
             let st = finish_connect(p, c);
-            assert!(st == CONNECTION_REFUSED || st == TIMED_OUT, "got {st}");
+            // Some macOS hosts silently drop SYNs to closed ports
+            // (net.inet.tcp.blackhole), so the connect is still pending at
+            // the deadline there instead of refused.
+            let pending_ok = cfg!(target_os = "macos") && st == WOULD_BLOCK;
+            assert!(
+                st == CONNECTION_REFUSED || st == TIMED_OUT || pending_ok,
+                "got {st}"
+            );
             vow_tcp_close(c);
         } else {
             assert_eq!(st, CONNECTION_REFUSED);

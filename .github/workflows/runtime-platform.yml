@@ -126,6 +126,16 @@ jobs:
           cp "target/$TARGET/release/libvow_platform.a" "$out/"
           cp include/vow_platform.h "$out/include/"
           cp native-static-libs.txt "$out/"
+          # Import libraries a dependency links from its own crate (ring
+          # uses windows-sys 0.52 on aarch64 Windows, which needs
+          # libwindows.0.52.0.a) are not system libraries: ship them next to
+          # the archive, so consumers link with -L<package dir>.
+          for flag in $(cat native-static-libs.txt); do
+            name="${flag#-l}"
+            [ "$name" = "$flag" ] && continue
+            found="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path "*/windows_${TARGET%%-*}_gnullvm-*/lib/lib${name}.a" 2>/dev/null | head -1)"
+            if [ -n "$found" ]; then cp "$found" "$out/"; echo "shipped $found"; fi
+          done
           ls -la "$out"
       - name: Header, link and run check
         run: tests/c/link-smoke.sh "dist/vow-platform-$TARGET" "$TARGET"

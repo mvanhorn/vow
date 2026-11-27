@@ -197,17 +197,11 @@ pub unsafe extern "C" fn vow_tcp_connect_start(
 }
 
 fn connect_in_progress(e: &std::io::Error) -> bool {
-    if e.kind() == std::io::ErrorKind::WouldBlock {
+    #[cfg(unix)]
+    if e.raw_os_error() == Some(libc::EINPROGRESS) {
         return true;
     }
-    #[cfg(unix)]
-    {
-        e.raw_os_error() == Some(libc::EINPROGRESS)
-    }
-    #[cfg(windows)]
-    {
-        false
-    }
+    e.kind() == std::io::ErrorKind::WouldBlock
 }
 
 /// Completes a connect begun with `vow_tcp_connect_start`: `VOW_OK` once

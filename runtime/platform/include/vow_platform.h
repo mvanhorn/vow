@@ -19,6 +19,8 @@
  *   null one is VOW_E_INVALID_INPUT and nothing leaks. Optional outputs are
  *   marked as such.
  * - Call vow_rt_init once from main before anything else.
+ * - Link libvow_platform.a with -L<package dir> and the flags in the
+ *   package's native-static-libs.txt.
  */
 #ifndef VOW_PLATFORM_H
 #define VOW_PLATFORM_H
