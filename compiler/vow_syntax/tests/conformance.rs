@@ -39,8 +39,10 @@ fn expected_errors(text: &str) -> Vec<(u32, String)> {
     let mut v = Vec::new();
     for (i, line) in text.lines().enumerate() {
         if let Some(at) = line.find("// error:") {
-            for code in line[at + 9..].split(',') {
-                v.push((i as u32 + 1, code.trim().to_string()));
+            // Each entry is `CODE @span`; only the code matters here.
+            for item in line[at + 9..].split(',') {
+                let code = item.split('@').next().unwrap_or("").trim();
+                v.push((i as u32 + 1, code.to_string()));
             }
         }
     }
