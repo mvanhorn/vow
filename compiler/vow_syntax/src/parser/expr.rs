@@ -254,6 +254,9 @@ fn expr_bp_inner(p: &mut Parser, min: u8) {
             if bp < min {
                 break;
             }
+            if !deeper(p) {
+                break;
+            }
             let span = p.current_span();
             p.error("E0122", span, format!("Vow writes `{sym}`, not `{word}`"))
                 .label(format!("write `{sym}`"))
@@ -265,6 +268,9 @@ fn expr_bp_inner(p: &mut Parser, min: u8) {
             continue;
         }
         if op == AS_KW {
+            if !deeper(p) {
+                break;
+            }
             as_habit(p, cp, start);
             continue;
         }
@@ -273,12 +279,9 @@ fn expr_bp_inner(p: &mut Parser, min: u8) {
             break;
         }
         // Each operator of a chain wraps the tree one level deeper.
-        if p.depth >= super::MAX_NESTING {
-            p.too_deep();
-            p.skip_until(&[COMMA, SEMI, R_PAREN, R_BRACK, R_BRACE], true);
+        if !deeper(p) {
             break;
         }
-        p.depth += 1;
         if op == PIPE && matches!(p.nth(1), PIPE) {
             op = PIPE;
         }
@@ -330,6 +333,20 @@ fn expr_bp_inner(p: &mut Parser, min: u8) {
 }
 
 /// `x as Float` (E0123): Vow converts with methods.
+/// Counts one more level for a node that wraps the tree built so far, as each
+/// operator of a chain and each postfix call, index or field does. When the
+/// limit is reached, reports E0110, skips the rest of the chain and returns
+/// false. The caller restores the depth when the chain ends.
+fn deeper(p: &mut Parser) -> bool {
+    if p.depth >= super::MAX_NESTING {
+        p.too_deep();
+        p.skip_until(&[COMMA, SEMI, R_PAREN, R_BRACK, R_BRACE], true);
+        return false;
+    }
+    p.depth += 1;
+    true
+}
+
 fn as_habit(p: &mut Parser, cp: crate::tree::Checkpoint, start: u32) {
     let as_span = p.current_span();
     p.start_at(cp, BIN_EXPR);
@@ -465,7 +482,18 @@ fn postfix(p: &mut Parser) -> bool {
     let start = p.current_span().start;
     let Some(kind) = primary(p) else { return false };
     let mut path_like = kind == PATH_EXPR || kind == SELF_EXPR;
+    let depth = p.depth;
     loop {
+        let wraps = match p.current() {
+            L_PAREN => !p.newline_before() || p.in_parens(),
+            L_BRACK => !p.newline_before(),
+            DOT | QUESTION => true,
+            L_BRACE => path_like && p.struct_literal_allowed() && !p.newline_before(),
+            _ => false,
+        };
+        if wraps && !deeper(p) {
+            break;
+        }
         match p.current() {
             L_PAREN if !p.newline_before() || p.in_parens() => {
                 p.start_at(cp, CALL_EXPR);
@@ -573,6 +601,7 @@ fn postfix(p: &mut Parser) -> bool {
             _ => break,
         }
     }
+    p.depth = depth;
     let _ = start;
     true
 }
@@ -1318,7 +1347,13 @@ fn if_expr(p: &mut Parser) {
     if p.at(ELSE_KW) {
         p.bump();
         if p.at(IF_KW) {
-            if_expr(p);
+            // Each `else if` nests the next `if` inside this one.
+            if p.enter() {
+                if_expr(p);
+                p.leave();
+            } else {
+                p.skip_until(&[R_BRACE], false);
+            }
         } else if p.at(L_BRACE) {
             block(p);
         } else {

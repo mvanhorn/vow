@@ -14,6 +14,8 @@ const CUTS: usize = 8;
 const EDITS: usize = 8;
 const LIMIT: Duration = Duration::from_secs(60);
 const STACK: usize = 256 << 20;
+/// A depth every deep-input shape must accept without reaching the limit.
+const SHALLOW: usize = 300;
 
 /// Bytes and fragments that tend to break a parser: delimiters, quotes,
 /// interpolation, comments, invalid UTF-8 and control characters.
@@ -117,7 +119,7 @@ fn deep(depth: usize) -> Vec<(String, Vec<u8>)> {
     };
     let chain = {
         let mut s = String::from("fn main() {\n    let x = 1");
-        for _ in 0..depth * 4 {
+        for _ in 0..depth {
             s.push_str(" + 1");
         }
         s.push_str("\n}\n");
@@ -143,6 +145,16 @@ fn deep(depth: usize) -> Vec<(String, Vec<u8>)> {
         "\"${".repeat(depth),
         "}\"".repeat(depth)
     );
+    let postfix = format!(
+        "fn main() {{\n    let xs = [1]\n    let x = xs{}\n}}\n",
+        "[0]".repeat(depth)
+    );
+    let fields = format!("fn main() {{\n    let x = y{}\n}}\n", ".f".repeat(depth));
+    let calls = format!("fn main() {{\n    let x = f{}\n}}\n", "()".repeat(depth));
+    let elses = format!(
+        "fn f(c: Bool) -> Int {{\n    if c {{ 0 }}{} else {{ 1 }}\n}}\n",
+        " else if c { 0 }".repeat(depth)
+    );
     vec![
         ("deep parens".into(), wrap("(", "1", ")").into_bytes()),
         ("deep lists".into(), wrap("[", "1", "]").into_bytes()),
@@ -153,6 +165,10 @@ fn deep(depth: usize) -> Vec<(String, Vec<u8>)> {
         ("deep blocks".into(), blocks.into_bytes()),
         ("deep patterns".into(), pats.into_bytes()),
         ("deep interpolation".into(), interp.into_bytes()),
+        ("long index chain".into(), postfix.into_bytes()),
+        ("long field chain".into(), fields.into_bytes()),
+        ("long call chain".into(), calls.into_bytes()),
+        ("long else-if chain".into(), elses.into_bytes()),
     ]
 }
 
@@ -171,8 +187,20 @@ fn conformance_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Checks one variant on a large stack. `Err` describes a panic or hang.
-fn check(dir: &Path, data: Vec<u8>) -> Result<(), String> {
+/// What a variant's diagnostics must show about the nesting limit.
+#[derive(Clone, Copy)]
+enum Expect {
+    /// Anything, as long as checking finishes.
+    Any,
+    /// The nesting limit (E0110) is reported.
+    TooDeep,
+    /// The nesting limit is not reported.
+    WithinLimit,
+}
+
+/// Checks one variant on a large stack. `Err` describes a panic, a hang or
+/// a missed expectation.
+fn check(dir: &Path, data: Vec<u8>, expect: Expect) -> Result<(), String> {
     std::fs::create_dir_all(dir).unwrap();
     let file = dir.join("main.vow");
     std::fs::write(&file, data).unwrap();
@@ -181,7 +209,13 @@ fn check(dir: &Path, data: Vec<u8>) -> Result<(), String> {
         .stack_size(STACK)
         .spawn(move || {
             let r = std::panic::catch_unwind(|| {
-                let _ = vow_types::driver::analyze(&file);
+                vow_types::driver::analyze(&file)
+                    .map(|a| {
+                        a.diagnostics
+                            .iter()
+                            .any(|d| d.code == "E0110" && d.message.contains("levels deep"))
+                    })
+                    .unwrap_or(false)
             });
             let _ = tx.send(r.map_err(|p| {
                 p.downcast_ref::<String>()
@@ -192,7 +226,11 @@ fn check(dir: &Path, data: Vec<u8>) -> Result<(), String> {
         })
         .unwrap();
     match rx.recv_timeout(LIMIT) {
-        Ok(Ok(())) => Ok(()),
+        Ok(Ok(deep)) => match (expect, deep) {
+            (Expect::TooDeep, false) => Err("no E0110 for input past the nesting limit".into()),
+            (Expect::WithinLimit, true) => Err("E0110 for input within the nesting limit".into()),
+            _ => Ok(()),
+        },
         Ok(Err(msg)) => Err(format!("panicked: {msg}")),
         Err(_) => Err(format!("did not finish within {}s", LIMIT.as_secs())),
     }
@@ -216,9 +254,22 @@ fn malformed_input_never_panics_or_hangs() {
             .unwrap()
             .to_string_lossy()
             .replace('\\', "/");
-        jobs.extend(variants(&name, &std::fs::read(f).unwrap()));
+        jobs.extend(
+            variants(&name, &std::fs::read(f).unwrap())
+                .into_iter()
+                .map(|(n, d)| (n, d, Expect::Any)),
+        );
     }
-    jobs.extend(deep(5_000));
+    jobs.extend(
+        deep(5_000)
+            .into_iter()
+            .map(|(n, d)| (format!("{n} (5000)"), d, Expect::TooDeep)),
+    );
+    jobs.extend(
+        deep(SHALLOW)
+            .into_iter()
+            .map(|(n, d)| (format!("{n} ({SHALLOW})"), d, Expect::WithinLimit)),
+    );
 
     let scratch = std::env::temp_dir().join(format!("vow-robustness-{}", std::process::id()));
     std::panic::set_hook(Box::new(|_| {}));
@@ -231,10 +282,10 @@ fn malformed_input_never_panics_or_hangs() {
         for _ in 0..workers {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some((name, data)) = jobs.get(i) else {
+                let Some((name, data, expect)) = jobs.get(i) else {
                     break;
                 };
-                if let Err(e) = check(&scratch.join(i.to_string()), data.clone()) {
+                if let Err(e) = check(&scratch.join(i.to_string()), data.clone(), *expect) {
                     failures.lock().unwrap().push(format!("{name}: {e}"));
                 }
             });
