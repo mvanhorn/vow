@@ -1,5 +1,6 @@
 //! Calls, methods, fields, operators and closures.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use vow_db::Workspace;
@@ -533,8 +534,12 @@ impl Infer<'_> {
         let mut need = c.effects;
         let mut forwarded_effects = Effects::NONE;
         // Places passed `inout`, and places each argument reads (3.5).
-        let mut inout_places: Vec<(usize, Place, Span)> = Vec::new();
-        let mut reads: Vec<(usize, Place, Span)> = Vec::new();
+        // `inout` places and other arguments' reads, by the binding they
+        // start from, so only places with the same root are compared.
+        type ByRoot = HashMap<String, Vec<(usize, Place, Span)>>;
+        let mut inout_places: ByRoot = HashMap::new();
+        let mut reads: ByRoot = HashMap::new();
+        let mut found: Vec<(Place, Span)> = Vec::new();
         for (i, a) in arg_nodes.iter().enumerate() {
             let e = exprs(a).next();
             let Some(e) = e else { continue };
@@ -687,31 +692,47 @@ impl Infer<'_> {
                 } else {
                     self.check_mutable_place(&e, true);
                 }
-                if let Some(p) = place_of(&e) {
-                    if let Some((_, q, prev)) = inout_places.iter().find(|(_, q, _)| q.overlaps(&p))
-                    {
+                if let Some(p) = place_of(&e).map(|p| self.key_place(p)) {
+                    let same_root = inout_places
+                        .get(&p.key)
+                        .map(|v| v.as_slice())
+                        .unwrap_or(&[]);
+                    if let Some((_, q, prev)) = same_root.iter().find(|(_, q, _)| q.overlaps(&p)) {
                         let d = Diagnostic::error("E0605", self.loc(e.trimmed_span()), format!("`{}` and `{}` overlap, so they cannot both be passed `inout` in one call", q.text, p.text))
                             .label("second `inout` use")
                             .secondary(self.loc(*prev), "first `inout` use")
                             .note("two `inout` arguments may not refer to overlapping places; indexes overlap unless they are distinct integer literals (3.5)");
                         self.err(d);
                     }
-                    inout_places.push((i, p, e.trimmed_span()));
+                    inout_places
+                        .entry(p.key.clone())
+                        .or_default()
+                        .push((i, p, e.trimmed_span()));
                 }
-                index_reads(&e, &mut |p, sp| reads.push((i, p, sp)));
+                index_reads(&e, &mut |p, sp| found.push((p, sp)));
+                for (p, sp) in std::mem::take(&mut found) {
+                    let p = self.key_place(p);
+                    reads.entry(p.key.clone()).or_default().push((i, p, sp));
+                }
             } else {
                 if has_inout {
                     let d = Diagnostic::error("E0603", self.loc(e.trimmed_span()), format!("`{pname}` is not an `inout` parameter, so the argument cannot be marked `inout`"))
                         .label("unexpected `inout`");
                     self.err(d);
                 }
-                place_reads(&e, &mut |p, sp| reads.push((i, p, sp)));
+                place_reads(&e, &mut |p, sp| found.push((p, sp)));
+                for (p, sp) in std::mem::take(&mut found) {
+                    let p = self.key_place(p);
+                    reads.entry(p.key.clone()).or_default().push((i, p, sp));
+                }
             }
         }
         // A place passed `inout` may not be read through another argument
         // of the same call (3.5).
-        for (i, p, pspan) in &inout_places {
-            if let Some((_, r, rspan)) = reads.iter().find(|(j, r, _)| j != i && p.overlaps(r)) {
+        for (i, p, pspan) in inout_places.values().flatten() {
+            let same_root = reads.get(&p.key).map(|v| v.as_slice()).unwrap_or(&[]);
+            if let Some((_, r, rspan)) = same_root.iter().find(|(j, r, _)| j != i && p.overlaps(r))
+            {
                 let d = Diagnostic::error("E0605", self.loc(*rspan), format!("`{}` is passed `inout`, so another argument of the same call cannot read `{}`", p.text, r.text))
                     .label("overlaps the `inout` argument")
                     .secondary(self.loc(*pspan), "passed `inout` here")
@@ -1183,6 +1204,15 @@ impl Infer<'_> {
                 self.err(d);
             }
         }
+    }
+
+    /// `p` with its root resolved to the binding it names (3.5).
+    fn key_place(&self, mut p: Place) -> Place {
+        p.key = match self.use_decl.get(&(p.root_span.start, p.root_span.end)) {
+            Some((a, b)) => format!("@{a}:{b}"),
+            None => p.root.clone(),
+        };
+        p
     }
 
     /// For a value that is a closure capturing something that cannot cross
@@ -2339,6 +2369,11 @@ pub fn tail_span(b: &SyntaxNode) -> Span {
 #[derive(Clone, Debug)]
 pub struct Place {
     root: String,
+    /// The span of the root name, to find the binding it names.
+    root_span: Span,
+    /// What the root is: its binding's declaration when known, else its
+    /// name. Set by `Infer::key_place`.
+    key: String,
     path: Vec<PlaceSeg>,
     text: String,
 }
@@ -2354,7 +2389,7 @@ impl Place {
     /// Two places overlap when one is the other or a part of it; indexes
     /// overlap unless they are distinct integer literals (3.5).
     fn overlaps(&self, o: &Place) -> bool {
-        self.root == o.root
+        self.key == o.key
             && self
                 .path
                 .iter()
@@ -2390,12 +2425,16 @@ pub fn place_of(e: &SyntaxNode) -> Option<Place> {
             let t = e.text().trim().to_string();
             (!t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')).then(|| Place {
                 root: t.clone(),
+                root_span: e.trimmed_span(),
+                key: String::new(),
                 path: Vec::new(),
                 text: t,
             })
         }
         SELF_EXPR => Some(Place {
             root: "self".into(),
+            root_span: e.trimmed_span(),
+            key: String::new(),
             path: Vec::new(),
             text: "self".into(),
         }),
@@ -2450,12 +2489,11 @@ fn index_reads(e: &SyntaxNode, out: &mut dyn FnMut(Place, Span)) {
     }
 }
 
-/// Every place the expression `e` reads, outermost first. Closures are not
-/// entered: their parameters may shadow the caller's names.
+/// Every place the expression `e` reads, outermost first, including the
+/// captures of closures, which may run during the call. Names are matched
+/// to their bindings afterwards, so a closure parameter or inner `let` that
+/// shadows a name is a different place.
 fn place_reads(e: &SyntaxNode, out: &mut dyn FnMut(Place, Span)) {
-    if e.kind() == CLOSURE_EXPR {
-        return;
-    }
     if matches!(
         e.kind(),
         PATH_EXPR | SELF_EXPR | FIELD_EXPR | INDEX_EXPR | PAREN_EXPR

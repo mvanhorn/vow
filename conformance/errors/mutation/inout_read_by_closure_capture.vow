@@ -1,0 +1,10 @@
+// spec: 3.5
+// A closure argument that captures the place passed `inout` reads it
+// during the call.
+fn update(inout x: Int, f: fn() -> Int) {
+    x = f()
+}
+fn main() {
+    var x = 1
+    update(inout x, fn() => x) // error: E0605 @29-30
+}

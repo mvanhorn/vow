@@ -144,6 +144,8 @@ pub struct Infer<'a> {
     /// The first capture of each closure checked so far that cannot cross
     /// tasks, by the closure's span (3.8, 13.8).
     pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
+    /// The declaration each use of a local resolved to, by the use's span.
+    pub use_decl: HashMap<(u32, u32), (u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
@@ -199,6 +201,7 @@ impl<'a> Infer<'a> {
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
             closure_unsendable: HashMap::new(),
+            use_decl: HashMap::new(),
             discard_tail: false,
             rec: None,
         }

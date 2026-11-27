@@ -105,6 +105,8 @@ impl Infer<'_> {
     }
 
     pub fn rec_use(&mut self, span: Span, decl: Span) {
+        self.use_decl
+            .insert((span.start, span.end), (decl.start, decl.end));
         if let Some(r) = self.rec.as_mut() {
             r.uses.insert(sp(span), sp(decl));
         }
