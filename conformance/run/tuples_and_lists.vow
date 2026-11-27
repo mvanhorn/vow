@@ -1,0 +1,15 @@
+// spec: 2.7, 2.8
+fn main() uses io {
+    let t = (1, "a", true)
+    print(t.1)
+    print(t)
+    print((1, "b") < (1, "c"))
+    var xs = [3, 1, 2]
+    xs.push(4)
+    print(xs)
+    print(xs.len())
+    print([1, 2] < [1, 2, 0])
+    print([1, 2] + [3])
+    let empty: [Int] = []
+    print(empty)
+}

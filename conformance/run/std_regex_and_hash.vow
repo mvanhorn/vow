@@ -1,0 +1,12 @@
+// spec: 15.7, 15.16
+import hash
+import regex
+
+fn main() uses io {
+    let re = regex.compile(r"(\d+)-(\d+)").unwrap()
+    print(re.is_match("call 555-1234"))
+    print(re.replace_all("1-2 and 3-4", "$2-$1"))
+    print(regex.compile(r"(a)\1").is_err())
+    print(hash.sha256("abc").hex())
+    print(hash.base64_encode("hi"))
+}

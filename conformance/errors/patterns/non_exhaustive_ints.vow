@@ -1,0 +1,11 @@
+// spec: 5.9
+fn sign(n: Int) -> Str {
+    match n { // error: E0506
+        0 => "zero",
+        1..=100 => "small",
+    }
+}
+
+fn main() uses io {
+    print(sign(1))
+}

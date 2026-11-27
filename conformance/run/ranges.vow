@@ -1,0 +1,20 @@
+// spec: 4.6, 4.11
+fn main() uses io {
+    var out: [Int] = []
+    for i in 0..3 {
+        out.push(i)
+    }
+    for i in 1..=2 {
+        out.push(i * 10)
+    }
+    for i in (0..10).step(4) {
+        out.push(i)
+    }
+    for i in (0..3).rev() {
+        out.push(i)
+    }
+    for i in 5..2 {
+        out.push(i)
+    }
+    print(out)
+}

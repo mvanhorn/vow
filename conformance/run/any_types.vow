@@ -1,0 +1,34 @@
+// spec: 7.10
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+struct Circ {
+    r: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+}
+
+impl Shape for Circ {
+    fn area(self) -> Float {
+        3.0 * self.r * self.r
+    }
+}
+
+fn main() uses io {
+    let shapes: [any Shape] = [Sq { side: 2.0 }, Circ { r: 1.0 }]
+    var total = 0.0
+    for s in shapes {
+        total += s.area()
+    }
+    print(total)
+    print(shapes.len())
+}

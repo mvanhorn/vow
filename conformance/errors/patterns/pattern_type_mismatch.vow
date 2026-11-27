@@ -1,0 +1,7 @@
+// spec: 5.1, 5.2
+fn main() uses io {
+    match 3 {
+        "three" => print("str"), // error: E0502
+        _ => print("other"),
+    }
+}

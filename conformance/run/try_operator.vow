@@ -1,0 +1,36 @@
+// spec: 10.1, 10.3
+enum AppError {
+    Parse(Str),
+    Range(Int),
+}
+
+impl From[Str] for AppError {
+    fn from(value: Str) -> AppError {
+        AppError.Parse(value)
+    }
+}
+
+fn parse(s: Str) -> Result[Int, Str] {
+    s.trim().parse_int().ok_or("bad number: {s}")
+}
+
+fn checked(s: Str) -> Result[Int, AppError] {
+    let n = parse(s)?
+    if n > 100 {
+        return Err(AppError.Range(n))
+    }
+    Ok(n)
+}
+
+fn first_word_len(s: Str) -> Int? {
+    let w = s.words().first()?
+    Some(w.len())
+}
+
+fn main() uses io {
+    print(checked(" 42 "))
+    print(checked("x"))
+    print(checked("500"))
+    print(first_word_len("hello world"))
+    print(first_word_len("   "))
+}

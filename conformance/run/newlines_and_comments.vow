@@ -1,0 +1,24 @@
+// spec: 1.2, 1.3
+fn main() uses io {
+    // a comment on its own line
+    let total = 1 +
+        2 +
+        3
+    let names = ["ann", "bob", "cy"]
+        .filter(fn(n) => n.len() == 3)
+        .map(fn(n) => n.to_upper())
+    let ok = total > 5
+        && names.len() == 2
+    print(total); print(names)
+    print(ok) // trailing comment
+    print(sum3(
+        1,
+        2,
+        3,
+    ))
+}
+
+/// Adds three numbers.
+fn sum3(a: Int, b: Int, c: Int) -> Int {
+    a + b + c
+}

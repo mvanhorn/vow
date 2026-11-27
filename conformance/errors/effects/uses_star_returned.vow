@@ -1,0 +1,10 @@
+// spec: 8.4
+struct Holder {
+    f: fn(),
+}
+
+fn wrap(f: fn() uses *) -> Holder {
+    Holder { f: f } // error: E0407
+}
+
+fn main() {}

@@ -1,0 +1,11 @@
+// spec: 4.4, 10.4
+// exit: 101
+// stderr: panic: division by zero
+fn div(a: Int, b: Int) -> Int {
+    a / b
+}
+
+fn main() uses io {
+    print(div(7, 2))
+    print(div(1, 0))
+}

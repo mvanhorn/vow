@@ -1,8 +1,0 @@
-// exit: 101
-// stderr: index 5 out of bounds for length 3
-// stderr: panics.vow:7
-fn main() uses io {
-    let xs = [1, 2, 3]
-    print("before")
-    print(xs[5])
-}

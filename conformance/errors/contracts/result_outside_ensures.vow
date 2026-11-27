@@ -1,0 +1,8 @@
+// spec: 9.2
+fn f(n: Int) -> Int
+    requires result > 0 // error: E0701
+{
+    n
+}
+
+fn main() {}

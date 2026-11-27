@@ -1,0 +1,19 @@
+// spec: 6.7
+const MAX_RETRIES: Int = 3
+const GREETING: Str = "hi"
+const LIMITS: [Int] = [1, 2, MAX_RETRIES * 10]
+
+fn square(x: Int) -> Int {
+    x * x
+}
+
+const AREA: Int = square(4)
+
+fn main() uses io {
+    print(MAX_RETRIES)
+    print("{GREETING} {LIMITS} {AREA}")
+    match 3 {
+        MAX_RETRIES => print("matched constant"),
+        _ => print("other"),
+    }
+}

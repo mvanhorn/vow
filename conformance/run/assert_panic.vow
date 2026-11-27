@@ -1,0 +1,7 @@
+// spec: 10.6
+// exit: 101
+// stderr: panic: assertion failed: x > 5
+fn main() {
+    let x = 3
+    assert(x > 5)
+}

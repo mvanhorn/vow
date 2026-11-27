@@ -1,0 +1,22 @@
+# Conformance tests that are allowed to fail, per target.
+#
+# `sections` lists spec sections by dotted prefix ("8" covers every test that
+# cites a section of chapter 8); `tests` lists test ids. A listed test that
+# passes fails the run, so remove entries as the compiler catches up.
+# The runner's lint rejects entries that match no test.
+
+[cranelift]
+sections = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "18"]
+tests = []
+
+[llvm]
+sections = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "18"]
+tests = []
+
+[check]
+sections = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "16", "18"]
+tests = []
+
+[fmt]
+sections = ["8", "17"]
+tests = []

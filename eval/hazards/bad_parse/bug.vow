@@ -1,4 +1,0 @@
-fn main() uses io {
-    let qty = "12a".parse_int()
-    print(qty * 2)
-}

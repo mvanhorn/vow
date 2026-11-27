@@ -1,0 +1,18 @@
+// spec: 4.15
+fn v(label: Str, n: Int) -> Int uses io {
+    print(label)
+    n
+}
+
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    let r = add(v("a", 1), v("b", 2)) * v("c", 3)
+    print(r)
+    let xs = [v("x", 1), v("y", 2)]
+    print(xs)
+    let ok = v("p", 0) > 1 && v("q", 1) > 0
+    print(ok)
+}

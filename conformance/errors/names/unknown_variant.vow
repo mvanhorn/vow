@@ -1,0 +1,9 @@
+// spec: 2.13
+enum Color {
+    Red,
+    Green,
+}
+
+fn main() uses io {
+    print(Color.Blue) // error: E0223
+}

@@ -1,0 +1,6 @@
+// spec: 1.10
+fn main() uses io {
+    var i = 0
+    i++ // error: E0120
+    print(i)
+}

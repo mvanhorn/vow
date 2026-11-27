@@ -1,0 +1,7 @@
+// spec: 4.7, 10.4
+// exit: 101
+// stderr: panic: key not found: "missing"
+fn main() uses io {
+    let m = {"a": 1}
+    print(m["missing"])
+}

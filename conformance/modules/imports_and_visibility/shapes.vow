@@ -1,0 +1,13 @@
+pub struct Circle {
+    pub r: Float,
+}
+
+pub fn circle(r: Float) -> Circle {
+    Circle { r }
+}
+
+pub fn area(c: Circle) -> Float {
+    PI_ISH * c.r * c.r
+}
+
+const PI_ISH: Float = 3.0

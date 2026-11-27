@@ -1,0 +1,10 @@
+// spec: 7.6
+struct Ones {}
+
+impl Iterator for Ones { // error: E0234
+    fn next(inout self) -> Int? {
+        Some(1)
+    }
+}
+
+fn main() {}

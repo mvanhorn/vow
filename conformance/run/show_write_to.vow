@@ -1,0 +1,41 @@
+// spec: 7.7, 3.11, 15.2
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+impl Show for Point {
+    fn write_to(self, inout out: StrBuilder) {
+        out.push_str("(")
+        out.push(self.x)
+        out.push_str(", ")
+        out.push(self.y)
+        out.push_str(")")
+    }
+}
+
+struct Name {
+    text: Str,
+}
+
+impl Show for Name {
+    fn show(self) -> Str {
+        "<{self.text}>"
+    }
+}
+
+fn main() uses io {
+    let p = Point { x: 3, y: -4 }
+    print(p)
+    print("at {p}")
+    print([p])
+    print(p.to_str())
+    print(Name { text: "ada" })
+    var b = StrBuilder.new()
+    b.push(Name { text: "bo" })
+    b.push_str(" ")
+    b.push(1.5)
+    b.push_str(" ")
+    b.push("q")
+    print(b.finish())
+}

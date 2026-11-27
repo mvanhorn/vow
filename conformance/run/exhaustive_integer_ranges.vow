@@ -1,0 +1,14 @@
+// spec: 5.9
+fn sign(n: Int8) -> Str {
+    match n {
+        -128..=-1 => "negative",
+        0 => "zero",
+        1..=127 => "positive",
+    }
+}
+
+fn main() uses io {
+    print(sign(-5))
+    print(sign(0))
+    print(sign(9))
+}

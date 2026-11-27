@@ -1,0 +1,21 @@
+// spec: 2.5, 4.7, 15.2
+fn main() uses io {
+    let s = "héllo"
+    print(s.len())
+    print(s.char_count())
+    print(s[0..1])
+    print(s.to_upper())
+    var out: [Str] = []
+    for c in "abc" {
+        out.push(c)
+    }
+    print(out)
+    print("b" > "a")
+    print("a,b,,c".split(","))
+    print("  pad  ".trim())
+    print("x".repeat(3))
+    print("42".parse_int())
+    print("4x".parse_int().is_none())
+    print("hello world".find("o"))
+    print(["a", "b"].join("-"))
+}

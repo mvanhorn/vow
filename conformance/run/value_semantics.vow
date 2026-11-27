@@ -1,0 +1,28 @@
+// spec: 3.1, 3.3
+struct Team {
+    names: [Str],
+}
+
+fn main() uses io {
+    var a = [1, 2, 3]
+    let b = a
+    a.push(4)
+    print(a)
+    print(b)
+    var grid = [[0, 0], [0, 0]]
+    grid[1][0] = 5
+    let copy = grid
+    grid[0][1] = 7
+    print(grid)
+    print(copy)
+    var t = Team { names: ["x"] }
+    let saved = t
+    t.names.push("y")
+    print(t)
+    print(saved)
+    var m = {"k": [1]}
+    let m2 = m
+    m["k"].push(2)
+    print(m)
+    print(m2)
+}

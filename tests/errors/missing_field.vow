@@ -1,9 +1,0 @@
-struct P {
-    x: Int,
-    y: Int,
-}
-
-fn main() uses io {
-    let p = P { x: 1 } // error: E0320
-    print(p.z) // error: E0314
-}

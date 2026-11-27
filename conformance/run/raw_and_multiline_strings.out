@@ -1,0 +1,7 @@
+no \n escapes {here}
+say "hi"
+{
+  "name": "vow"
+}
+done
+n is 2

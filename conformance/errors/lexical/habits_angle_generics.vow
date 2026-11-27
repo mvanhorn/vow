@@ -1,0 +1,8 @@
+// spec: 1.10, 2.16
+fn first<T>(xs: [T]) -> T? { // error: E0117
+    xs.first()
+}
+
+fn main() uses io {
+    print(first([1]))
+}

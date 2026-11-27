@@ -1,0 +1,14 @@
+// spec: 7.2
+fn largest[T](xs: [T]) -> T? {
+    var best: T? = None
+    for x in xs {
+        if best.is_none() || x > best.unwrap() { // error: E0307
+            best = Some(x)
+        }
+    }
+    best
+}
+
+fn main() uses io {
+    print(largest([1, 2]))
+}

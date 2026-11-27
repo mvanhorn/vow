@@ -1,0 +1,10 @@
+// spec: 17.1, 8.2
+fn work() uses io, fs, net, clock {
+    let a = 1
+    let b = 2
+    print(a + b)
+}
+
+fn main() uses io, fs, net, clock {
+    work()
+}

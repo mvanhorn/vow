@@ -1,5 +1,0 @@
-build: compile link
-compile: parse
-link: compile
-parse:
-test: build

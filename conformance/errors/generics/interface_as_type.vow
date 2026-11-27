@@ -1,0 +1,10 @@
+// spec: 7.3, 7.10
+interface Shape {
+    fn area(self) -> Float
+}
+
+fn total(shapes: [Shape]) -> Float { // error: E0207
+    0.0
+}
+
+fn main() {}

@@ -1,0 +1,21 @@
+// spec: 13.4, 13.8
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](100)
+    task.scope(fn(s) {
+        for w in 0..4 {
+            s.spawn(fn() {
+                for i in 0..25 {
+                    tx.send(w * 25 + i)
+                }
+            })
+        }
+    })
+    tx.close()
+    var sum = 0
+    for v in rx {
+        sum += v
+    }
+    print(sum)
+}

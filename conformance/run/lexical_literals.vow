@@ -1,0 +1,14 @@
+// spec: 1.6, 1.7, 1.8.1
+fn main() uses io {
+    print(1_000_000)
+    print(0xff)
+    print(0o17)
+    print(0b1010)
+    print(1.5)
+    print(2.5e-3)
+    print(1e9)
+    print("tab\tend")
+    print("quote \" and backslash \\")
+    print("\u{48}\u{49}")
+    print("brace \{ and \}")
+}

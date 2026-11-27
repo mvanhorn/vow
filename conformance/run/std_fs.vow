@@ -1,0 +1,15 @@
+// spec: 8.2, 15.9
+import fs
+
+fn main() uses io, fs {
+    fs.create_dir_all("out/sub").unwrap()
+    fs.write("out/sub/a.txt", "hello").unwrap()
+    let _ = fs.append("out/sub/a.txt", " world")
+    print(fs.read("out/sub/a.txt"))
+    print(fs.exists("out/missing.txt"))
+    match fs.read("out/missing.txt") {
+        Ok(_) => print("unexpected"),
+        Err(e) => print(e.kind()),
+    }
+    print(fs.list_dir("out/sub").unwrap())
+}

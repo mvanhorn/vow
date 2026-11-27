@@ -1,0 +1,16 @@
+// spec: 9.5
+interface Sized {
+    fn size(self, scale: Int) -> Int
+}
+
+struct Box {}
+
+impl Sized for Box {
+    fn size(self, scale: Int) -> Int
+        requires scale > 0 // error: E0704
+    {
+        scale
+    }
+}
+
+fn main() {}

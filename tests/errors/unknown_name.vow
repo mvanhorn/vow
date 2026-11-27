@@ -1,4 +1,0 @@
-fn main() uses io {
-    let count = 3
-    print(cuont) // error: E0227
-}

@@ -1,0 +1,14 @@
+// spec: 18.5
+extern struct DivT {
+    quot: ffi.CInt,
+    rem: ffi.CInt,
+}
+
+extern {
+    fn div(num: ffi.CInt, den: ffi.CInt) -> DivT uses ffi
+}
+
+fn main() uses io, ffi {
+    let r = div(17, 5)
+    print("{r.quot} {r.rem}")
+}

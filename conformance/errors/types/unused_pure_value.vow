@@ -1,0 +1,6 @@
+// spec: 4.1
+fn main() uses io {
+    let xs = [3, 1, 2]
+    xs.sorted() // error: E0310
+    print(xs)
+}

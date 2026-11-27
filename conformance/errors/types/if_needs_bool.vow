@@ -1,0 +1,7 @@
+// spec: 2.4, 4.9
+fn main() uses io {
+    let n = 3
+    if n { // error: E0301
+        print("truthy")
+    }
+}

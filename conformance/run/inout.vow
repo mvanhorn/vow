@@ -1,0 +1,33 @@
+// spec: 3.4, 3.5
+fn add_bonus(inout scores: [Int], bonus: Int) {
+    for i in 0..scores.len() {
+        scores[i] += bonus
+    }
+}
+
+fn swap(inout a: Int, inout b: Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn bump_early(inout n: Int) -> Result[(), Str] {
+    n += 1
+    if n > 1 {
+        return Err("too big")
+    }
+    Ok(())
+}
+
+fn main() uses io {
+    var s = [10, 20]
+    add_bonus(inout s, 5)
+    print(s)
+    var xs = [1, 2]
+    swap(inout xs[0], inout xs[1])
+    print(xs)
+    var n = 1
+    let r = bump_early(inout n)
+    print(r)
+    print(n)
+}

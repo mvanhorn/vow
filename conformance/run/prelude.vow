@@ -1,0 +1,12 @@
+// spec: 6.10
+// stderr: to stderr
+fn main() uses io {
+    print(min(3, 4))
+    print(max("x", "y"))
+    print(compare(1, 2))
+    print(compare("b", "a"))
+    eprint("to stderr")
+    assert(1 < 2)
+    assert_eq([1, 2].len(), 2)
+    print("done")
+}

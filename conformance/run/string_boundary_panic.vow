@@ -1,0 +1,7 @@
+// spec: 4.7, 10.4
+// exit: 101
+// stderr: panic: slice 0..1 is not on a character boundary
+fn main() uses io {
+    let s = "é!"
+    print(s[0..1])
+}

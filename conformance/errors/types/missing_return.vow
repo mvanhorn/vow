@@ -1,0 +1,13 @@
+// spec: 4.14, 6.4
+fn sign(n: Int) -> Int {
+    if n > 0 {
+        return 1
+    }
+    print_nothing(n) // error: E0305
+}
+
+fn print_nothing(n: Int) {}
+
+fn main() uses io {
+    print(sign(1))
+}

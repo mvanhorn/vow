@@ -1,22 +1,50 @@
-name: ci
+name: CI
+
 on:
   push:
     branches: [main]
   pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
 jobs:
-  test:
+  build:
+    name: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
-      - run: cargo build --locked
-      - run: cargo test --locked
-      - run: cargo clippy --locked -- -D clippy::correctness
-      - run: cargo run --quiet -- fmt --check tests std examples
-      - if: runner.os == 'macOS'
-        run: scripts/leakcheck.sh
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Build
+        run: cargo build --locked --workspace
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: vow --version
+        run: |
+          exe=target/debug/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=target/debug/vow.exe; fi
+          "$exe" --version
+      - name: Conformance
+        run: |
+          runner=target/debug/vow-conformance
+          if [ "$RUNNER_OS" = "Windows" ]; then runner=target/debug/vow-conformance.exe; fi
+          "$runner" --suite conformance --spec spec

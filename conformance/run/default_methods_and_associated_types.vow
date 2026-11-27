@@ -1,0 +1,61 @@
+// spec: 7.5, 7.6
+interface Shape {
+    fn area(self) -> Float
+    fn name(self) -> Str {
+        "shape"
+    }
+    fn describe(self) -> Str {
+        "{self.name()} of area {self.area()}"
+    }
+}
+
+struct Square {
+    side: Float,
+}
+
+struct Disk {
+    r: Float,
+}
+
+impl Shape for Square {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+}
+
+impl Shape for Disk {
+    fn area(self) -> Float {
+        3.0 * self.r * self.r
+    }
+    fn name(self) -> Str {
+        "disk"
+    }
+}
+
+interface Container {
+    type Item
+    fn items(self) -> [Self.Item]
+}
+
+struct Inventory {
+    names: [Str],
+}
+
+impl Container for Inventory {
+    type Item = Str
+    fn items(self) -> [Str] {
+        self.names
+    }
+}
+
+fn first_item[C: Container](c: C) -> C.Item? {
+    c.items().first()
+}
+
+fn main() uses io {
+    print(Square { side: 2.0 }.describe())
+    print(Disk { r: 1.0 }.describe())
+    let inv = Inventory { names: ["apple", "pear"] }
+    let f: Str? = first_item(inv)
+    print(f)
+}

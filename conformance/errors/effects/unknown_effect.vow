@@ -1,0 +1,4 @@
+// spec: 8.1
+fn main() uses io, network { // error: E0401
+    print("hi")
+}

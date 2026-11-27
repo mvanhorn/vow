@@ -1,0 +1,8 @@
+// spec: 6.10, 15.21
+fn main() uses io {
+    let lines = read_lines()
+    print(lines.len())
+    for l in lines {
+        print(l.to_upper())
+    }
+}

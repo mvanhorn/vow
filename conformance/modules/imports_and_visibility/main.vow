@@ -1,0 +1,11 @@
+// spec: 11.1, 11.2, 11.3, 11.4
+import shapes
+import util.text.{slug as make_slug}
+import util.text as t
+
+fn main() uses io {
+    let c = shapes.circle(2.0)
+    print(shapes.area(c))
+    print(make_slug("Hello World"))
+    print(t.title("vow lang"))
+}

@@ -1,0 +1,14 @@
+test double ... ok
+test double is wrong ... FAILED
+test parse ... ok
+
+failures:
+
+--- double is wrong
+checking
+panic: assertion failed: left == right
+  left: 4
+ right: 5
+  at test "double is wrong" (report.vow:14:5)
+
+result: 2 passed, 1 failed

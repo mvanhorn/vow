@@ -1,0 +1,24 @@
+// spec: 4.9, 4.10
+fn describe(n: Int) -> Str {
+    match n {
+        0 => "zero",
+        1 | 2 | 3 => "small",
+        x if x < 0 => "negative",
+        _ => "large",
+    }
+}
+
+fn main() uses io {
+    for n in [0, 2, -5, 99] {
+        print(describe(n))
+    }
+    let n = 7
+    let kind = if n < 0 { "negative" } else if n == 0 { "zero" } else { "positive" }
+    print(kind)
+    let xs = [5, 6, 7]
+    if let Some(i) = xs.index_of(6) && i > 0 {
+        print("found at {i}")
+    }
+    let v: Int = if n > 5 { 1 } else { panic("no") }
+    print(v)
+}

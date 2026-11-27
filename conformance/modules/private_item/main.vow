@@ -1,0 +1,7 @@
+// spec: 11.4
+import helpers
+
+fn main() uses io {
+    print(helpers.public_one())
+    print(helpers.secret()) // error: E0807
+}

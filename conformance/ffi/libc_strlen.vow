@@ -1,0 +1,15 @@
+// spec: 18.1, 18.2, 18.3, 18.4
+extern {
+    fn strlen(s: ffi.CStr) -> ffi.CSize uses ffi
+    fn abs(n: ffi.CInt) -> ffi.CInt uses ffi
+}
+
+fn length(s: Str) -> Int uses ffi {
+    strlen(s).to_int()
+}
+
+fn main() uses io, ffi {
+    print(length("hello"))
+    print(length(""))
+    print(abs(-7))
+}

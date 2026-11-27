@@ -1,0 +1,8 @@
+// spec: 3.2
+fn main() uses io {
+    var label: Str
+    if true {
+        label = "x"
+    }
+    print(label) // error: E0311
+}

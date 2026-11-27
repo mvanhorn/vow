@@ -1,0 +1,5 @@
+// spec: 2.4, 4.4
+fn main() uses io {
+    let n: Int = "five" // error: E0301
+    print(n)
+}

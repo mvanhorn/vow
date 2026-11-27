@@ -1,0 +1,6 @@
+// spec: 13.5
+import task
+
+fn main() uses task {
+    select {} // error: E0902
+}

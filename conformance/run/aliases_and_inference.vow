@@ -1,0 +1,24 @@
+// spec: 2.14, 2.15
+type Grid = [[Int]]
+type Pair[T] = (T, T)
+
+fn make(n: Int) -> Grid {
+    var g: Grid = []
+    for i in 0..n {
+        g.push([i, i * 2])
+    }
+    g
+}
+
+fn swap[T](p: Pair[T]) -> Pair[T] {
+    (p.1, p.0)
+}
+
+fn main() uses io {
+    print(make(2))
+    print(swap((1, 2)))
+    let f: Float = 2
+    print(f)
+    let xs: [Float] = [1, 2.5]
+    print(xs)
+}

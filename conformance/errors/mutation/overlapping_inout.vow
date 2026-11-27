@@ -1,0 +1,12 @@
+// spec: 3.5
+fn swap(inout a: Int, inout b: Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    swap(inout xs[0], inout xs[0]) // error: E0605
+    print(xs)
+}

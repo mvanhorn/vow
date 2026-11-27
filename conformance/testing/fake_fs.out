@@ -1,0 +1,4 @@
+test shout writes the uppercased file ... ok
+test missing file is an error ... ok
+
+result: 2 passed, 0 failed

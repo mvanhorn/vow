@@ -1,0 +1,29 @@
+// spec: 9.1, 9.2, 9.4
+// exit: 101
+// stderr: panic: requires failed: n >= 0
+// stderr: contracts.vow:28
+fn isqrt(n: Int) -> Int
+    requires n >= 0
+    ensures result * result <= n
+{
+    var r = 0
+    while (r + 1) * (r + 1) <= n {
+        r += 1
+    }
+    r
+}
+
+fn push_twice(inout xs: [Int], x: Int)
+    ensures xs.len() == old(xs.len()) + 2
+{
+    xs.push(x)
+    xs.push(x)
+}
+
+fn main() uses io {
+    print(isqrt(17))
+    var xs = [1]
+    push_twice(inout xs, 0)
+    print(xs)
+    print(isqrt(-4))
+}

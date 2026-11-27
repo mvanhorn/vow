@@ -1,0 +1,7 @@
+// spec: 2.12
+struct P {
+    x: Int,
+    x: Int, // error: E0210
+}
+
+fn main() {}

@@ -1,0 +1,6 @@
+// spec: 7.2
+struct Thing {}
+
+fn f[T: Thing](x: T) {} // error: E0209
+
+fn main() {}

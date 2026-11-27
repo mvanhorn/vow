@@ -1,0 +1,24 @@
+// spec: 14.5, 8.8
+// mode: test
+import fs
+import testing
+
+fn shout(src: Str, dst: Str) -> Result[(), fs.FsError] uses fs {
+    let text = fs.read(src)?
+    fs.write(dst, text.to_upper())
+}
+
+test "shout writes the uppercased file" {
+    var disk = testing.FakeFs.new()
+    disk.add_file("/in.txt", "hi")
+    let r = testing.fake_fs(inout disk, fn() => shout("/in.txt", "/out.txt"))
+    assert_eq(r, Ok(()))
+    assert_eq(disk.file("/out.txt"), Some("HI"))
+}
+
+test "missing file is an error" {
+    var disk = testing.FakeFs.new()
+    let r = testing.fake_fs(inout disk, fn() => shout("/nope.txt", "/out.txt"))
+    assert(r.is_err())
+    assert_eq(disk.file("/out.txt"), None)
+}

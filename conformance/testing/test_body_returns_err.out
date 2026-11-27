@@ -1,0 +1,8 @@
+test bad config ... FAILED
+
+failures:
+
+--- bad config
+error: missing key
+
+result: 0 passed, 1 failed

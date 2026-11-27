@@ -1,0 +1,46 @@
+// spec: 7.7, 7.8
+struct Money {
+    cents: Int,
+}
+
+impl Add for Money {
+    fn add(self, other: Money) -> Money {
+        Money { cents: self.cents + other.cents }
+    }
+}
+
+impl Show for Money {
+    fn show(self) -> Str {
+        "${self.cents / 100}.{(self.cents % 100).to_str().pad_left(2, "0")}"
+    }
+}
+
+struct Task {
+    priority: Int,
+    name: Str,
+}
+
+impl Ord for Task {
+    fn cmp(self, other: Task) -> Int {
+        other.priority - self.priority
+    }
+}
+
+enum Level {
+    Low,
+    Mid,
+    High,
+}
+
+fn main() uses io {
+    let total = Money { cents: 150 } + Money { cents: 275 }
+    print(total)
+    print("{total}")
+    print([total])
+    let tasks = [Task { priority: 1, name: "a" }, Task { priority: 5, name: "b" }]
+    print(tasks.sorted().map(fn(t) => t.name))
+    print(Level.Low < Level.High)
+    print([Level.High, Level.Low, Level.Mid].sorted())
+    print(Task { priority: 1, name: "a" } == Task { priority: 1, name: "a" })
+    print(Some(3) > None)
+}

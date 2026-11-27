@@ -1,0 +1,6 @@
+// spec: 11.3
+import json
+
+fn main() uses io {
+    print(json) // error: E0226
+}

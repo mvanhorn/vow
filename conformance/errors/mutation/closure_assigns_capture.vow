@@ -1,0 +1,7 @@
+// spec: 3.6
+fn main() uses io {
+    var count = 0
+    let inc = fn() { count += 1 } // error: E0604
+    inc()
+    print(count)
+}

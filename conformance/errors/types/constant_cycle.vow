@@ -1,0 +1,7 @@
+// spec: 6.7
+const A: Int = B + 1 // error: E0805
+const B: Int = A + 1
+
+fn main() uses io {
+    print(A)
+}

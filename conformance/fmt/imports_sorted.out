@@ -1,0 +1,6 @@
+import fs
+import json.{parse, stringify}
+// the clock comes first
+import time
+
+fn main() {} // spec: 17.6, 17.4

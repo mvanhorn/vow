@@ -1,0 +1,10 @@
+// spec: 14.3
+// mode: test
+// args: --filter parse
+test "parse ints" {
+    assert_eq("3".parse_int(), Some(3))
+}
+
+test "broken but filtered out" {
+    assert(false)
+}

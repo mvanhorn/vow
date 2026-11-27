@@ -1,0 +1,12 @@
+()
+()
+Marker {}
+raw
+["quoted", "esc\"q"]
+Some("x")
+-12
+true
+(1.0, 0.5)
+<fn>
+{}
+Set{}

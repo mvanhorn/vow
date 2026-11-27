@@ -1,0 +1,10 @@
+// spec: 5.4
+enum Shape {
+    Rect(Float, Float),
+}
+
+fn main() uses io {
+    match Shape.Rect(1.0, 2.0) {
+        Rect(w) => print(w), // error: E0504
+    }
+}

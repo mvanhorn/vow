@@ -1,0 +1,6 @@
+// spec: 18.2, 18.8
+extern {
+    fn sqlite3_libversion() -> ffi.CStr uses ffi // error: E1004
+}
+
+fn main() {}

@@ -1,7 +1,0 @@
-error: cannot ship o1 in created
-error: cannot pay o1 in paid
-error: cannot cancel o3 in shipped
-o1 cancelled (refunded)
-o2 created
-o3 delivered
-total delivered: 1

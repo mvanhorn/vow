@@ -1,0 +1,4 @@
+// spec: 17.1
+fn main() uses io {
+    print("stable")
+}

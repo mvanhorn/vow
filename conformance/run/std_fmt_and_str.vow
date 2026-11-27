@@ -1,0 +1,13 @@
+// spec: 15.4, 15.5
+import fmt
+import str
+
+fn main() uses io {
+    print(fmt.fixed(3.14159, 2))
+    print(2.0.fixed(3))
+    print(fmt.hex(255))
+    print(fmt.thousands(1234567))
+    print(fmt.pad_left("7", 3, "0"))
+    print(str.graphemes("e\u{301}x").len())
+    print("ab".pad_right(4, ".") + "|")
+}

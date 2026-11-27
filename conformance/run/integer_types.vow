@@ -1,0 +1,23 @@
+// spec: 2.2, 4.4
+fn main() uses io {
+    let a: Int32 = 100
+    let b: Byte = 255
+    print(a + 1)
+    print(b)
+    print(Int.MAX)
+    print(300.try_to_uint8())
+    print(300.wrap_to_uint8())
+    print((-7) / 2)
+    print((-7) % 2)
+    print(7.wrapping_add(Int.MAX))
+    print(Int.MAX.checked_add(1))
+    print(5.checked_add(1))
+    print(Int.MAX.saturating_add(9))
+    print(6 & 3)
+    print(6 | 3)
+    print(6 ^ 3)
+    print(1 << 4)
+    print(-16 >> 2)
+    print(!0)
+    print(3.to_float() / 2.0)
+}

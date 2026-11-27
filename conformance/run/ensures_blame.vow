@@ -1,0 +1,17 @@
+// spec: 9.4
+// exit: 101
+// stderr: panic: ensures failed: result > x
+// stderr: ensures_blame.vow:6
+fn next_up(x: Int) -> Int
+    ensures result > x
+{
+    if x > 10 {
+        return x
+    }
+    x + 1
+}
+
+fn main() uses io {
+    print(next_up(1))
+    print(next_up(11))
+}

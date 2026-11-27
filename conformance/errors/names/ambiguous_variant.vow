@@ -1,0 +1,17 @@
+// spec: 2.13, 4.8
+enum Light {
+    Red,
+    Green,
+}
+
+enum Paint {
+    Red,
+    Blue,
+}
+
+fn main() uses io {
+    let l: Light = Light.Red
+    print(l)
+    let x = Red // error: E0222
+    print(x)
+}

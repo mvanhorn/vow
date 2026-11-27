@@ -1,0 +1,8 @@
+// spec: 15.11, 16.6
+// exit: 3
+import proc
+
+fn main() uses io, proc {
+    print("bye")
+    proc.exit(3)
+}

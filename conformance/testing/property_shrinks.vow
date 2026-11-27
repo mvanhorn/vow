@@ -1,0 +1,7 @@
+// spec: 14.4
+// mode: test
+// args: --seed 5
+// exit: 1
+test "no zeros" for (xs: [Int]) {
+    assert(!xs.contains(0))
+}

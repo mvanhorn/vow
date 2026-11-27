@@ -1,0 +1,23 @@
+// spec: 15.3
+import collections.{Deque, Heap}
+
+fn main() uses io {
+    var h = Heap[(Int, Str)].new()
+    for p in [(5, "e"), (1, "a"), (3, "c"), (1, "b")] {
+        h.push(p)
+    }
+    print(h.peek())
+    print(h.len())
+    var out: [Str] = []
+    while let Some((k, v)) = h.pop() {
+        out.push("{k}{v}")
+    }
+    print(out)
+    var d = Deque[Int].new()
+    d.push_back(1)
+    d.push_front(0)
+    d.push_back(2)
+    print(d.pop_front())
+    print(d.pop_back())
+    print(d.len())
+}

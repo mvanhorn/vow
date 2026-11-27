@@ -1,0 +1,14 @@
+// spec: 17.5
+import fs
+import json
+
+const A: Int = 1
+const B: Int = 2
+
+fn a() {
+    let x = 1
+
+    let y = 2
+}
+
+fn main() {}

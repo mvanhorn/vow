@@ -1,0 +1,19 @@
+// spec: 13.1, 13.2, 13.3
+import task
+
+fn sum(lo: Int, hi: Int) -> Int {
+    var s = 0
+    for i in lo..hi {
+        s += i
+    }
+    s
+}
+
+fn main() uses io, task {
+    let total = task.scope(fn(s) {
+        let a = s.spawn(fn() => sum(0, 500))
+        let b = s.spawn(fn() => sum(500, 1000))
+        a.join() + b.join()
+    })
+    print(total)
+}

@@ -1,0 +1,4 @@
+// spec: 8.4
+fn main() uses * { // error: E0402
+    print("x")
+}

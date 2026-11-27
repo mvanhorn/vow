@@ -1,0 +1,9 @@
+// spec: 4.11
+fn main() uses io {
+    for i in 0..3 {
+        if i == 1 {
+            break outer // error: E0237
+        }
+        print(i)
+    }
+}

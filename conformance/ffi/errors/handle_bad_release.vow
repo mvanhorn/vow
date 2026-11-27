@@ -1,0 +1,12 @@
+// spec: 18.6
+extern {
+    fn free(p: ffi.Ptr) uses ffi
+}
+
+extern handle Buffer = ffi.Ptr release release_buffer // error: E1003
+
+fn release_buffer(p: ffi.Ptr, extra: Int) uses ffi {
+    free(p)
+}
+
+fn main() {}

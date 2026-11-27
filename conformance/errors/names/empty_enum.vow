@@ -1,0 +1,4 @@
+// spec: 2.13
+enum Nothing {} // error: E0211
+
+fn main() {}

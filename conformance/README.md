@@ -1,0 +1,85 @@
+# Conformance suite
+
+These tests define what a correct Vow compiler does. Every test cites the sections of the [specification](../spec/README.md) it checks, and the runner reports results per section and per target. Any compiler that implements the command-line contract below can be checked against the suite.
+
+## Running
+
+```
+cargo build --workspace
+target/debug/vow-conformance
+```
+
+The runner finds the suite by walking up from the current directory to `conformance/expected-fail.toml`, reads the spec from `spec/` next to it, and runs the `vow` binary built next to itself. Options:
+
+| Option | Meaning |
+| --- | --- |
+| `--vow <path>` | the compiler to test |
+| `--suite <dir>`, `--spec <dir>` | the suite and spec directories |
+| `--target <name>` | run one target: `cranelift`, `llvm`, `check` or `fmt` (repeatable) |
+| `--filter <text>` | run only tests whose id contains `text` |
+| `--bless` | rewrite `.out` files from the output of runs that exit with the expected code |
+| `--json` | print the report as JSON |
+| `--jobs <n>` | parallel jobs (default: the number of CPUs) |
+| `--lint-only` | check the suite and `expected-fail.toml` without running anything |
+
+The exit code is 0 when the run matches `expected-fail.toml` exactly, 1 otherwise, and 2 for a usage error.
+
+## Layout
+
+| Directory | Holds |
+| --- | --- |
+| `run/` | programs whose output, exit code and standard error are checked |
+| `errors/` | programs that must be rejected with the given diagnostics |
+| `fmt/` | formatter inputs and their canonical form |
+| `concurrency/`, `testing/`, `modules/`, `packages/`, `ffi/` | tests of those chapters, of any kind |
+
+A test is a `.vow` file, or a directory. A directory holding `main.vow` is one test whose other files are its modules. A directory holding `vow.toml` is a package test whose entry is `src/main.vow`; packages nested inside it, such as path dependencies, belong to the same test. Every other directory only groups tests. A test's id is its path relative to this directory.
+
+## Test format
+
+Directives are comments of the form `// key: value`, read from anywhere in the test's main file:
+
+| Directive | Meaning |
+| --- | --- |
+| `// spec: 4.3, 10.4` | required: the sections the test checks |
+| `// exit: N` | expected exit code (default 0) |
+| `// stderr: text` | standard error must contain `text`; repeatable |
+| `// args: ...` | extra compiler arguments |
+| `// mode: test` | run through `vow test` instead of `vow run` |
+| `// timeout: N` | seconds before the test is killed (default 60) |
+| `// error: E0404` | on the line where the diagnostic must point; several codes may be listed with commas |
+
+Sidecar files sit next to the main file with the same stem: `<stem>.out` holds the expected standard output and `<stem>.in` the standard input. Output is compared after converting `\r\n` to `\n`.
+
+## Kinds and targets
+
+| Kind | When | Targets | Invocation |
+| --- | --- | --- | --- |
+| program | no `// error:` and no `// mode: test` | `cranelift`, `llvm` | `vow run --backend <b> [args] <path>` |
+| test | `// mode: test` | `cranelift`, `llvm` | `vow test --backend <b> [args] <path>` |
+| diagnostics | any `// error:` directive | `check` | `vow check --json [args] <path>` |
+| formatting | under `fmt/` | `fmt` | `vow fmt --print [args] -`, input on standard input |
+
+A program or test passes when standard output equals the `.out` file, the exit code matches, and every `// stderr:` fragment appears. A diagnostics test passes when the errors reported (diagnostics with severity `error`, by code, file and line) are exactly the ones the directives list; warnings are not compared. A formatting test passes when the output equals the `.out` file and, when the formatter exits with 0, formatting that output again changes nothing.
+
+`vow check --json` must print one JSON document holding `diagnostics`, each with `code`, `severity` and `primary` with `file` and `line` (16.5).
+
+## Expected failures
+
+`expected-fail.toml` lists, per target, the spec sections and test ids that are allowed to fail:
+
+```toml
+[cranelift]
+sections = ["13", "18"]
+tests = ["run/std_json.vow"]
+```
+
+A section entry covers every test that cites that section or a section under it: `"8"` covers tests citing `8.3`. The run passes only when every listed test fails and every other test passes, so a compiler change that makes a listed test pass fails the run until its entry is removed. Remove entries as chapters land, and add a test id rather than a whole section when only one test of a working section is still failing.
+
+The runner's lint fails the run when a test has no `// spec:` directive or cites a section that is not in the specification, when a chapter has no test, and when an entry in `expected-fail.toml` matches no test on its target.
+
+## Adding a test
+
+1. Write the test under the directory for its kind, with a `// spec:` directive naming the sections it checks.
+2. Write its `.out` file by hand from the specification. `--bless` is for updating outputs after a deliberate change, never for writing new expectations from the compiler.
+3. Run `target/debug/vow-conformance --filter <name>` and, if the feature is not built yet, make sure its section is listed in `expected-fail.toml`.

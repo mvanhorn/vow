@@ -1,0 +1,8 @@
+// spec: 8.7, 6.7
+import env
+
+const HOME: Str = env.var("HOME").or("") // error: E0405
+
+fn main() uses io {
+    print(HOME)
+}

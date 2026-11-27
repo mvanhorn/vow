@@ -1,0 +1,10 @@
+Some(2)
+None
+0
+Some(5)
+Err("bad")
+true
+None
+Ok(20)
+Err("odd")
+Some(None)

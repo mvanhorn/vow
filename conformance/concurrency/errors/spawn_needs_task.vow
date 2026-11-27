@@ -1,0 +1,12 @@
+// spec: 13.2, 8.3
+import task
+
+fn work() -> Int {
+    task.scope(fn(s) { // error: E0404
+        s.spawn(fn() => 1).join()
+    })
+}
+
+fn main() uses io, task {
+    print(work())
+}

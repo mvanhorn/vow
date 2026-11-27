@@ -1,5 +1,0 @@
-import fs
-
-fn main() uses io, fs {
-    fs.write("x.txt", "data") // error: E0306
-}

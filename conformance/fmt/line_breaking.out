@@ -1,0 +1,40 @@
+// spec: 17.3, 17.7
+fn configure_service(
+    name: Str,
+    retries: Int,
+    timeout_seconds: Int,
+    verbose: Bool,
+    label: Str,
+) -> Str {
+    name
+}
+
+fn main() uses io {
+    let short = [1, 2, 3]
+    let words = [
+        "alpha",
+        "bravo",
+        "charlie",
+        "delta",
+        "echo",
+        "foxtrot",
+        "golf",
+        "hotel",
+        "india",
+        "juliet",
+    ]
+    print(configure_service("service", 3, 30, true, "x"))
+    let result = words
+        .filter(fn(w) => w.len() > 4)
+        .map(fn(w) => w.to_upper())
+        .sorted()
+        .dedup()
+        .join(", ")
+    print(short)
+    print(result)
+    match short.len() {
+        3 => print("three"),
+        _ => print("other"),
+    }
+    match short.len() { _ => print("any") }
+}

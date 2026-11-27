@@ -1,0 +1,11 @@
+pub fn slug(s: Str) -> Str {
+    s.to_lower().split(" ").join("-")
+}
+
+pub fn title(s: Str) -> Str {
+    s.split(" ").map(fn(w) => capitalize(w)).join(" ")
+}
+
+fn capitalize(w: Str) -> Str {
+    if w.is_empty() { w } else { w[0..1].to_upper() + w[1..w.len()] }
+}

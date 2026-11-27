@@ -1,0 +1,240 @@
+# Scorecard metrics: Vow against Rust and Go.
+#
+# Frozen 2026-11-27, before Vow is measured on any vector. Changing a
+# vector's metric, workload or win rule after this commit needs a recorded
+# reason in the eval ledger, and a vector measured under an earlier
+# definition is measured again under the new one.
+#
+# SCORECARD.md is generated from these definitions and the latest
+# measurements. Vow must win every vector against both Rust and Go; a tie or
+# a loss is a failing row.
+
+[scorecard]
+version = 1
+frozen = "2026-11-27"
+languages = ["vow", "rust", "go"]
+operating_systems = ["linux", "macos", "windows"]
+
+# Toolchains under test, unless a vector says otherwise:
+#   vow:  the release in the commit being scored, `vow build --release`, with
+#         contracts checked (no `--unchecked-contracts`)
+#   rust: latest stable rustc and cargo, `cargo build --release`, default profile
+#   go:   latest stable go, `go build`, default flags
+# Agent vectors use the agent-lang-eval harness with the tools and context of
+# its preregistered headline condition.
+
+[rules]
+# How a win is decided. Each vector names one of these.
+#
+# eval_ci: from the eval's paired bootstrap (10,000 resamples over tasks,
+#   trials paired by task, model and trial index), the 95% confidence interval
+#   of Vow's lead over the other language lies wholly on the winning side of
+#   zero. Judged for each of the four models separately; Vow must win for all
+#   four.
+# timed: each measurement is repeated at least 10 times after one warm-up
+#   run; the score is the median. Vow wins when its median beats the other
+#   language's by at least 2% and the two interquartile ranges do not
+#   overlap. Anything closer is a tie.
+# exact: the metric is a count with no measurement noise. Vow wins when its
+#   count is strictly better.
+# os_dependent: a vector marked os_dependent = true is measured on each of
+#   the three operating systems, and Vow wins the row only when it wins on
+#   all three. Other vectors are measured once, on Linux.
+eval_ci = "95% bootstrap CI of the paired lead excludes zero, for every model"
+timed = "median of >= 10 runs beats by >= 2% with non-overlapping IQRs"
+exact = "strictly better count"
+os_dependent = "must win on linux, macos and windows separately"
+
+[[vector]]
+id = "agent_success"
+name = "Agent success"
+metric = "pass^5: share of tasks an agent solves in all five trials, hidden tests included"
+unit = "fraction"
+better = "higher"
+workload = "agent-lang-eval held-out split, change-request, bug-fix and refactor families, four models, k = 5"
+win = "eval_ci"
+os_dependent = false
+source = "agent-lang-eval results ledger"
+
+[[vector]]
+id = "silent_wrong"
+name = "Silent-wrong rate"
+metric = "share of trials whose visible tests pass and hidden tests fail"
+unit = "fraction"
+better = "lower"
+workload = "agent-lang-eval held-out split, all families, four models, k = 5"
+win = "eval_ci"
+os_dependent = false
+source = "agent-lang-eval results ledger"
+
+[[vector]]
+id = "agent_turns"
+name = "Agent turns to green"
+metric = "median assistant turns from the task prompt to the first run with all visible tests passing; a trial that never reaches green counts as the full turn budget, so every trial stays in the pairing"
+unit = "turns"
+better = "lower"
+workload = "agent-lang-eval held-out split, all families, four models, k = 5"
+win = "eval_ci"
+os_dependent = false
+source = "agent-lang-eval results ledger"
+
+[[vector]]
+id = "agent_tokens"
+name = "Agent tokens to green"
+metric = "median input plus output tokens from the task prompt to the first green run; a trial that never reaches green counts as the full token budget, so every trial stays in the pairing"
+unit = "tokens"
+better = "lower"
+workload = "agent-lang-eval held-out split, all families, four models, k = 5"
+win = "eval_ci"
+os_dependent = false
+source = "agent-lang-eval results ledger"
+
+[[vector]]
+id = "hazard_catch"
+name = "Compile-time bug catching"
+metric = "hazards rejected at compile time, out of the hazard suite"
+unit = "hazards"
+better = "higher"
+workload = "the hazard suite: each hazard is a known bug class with one idiomatic program per language that contains it, written before the Vow version; a hazard counts when the default build or check rejects the program"
+win = "exact"
+os_dependent = false
+source = "hazard suite results"
+
+[[vector]]
+id = "diagnostic_fix"
+name = "Diagnostic quality"
+metric = "share of trials in which an agent, shown only the compiler's output and the failing file, produces an edit that compiles and passes the program's tests in one turn"
+unit = "fraction"
+better = "higher"
+workload = "a frozen set of compile-error programs, at least 40 per language, covering type mismatches, missing cases, wrong arguments, unhandled errors, effect or ownership violations and misspelled names; four models, k = 5"
+win = "eval_ci"
+os_dependent = false
+source = "agent-lang-eval results ledger"
+
+[[vector]]
+id = "fresh_build"
+name = "Fresh build time"
+metric = "wall time of a clean development build and run of the project, caches emptied"
+unit = "seconds"
+better = "lower"
+workload = "the 10k-line benchmark project, ported to each language; vow run, cargo run (debug), go run"
+win = "timed"
+os_dependent = true
+source = "bench/ results"
+
+[[vector]]
+id = "incremental_rebuild"
+name = "One-function rebuild time"
+metric = "wall time to rebuild after changing the body of one function, from save to a runnable binary"
+unit = "milliseconds"
+better = "lower"
+workload = "the 10k-line benchmark project; the same function edited in each language, development builds"
+win = "timed"
+os_dependent = true
+source = "bench/ results"
+
+[[vector]]
+id = "runtime"
+name = "Runtime speed"
+metric = "geometric mean, over the benchmark suite, of each benchmark's median release-build run time; the row is judged on this mean, which must be strictly below both Rust's and Go's under the timed rule, and it also fails if any benchmark's median exceeds 1.10x Rust's median or if Vow does not win that benchmark against Go under the timed rule"
+unit = "seconds"
+better = "lower"
+workload = "the benchmark suite: the four ported prototype benchmarks, string building, JSON parsing, HTTP request handling and a concurrent pipeline"
+win = "timed"
+# For the geometric mean, the timed rule compares the geometric means of
+# per-benchmark medians and their interquartile ranges, computed from the
+# same runs.
+os_dependent = true
+source = "bench/ results"
+
+[[vector]]
+id = "peak_memory"
+name = "Peak memory"
+metric = "geometric mean of peak resident set size across the benchmark suite, release builds"
+unit = "bytes"
+better = "lower"
+workload = "the runtime benchmark suite"
+win = "timed"
+# Staged gate margin: from the group that first measures this vector, the
+# benchmark gate fails when Vow exceeds the Rust or Go figure by more than
+# this fraction. It reaches zero in the final group. The scorecard row itself
+# is always judged without a margin.
+margin_by_group = { pr5 = 0.25, pr6 = 0.20, pr7 = 0.15, pr8 = 0.10, pr9 = 0.05, pr10 = 0.0 }
+os_dependent = true
+source = "bench/ results"
+
+[[vector]]
+id = "binary_size"
+name = "Binary size"
+metric = "geometric mean of the stripped release executable size across the benchmark suite, statically linked as each toolchain does by default"
+unit = "bytes"
+better = "lower"
+workload = "the runtime benchmark suite"
+win = "exact"
+# Staged gate margin: from the group that first measures this vector, the
+# benchmark gate fails when Vow exceeds the Rust or Go figure by more than
+# this fraction. It reaches zero in the final group. The scorecard row itself
+# is always judged without a margin.
+margin_by_group = { pr5 = 0.25, pr6 = 0.20, pr7 = 0.15, pr8 = 0.10, pr9 = 0.05, pr10 = 0.0 }
+os_dependent = true
+source = "bench/ results"
+
+[[vector]]
+id = "startup"
+name = "Startup time"
+metric = "wall time from exec to exit of a release-build program that prints one line"
+unit = "milliseconds"
+better = "lower"
+workload = "hello world, release build, run 100 times per measurement"
+win = "timed"
+# Staged gate margin: from the group that first measures this vector, the
+# benchmark gate fails when Vow exceeds the Rust or Go figure by more than
+# this fraction. It reaches zero in the final group. The scorecard row itself
+# is always judged without a margin.
+margin_by_group = { pr5 = 0.25, pr6 = 0.20, pr7 = 0.15, pr8 = 0.10, pr9 = 0.05, pr10 = 0.0 }
+os_dependent = true
+source = "bench/ results"
+
+[[vector]]
+id = "concurrency_safety"
+name = "Concurrency safety"
+metric = "seeded data races and deadlocks reported by the compiler, or by the language's standard test command in every one of 10 runs, out of the concurrency hazard set"
+unit = "bugs"
+better = "higher"
+workload = "a frozen set of concurrent programs, each with one seeded race or deadlock, written per language before the Vow version; tests run with the language's standard test command and its usual race tooling (cargo test, go test -race, vow test)"
+win = "exact"
+os_dependent = false
+source = "hazard suite results"
+
+[[vector]]
+id = "cross_compile"
+name = "Cross-compile setup steps"
+metric = "commands and installs needed, on a fresh machine with only the toolchain installed, before a release binary for each other OS builds and runs there"
+unit = "steps"
+better = "lower"
+workload = "the cross-build program: a small HTTPS client that fetches a URL over TLS and hashes the body through a linked C library (zlib's crc32), written idiomatically per language; built from each OS for the other two following each toolchain's official documentation, so Go needs cgo and a C cross toolchain and Rust needs a C toolchain per target"
+win = "exact"
+os_dependent = true
+source = "scripted fresh-machine runs in CI"
+
+[[vector]]
+id = "install"
+name = "Install steps"
+metric = "commands and downloads from a clean machine to building and running the cross-build program for the host OS"
+unit = "steps"
+better = "lower"
+workload = "clean CI runner image with no compilers or SDKs added; Vow is installed from its release archive, Rust and Go from their official installers, each following its official instructions; steps that only grant access to the private Vow repository are not counted"
+win = "exact"
+os_dependent = true
+source = "scripted fresh-machine runs in CI"
+
+[[vector]]
+id = "effect_fake"
+name = "Steps to fake an effect in a test"
+metric = "median steps an agent takes to get a passing test of a function that reads a file, the clock and an environment variable under fakes, where a step is one edit to a file or one install; production code may be changed and its edits count"
+unit = "steps"
+better = "lower"
+workload = "a frozen function per language with the same behavior, the idiomatic approach each language's documentation recommends; four models, k = 5"
+win = "eval_ci"
+os_dependent = false
+source = "agent-lang-eval results ledger"

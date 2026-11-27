@@ -1,0 +1,8 @@
+// spec: 2.15, 6.3
+fn double(x) -> Int { // error: E0113
+    x * 2
+}
+
+fn main() uses io {
+    print(double(2))
+}
