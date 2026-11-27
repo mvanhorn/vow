@@ -267,6 +267,9 @@ fn check_fn(
         let want = if unit { None } else { Some(&ret) };
         cx.discard_tail = unit;
         let t = cx.block(&body, want);
+        if let Some(tail) = crate::stmt::block_tail(&body) {
+            cx.star_escape(&tail);
+        }
         let diverged = cx.diverged || cx.is_never(&t);
         if !unit && !diverged {
             let last = body

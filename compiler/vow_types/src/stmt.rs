@@ -71,7 +71,9 @@ impl Infer<'_> {
 
     /// A value computed and dropped by an expression statement (4.12).
     pub fn discarded(&mut self, e: &SyntaxNode, t: &Ty) {
-        let r = self.resolve(t);
+        // A literal's type is still a kinded variable here; it is `Int` or
+        // `Float` all the same (4.1).
+        let r = self.literal_defaults(&self.resolve(t));
         if r.is_unit() || matches!(r, Ty::Error | Ty::Var(_)) || self.is_never(&r) {
             return;
         }
@@ -92,7 +94,7 @@ impl Infer<'_> {
             let s = self.show(&r);
             let d = Diagnostic::error("E0310", self.loc(e.trimmed_span()), format!("this `{s}` value is computed and then dropped"))
                 .label("unused value")
-                .note("an expression statement must have type `()` (4.12); bind the value with `let _ = ...` if dropping it is intended")
+                .note("a literal, variable or operator result dropped as a statement does nothing (4.1); bind the value with `let _ = ...` if dropping it is intended")
                 .fix_edit(Safety::Suggestion, "bind it to `_`", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
             self.err(d);
             return;
@@ -113,7 +115,7 @@ impl Infer<'_> {
             let s = self.show(&r);
             let mut d = Diagnostic::error("E0310", self.loc(e.trimmed_span()), format!("the `{s}` returned by `{name}` is computed and then dropped"))
                 .label("unused value")
-                .note(format!("`{name}` has no effects, so calling it only for its result and dropping the result does nothing (4.12)"));
+                .note(format!("`{name}` has no effects, so calling it only for its result and dropping the result does nothing (4.1)"));
             if e.kind() == METHOD_CALL_EXPR {
                 if let Some(recv) = e.children().next() {
                     let rtext = recv.text().trim().to_string();
@@ -217,7 +219,22 @@ impl Infer<'_> {
         self.pattern_bindings(p, t, &mut binds);
         let depth = self.depth();
         let in_or = p.kind() == OR_PAT || p.descendants().any(|d| d.kind() == OR_PAT);
+        // One pattern binds each name once (5.3).
+        for (i, (name, _, span, _)) in binds.iter().enumerate() {
+            if let Some((_, _, first, _)) = binds[..i].iter().find(|b| b.0 == *name) {
+                let d = Diagnostic::error("E0213", self.loc(*span), format!("`{name}` is bound twice in one pattern"))
+                    .label("bound again here")
+                    .secondary(self.loc(*first), "first bound here")
+                    .note("a pattern binds each name once (5.3); rename one, or use `_` for a part you do not need");
+                self.err(d);
+            }
+        }
+        let mut seen: Vec<String> = Vec::new();
         for (name, ty, span, var) in binds {
+            if seen.contains(&name) {
+                continue;
+            }
+            seen.push(name.clone());
             let shorthand = p.descendants().any(|d| {
                 d.kind() == STRUCT_PAT_FIELD
                     && d.token(COLON).is_none()
@@ -248,6 +265,7 @@ impl Infer<'_> {
     }
 
     fn assign(&mut self, s: &SyntaxNode) {
+        self.contract_mutation(s.trimmed_span(), "assign");
         let es: Vec<SyntaxNode> = exprs(s).collect();
         let (Some(target), Some(value)) = (es.first(), es.get(1)) else {
             for e in &es {
@@ -565,9 +583,11 @@ impl Infer<'_> {
         let discard = std::mem::take(&mut self.discard_tail);
         self.push_scope();
         self.condition(cond);
-        self.discard_tail = discard;
         let then = kids.get(1).cloned();
         let els = kids.get(2).cloned();
+        // Without `else` the block's type is checked against `()` below,
+        // whatever position the `if` is in (4.9).
+        self.discard_tail = discard && els.is_some();
         self.branch_depth += 1;
         let before = self.assigned_in_branch.len();
         let tt = match &then {
@@ -582,7 +602,22 @@ impl Infer<'_> {
             None => {
                 self.branch_depth -= 1;
                 self.diverged = false;
-                let _ = then_div;
+                // Without `else` the block must have type `()` (4.9).
+                let r = self.literal_defaults(&self.resolve(&tt));
+                if !then_div
+                    && !r.is_unit()
+                    && !r.has_unknowns()
+                    && !matches!(r, Ty::Error)
+                    && !self.is_never(&r)
+                {
+                    if let Some(tail) = then.as_ref().and_then(block_tail) {
+                        let s = self.show(&r);
+                        let d = Diagnostic::error("E0301", self.loc(tail.trimmed_span()), format!("this `if` has no `else`, so its block must have type `()`, but it ends with a `{s}`"))
+                            .label(format!("`{s}` value"))
+                            .note("an `if` without `else` has type `()` (4.9); add an `else` branch to produce a value, or end the block with a statement");
+                        self.err(d);
+                    }
+                }
                 Ty::unit()
             }
             Some(e) => {
@@ -1105,4 +1140,15 @@ pub fn call_name(e: &SyntaxNode) -> String {
             .unwrap_or_default(),
         _ => e.text().trim().to_string(),
     }
+}
+
+/// The final expression of a block, when it ends with one.
+pub(crate) fn block_tail(b: &SyntaxNode) -> Option<SyntaxNode> {
+    let last = b
+        .children()
+        .filter(|c| matches!(c.kind(), LET_STMT | ASSIGN_STMT | EXPR_STMT | NESTED_ITEM))
+        .last()?;
+    (last.kind() == EXPR_STMT)
+        .then(|| exprs(&last).next())
+        .flatten()
 }

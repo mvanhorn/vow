@@ -170,6 +170,17 @@ impl Rules<'_> {
                 };
                 self.out.push(d);
             }
+            ItemKind::Const if !is_upper_snake(&it.name) => {
+                let fixed = upper_snake(&it.name);
+                let d = Diagnostic::error(
+                    "E0201",
+                    self.loc(it.name_span),
+                    format!("constant `{}` must be written in upper snake case", it.name),
+                )
+                .label(format!("write `{fixed}`"))
+                .note("constants are written in UPPER_SNAKE_CASE (6.7)");
+                self.out.push(d);
+            }
             _ => {}
         }
         match it.kind {
@@ -181,6 +192,9 @@ impl Rules<'_> {
             ItemKind::Impl => {
                 let methods = impl_def(self.db, self.id).methods.clone();
                 self.duplicate_methods(&methods);
+                if impl_def(self.db, self.id).iface.is_none() {
+                    self.earlier_impls();
+                }
                 self.implementation(&n)
             }
             ItemKind::Interface => {
@@ -610,6 +624,67 @@ impl Rules<'_> {
         }
     }
 
+    /// Checks this impl against the impls before it for the same type: an
+    /// inherent method defined twice (E0216, 6.5) and two implementations of
+    /// one interface that can apply to the same type (E0232, 7.4).
+    fn earlier_impls(&mut self) {
+        let d = impl_def(self.db, self.id);
+        let Ty::Named(head, _) = &d.self_ty else {
+            return;
+        };
+        let idx = crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
+        let bi = b(self.db);
+        for &other in idx.for_head(*head) {
+            if other == self.id {
+                break;
+            }
+            let o = impl_def(self.db, other);
+            if !overlap(&o.self_ty, other, &d.self_ty, self.id) {
+                continue;
+            }
+            let header = Span::new(0, d.self_span.end);
+            let other_header = Span::new(0, o.self_span.end);
+            match (&d.iface, &o.iface) {
+                (None, None) => {
+                    for (name, m) in &d.methods {
+                        let Some((_, first)) = o.methods.iter().find(|(n, _)| n == name) else {
+                            continue;
+                        };
+                        let span = info(self.db, *m)
+                            .map(|i| i.name_span)
+                            .unwrap_or(Span::at(0));
+                        let fspan = info(self.db, *first)
+                            .map(|i| i.name_span)
+                            .unwrap_or(Span::at(0));
+                        let e = Diagnostic::error("E0216", self.loc_of(*m, span), format!("method `{name}` is defined twice"))
+                            .label("second definition")
+                            .secondary(self.loc_of(*first, fspan), "first definition, in another `impl` block")
+                            .note("a type's methods share one namespace across all its `impl` blocks, and Vow has no overloading (6.5); rename one of them");
+                        self.out.push(e);
+                    }
+                }
+                (Some((a, aargs)), Some((b_, bargs)))
+                    if a == b_
+                        && aargs.len() == bargs.len()
+                        && aargs
+                            .iter()
+                            .zip(bargs.iter())
+                            .all(|(x, y)| overlap(y, other, x, self.id)) =>
+                {
+                    let iname = bi.display_name(self.db, *a);
+                    let tname = show(self.db, &bi, &d.self_ty);
+                    let e = Diagnostic::error("E0232", self.loc(header), format!("`{iname}` is already implemented for `{tname}`"))
+                        .label("conflicting implementation")
+                        .secondary(self.loc_of(other, other_header), "an implementation that also applies")
+                        .note("at most one implementation of an interface may apply to any type (7.4); remove one, or make their types disjoint");
+                    self.out.push(e);
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn implementation(&mut self, n: &SyntaxNode) {
         let d = impl_def(self.db, self.id);
         let Some((iface, _)) = d.iface.clone() else {
@@ -643,6 +718,23 @@ impl Rules<'_> {
             .note(why);
             self.out.push(e);
             return;
+        }
+        self.earlier_impls();
+        // Every super-interface must be implemented too (7.3).
+        let env = crate::interfaces::Env {
+            db: self.db,
+            b: &bi,
+            params: &d.generics.params,
+            preds: &d.generics.preds,
+        };
+        for s in with_supers(self.db, iface).into_iter().skip(1) {
+            if env.missing(&d.self_ty, s, 0).is_some() {
+                let sname = bi.display_name(self.db, s);
+                let e = Diagnostic::error("E0307", self.loc(header), format!("`{tname}` implements `{iname}`, which requires `{sname}`, but `{tname}` does not implement `{sname}`"))
+                    .label(format!("needs `impl {sname} for {tname}`"))
+                    .note(format!("`{iname}` extends `{sname}`, so every implementer of `{iname}` must implement `{sname}` as well (7.3)"));
+                self.out.push(e);
+            }
         }
         let idef = interface_def(self.db, iface);
         // Associated types.
@@ -1119,4 +1211,33 @@ fn same_shape(a: &Ty, b: &Ty) -> bool {
         (Ty::Fn(f), Ty::Fn(g)) => f.params.len() == g.params.len() && same_shape(&f.ret, &g.ret),
         _ => a == b,
     }
+}
+
+/// `MAX_RETRIES`, `PI_2`: upper case letters, digits and single underscores.
+fn is_upper_snake(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// `maxRetries` and `max_retries` both become `MAX_RETRIES`.
+fn upper_snake(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && prev_lower {
+            out.push('_');
+        }
+        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        out.push(c.to_ascii_uppercase());
+    }
+    out
+}
+
+/// Whether some type matches both `a` (written with the parameters of impl
+/// `a_id`) and `b` (with those of `b_id`).
+fn overlap(a: &Ty, a_id: ItemId, b: &Ty, b_id: ItemId) -> bool {
+    let wild = b.subst(&|o, _| (o == b_id).then_some(Ty::Error));
+    crate::interfaces::match_ty(a, &wild, a_id, &mut Vec::new())
 }

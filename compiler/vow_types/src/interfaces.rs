@@ -486,6 +486,37 @@ impl Env<'_> {
         }
     }
 
+    /// The interfaces whose implementations for `ty` provide a method
+    /// `name`, when `ty` has no method of that name of its own (4.8).
+    pub fn method_ifaces(&self, ty: &Ty, name: &str) -> Vec<ItemId> {
+        let Ty::Named(head, _) = ty else {
+            return Vec::new();
+        };
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        let mut out = Vec::new();
+        for &imp in idx.for_head(*head) {
+            let d = impl_def(self.db, imp);
+            if !match_ty(&d.self_ty, ty, imp, &mut Vec::new()) {
+                continue;
+            }
+            match &d.iface {
+                None if d.methods.iter().any(|(n, _)| n == name) => return Vec::new(),
+                None => {}
+                Some((iface, _)) => {
+                    if let Some(i) = with_supers(self.db, *iface)
+                        .into_iter()
+                        .find(|i| iface_method(self.db, *i, name).is_some())
+                    {
+                        if !out.contains(&i) {
+                            out.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Methods of the structurally derived interfaces, such as `to_str`.
     fn derived_method(&self, ty: &Ty, name: &str) -> Option<MethodRef> {
         let b = self.b;

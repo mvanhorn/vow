@@ -13,12 +13,24 @@ const FN_HABITS: &[&str] = &["def", "func", "function", "fun"];
 
 pub(crate) fn source_file(p: &mut Parser) {
     p.start_root();
+    let mut after_item = false;
     loop {
         p.eat_separators();
         if p.at(EOF) {
             break;
         }
         p.begin_statement();
+        // Imports come first (11.3).
+        if p.at(IMPORT_KW) {
+            if after_item {
+                let span = p.current_span();
+                p.error("E0110", span, "imports come before other items")
+                    .label("import after an item")
+                    .note("a file starts with its imports, then its other items (11.3); move this import to the top");
+            }
+        } else if item_start(p) {
+            after_item = true;
+        }
         if !item(p) {
             // Not an item: report once and skip to the next line that could
             // start one.

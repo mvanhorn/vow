@@ -158,10 +158,32 @@ impl Infer<'_> {
             OR_PAT => {
                 let alts = sub_patterns(p);
                 let mut first: Option<Vec<String>> = None;
+                let mut first_types: Vec<(String, Ty)> = Vec::new();
                 for a in &alts {
                     self.check_pattern(a, t);
                     let mut names = Vec::new();
-                    self.pattern_bindings(a, &Ty::Error, &mut names);
+                    self.pattern_bindings(a, t, &mut names);
+                    // The same name must have the same type in every
+                    // alternative (5.6).
+                    if first_types.is_empty() {
+                        first_types = names.iter().map(|b| (b.0.clone(), b.1.clone())).collect();
+                    } else if let Some((name, ft, at, span)) = names.iter().find_map(|b| {
+                        let (_, ft) = first_types.iter().find(|(n, _)| *n == b.0)?;
+                        let (ft, at) = (self.resolve(ft), self.resolve(&b.1));
+                        (!ft.has_unknowns()
+                            && !at.has_unknowns()
+                            && !matches!(ft, Ty::Error)
+                            && !matches!(at, Ty::Error)
+                            && ft != at)
+                            .then(|| (b.0.clone(), ft, at, b.2))
+                    }) {
+                        let (fs, as_) = (self.show(&ft), self.show(&at));
+                        let d = Diagnostic::error("E0503", self.loc(span), format!("`{name}` has type `{fs}` in one alternative and `{as_}` in another"))
+                            .label(format!("`{as_}` here"))
+                            .note("each alternative of `|` must bind the same names with the same types, so the arm's body can use them whichever matched (5.6)");
+                        self.err(d);
+                        break;
+                    }
                     let mut ns: Vec<String> = names.into_iter().map(|b| b.0).collect();
                     ns.sort();
                     match &first {
@@ -201,8 +223,26 @@ impl Infer<'_> {
                 }
             }
             RANGE_PAT => {
-                for s in sub_patterns(p) {
-                    self.check_pattern(&s, t);
+                let subs = sub_patterns(p);
+                for s in &subs {
+                    self.check_pattern(s, t);
+                }
+                let bound = |i: usize| {
+                    subs.get(i).and_then(|b| {
+                        let text: String =
+                            b.text().chars().filter(|c| !c.is_whitespace()).collect();
+                        parse_int(&text)
+                    })
+                };
+                let inclusive = p.token(DOT2EQ).is_some();
+                if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
+                    if hi < lo || (!inclusive && hi == lo) {
+                        let op = if inclusive { "..=" } else { ".." };
+                        let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{lo}{op}{hi}` matches no value"))
+                            .label("empty range")
+                            .note("a range pattern must match at least one value (5.2); `a..b` excludes `b` and `a..=b` includes it");
+                        self.err(d);
+                    }
                 }
             }
             UNIT_PAT => {
@@ -336,10 +376,15 @@ impl Infer<'_> {
                         }
                         self.positional(&subs, &fields);
                     }
-                    PatPath::Const(ct, _) => {
+                    PatPath::Const(ct, id) => {
                         if !unknown && !self.unify(&ct, t) {
                             let s = self.show(&ct);
                             self.pattern_mismatch(p, &format!("`{s}`"), &rt);
+                        } else if crate::consts::const_is_nan(self.db, id) {
+                            let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), "this constant is NaN, which cannot be a pattern")
+                                .label("NaN")
+                                .note("float patterns compare with the total order, where NaN equals nothing a program can rely on (5.2); test it with `x.is_nan()` in a guard");
+                            self.err(d);
                         }
                     }
                     PatPath::Struct(s) => {
@@ -656,7 +701,11 @@ impl Infer<'_> {
             let text = p.text().trim().to_string();
             let mut d = Diagnostic::error("E0501", self.loc(p.trimmed_span()), format!("the pattern `{text}` in {where_} might not match: `{}` is not covered", w.join(", ")))
                 .label("refutable pattern")
-                .note("a `let` pattern must match every value; use `let ... else { ... }` or `match` for patterns that can fail (5.6)");
+                .note(if where_ == "a `let`" {
+                    "a `let` pattern must match every value; use `let ... else { ... }` or `match` for patterns that can fail (5.8)".to_string()
+                } else {
+                    format!("the pattern in {where_} must match every value (5.8); take the value whole and `match` on it inside")
+                });
             if where_ == "a `let`" {
                 if let Some(stmt) = self.body_root.clone().and_then(|r| {
                     r.descendants()

@@ -209,6 +209,7 @@ impl Infer<'_> {
                     match exprs(n).next() {
                         Some(e) => {
                             self.check(&e, &ret);
+                            self.star_escape(&e);
                         }
                         None => {
                             self.coerce(&Ty::unit(), &ret, n.trimmed_span());
@@ -527,7 +528,6 @@ impl Infer<'_> {
             && self.find_local("result").is_none()
             && self.contract != Contract::Ensures
             && self.names.lookup("result").is_none()
-            && self.contract != Contract::None
         {
             let d = Diagnostic::error("E0701", self.loc(span), "`result` is only available in an `ensures` clause")
                 .label("not in `ensures`")
@@ -844,6 +844,12 @@ impl Infer<'_> {
             let value = exprs(&f).next();
             match def.fields.iter().find(|x| x.name == fname) {
                 Some(field) => {
+                    if seen.contains(&fname) {
+                        let d = Diagnostic::error("E0210", self.loc(f.trimmed_span()), format!("field `{fname}` is given twice"))
+                            .label("given again here")
+                            .note("a struct literal gives every field exactly once (4.2); remove one of them");
+                        self.err(d);
+                    }
                     seen.push(fname.clone());
                     let ft = sub(&field.ty);
                     match &value {

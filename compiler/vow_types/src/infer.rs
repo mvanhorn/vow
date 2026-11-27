@@ -69,6 +69,9 @@ pub struct ClosureCx {
     /// Locals of enclosing functions it uses.
     pub captures: Vec<(String, Ty)>,
     pub scope_depth: usize,
+    /// `?` operators in the body while its return type was still unknown:
+    /// (span, on a `Result`), checked once the body is done (10.3).
+    pub tries: Vec<(vow_diag::Span, bool)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -222,7 +225,7 @@ impl<'a> Infer<'a> {
     }
 
     /// `t` with unresolved literal variables shown as their default type.
-    fn literal_defaults(&self, t: &Ty) -> Ty {
+    pub fn literal_defaults(&self, t: &Ty) -> Ty {
         match t {
             Ty::Var(v) => match self.kinds[*v as usize] {
                 VarKind::Int => self
@@ -612,6 +615,19 @@ impl<'a> Infer<'a> {
         } else {
             None
         }
+    }
+
+    /// E0406: a contract that assigns or calls with `inout` changes the
+    /// program it checks (9.3). Closures inside the contract may change
+    /// their own locals.
+    pub fn contract_mutation(&mut self, span: Span, what: &str) {
+        if self.contract == Contract::None || !self.closures.is_empty() {
+            return;
+        }
+        let d = Diagnostic::error("E0406", self.loc(span), format!("a contract cannot {what}"))
+            .label("changes state")
+            .note("contracts are checked at run time and must not change what the program does, so they may not assign or call with `inout` (9.3)");
+        self.err(d);
     }
 
     /// Records that the code at `span` performs `need`, as part of calling

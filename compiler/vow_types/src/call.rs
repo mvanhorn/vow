@@ -42,6 +42,9 @@ pub struct Callee {
     pub inst: crate::record::Inst,
 }
 
+/// How a capture of a `uses *` parameter is described (8.4).
+const STAR_PARAM: &str = "a `uses *` parameter";
+
 impl Infer<'_> {
     /// Instantiates the signature of `id`. `m` gives the owner's arguments
     /// and `Self` for a method; `explicit` gives the function's own type
@@ -723,6 +726,12 @@ impl Infer<'_> {
             let shown = c.name.clone();
             self.perform(need, span, &shown);
         }
+        if c.self_inout == Some(true) || c.params.iter().any(|p| p.2) {
+            self.contract_mutation(
+                span,
+                &format!("call `{}`, which changes an `inout` argument", c.name),
+            );
+        }
         self.last_call_discardable =
             c.discardable || c.self_inout == Some(true) || c.params.iter().any(|p| p.2);
         self.last_call_effects = need;
@@ -863,6 +872,9 @@ impl Infer<'_> {
                 self.skip_args(args.as_ref());
                 return Ty::Error;
             }
+            Some(Res::Item(iface, ItemKind::Interface)) => {
+                return self.iface_call(iface, &name, nspan, args.as_ref(), span, want, explicit);
+            }
             _ => {}
         }
         let rt = self.expr(&recv, None);
@@ -910,6 +922,12 @@ impl Infer<'_> {
                     self.skip_args(args.as_ref());
                     return Ty::Error;
                 }
+                let ifaces = self.env().method_ifaces(&r, &name);
+                if ifaces.len() > 1 {
+                    self.ambiguous_method(&r, &name, &ifaces, n, &recv, args.as_ref());
+                    self.skip_args(args.as_ref());
+                    return Ty::Error;
+                }
                 let mut c = self.callee_of(m.item, Some(&m), explicit);
                 // A default interface method on a concrete type runs that
                 // type's implementations of the interface (8.5).
@@ -937,6 +955,124 @@ impl Infer<'_> {
         }
     }
 
+    /// E0222: `v.m()` where two interfaces that `v`'s type implements both
+    /// have a method `m` (4.8).
+    fn ambiguous_method(
+        &mut self,
+        r: &Ty,
+        name: &str,
+        ifaces: &[ItemId],
+        n: &SyntaxNode,
+        recv: &SyntaxNode,
+        args: Option<&SyntaxNode>,
+    ) {
+        let ts = self.show(r);
+        let names: Vec<String> = ifaces
+            .iter()
+            .map(|i| self.b.display_name(self.db, *i))
+            .collect();
+        let list = names
+            .iter()
+            .map(|x| format!("`{x}`"))
+            .collect::<Vec<_>>()
+            .join(" and ");
+        let rtext = recv.text().trim().to_string();
+        let rest = args
+            .map(|a| {
+                let t = a.text().trim().to_string();
+                t.strip_prefix('(')
+                    .and_then(|x| x.strip_suffix(')'))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let call_args = if rest.is_empty() {
+            rtext.clone()
+        } else {
+            format!("{rtext}, {rest}")
+        };
+        let mut d = Diagnostic::error("E0222", self.loc(n.trimmed_span()), format!("`{ts}` has a method `{name}` from both {list}"))
+            .label("ambiguous method")
+            .note("when two interfaces a type implements both have the method, the call names the interface (4.8)");
+        for iname in &names {
+            d = d.fix_edit(
+                Safety::Suggestion,
+                format!("call `{iname}.{name}`"),
+                self.loc(n.trimmed_span()),
+                format!("{iname}.{name}({call_args})"),
+            );
+        }
+        self.err(d);
+    }
+
+    /// `Interface.m(value, ...)`: the method `m` of `Interface` on the type of
+    /// the first argument (4.8).
+    #[allow(clippy::too_many_arguments)]
+    fn iface_call(
+        &mut self,
+        iface: ItemId,
+        name: &str,
+        nspan: Span,
+        args: Option<&SyntaxNode>,
+        span: Span,
+        want: Option<&Ty>,
+        explicit: Option<Vec<Ty>>,
+    ) -> Ty {
+        let iname = self.b.display_name(self.db, iface);
+        let found = with_supers(self.db, iface)
+            .into_iter()
+            .find_map(|i| crate::interfaces::iface_method(self.db, i, name).map(|m| (i, m)));
+        let Some((owner, item)) = found else {
+            let d = Diagnostic::error(
+                "E0316",
+                self.loc(nspan),
+                format!("interface `{iname}` has no method `{name}`"),
+            )
+            .label("unknown method");
+            self.err(d);
+            self.skip_args(args);
+            return Ty::Error;
+        };
+        let Some(inout) = fn_sig(self.db, item).sig.self_param else {
+            let d = Diagnostic::error("E0231", self.loc(nspan), format!("`{iname}.{name}` has no `self` parameter, so call it on a type that implements `{iname}`"))
+                .label("needs a type")
+                .note("an interface function without `self` is called through an implementing type, such as `T.{name}(...)` (7.3)");
+            self.err(d);
+            self.skip_args(args);
+            return Ty::Error;
+        };
+        let self_ty = self.fresh();
+        let owner_args = (0..crate::lower::generic_count(self.db, owner))
+            .map(|_| self.fresh())
+            .collect();
+        let m = MethodRef {
+            item,
+            owner,
+            owner_args,
+            self_ty: self_ty.clone(),
+        };
+        let mut c = self.callee_of(item, Some(&m), explicit);
+        c.params.insert(0, ("self".into(), self_ty.clone(), inout));
+        c.self_inout = None;
+        c.name = format!("{iname}.{name}");
+        let t = self.call(c, args, span, None, want);
+        let st = self.resolve(&self_ty);
+        if !st.has_unknowns() && !st.has_error() {
+            if self.env().missing(&st, iface, 0).is_some() {
+                let ts = self.show(&st);
+                let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{iname}`"))
+                    .label(format!("`{iname}.{name}` needs a `{iname}`"))
+                    .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
+                self.err(d);
+            } else {
+                let need = self.instance_effects(&st, owner, 0);
+                self.perform(need, span, &format!("{iname}.{name}"));
+            }
+        }
+        t
+    }
+
     /// `s.spawn(f)`: `f` and everything it captures must be sendable, and
     /// so must the task's result (13.2, 13.3, 13.8).
     fn check_spawn(&mut self, args: Option<&SyntaxNode>, task: &Ty) {
@@ -955,6 +1091,13 @@ impl Infer<'_> {
             _ => None,
         };
         if let Some((name, ts)) = bad {
+            if ts.ends_with(STAR_PARAM) {
+                let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
+                    .label(format!("captures `{name}`"))
+                    .note("a `uses *` parameter may only be called or passed on during the call (8.4); another task could run it after the call returns");
+                self.err(d);
+                return;
+            }
             let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
                 .label(format!("captures `{name}`"))
                 .note("values that hold foreign resources or a task scope stay in the task that made them (13.8); pass the data the task needs instead");
@@ -971,6 +1114,29 @@ impl Infer<'_> {
                         .note("a task's result is copied or moved to the task that joins it, so it must be sendable (13.3)");
                     self.err(d);
                 }
+            }
+        }
+    }
+
+    /// E0407: a returned closure that captures a `uses *` parameter would
+    /// outlive the call (8.4).
+    pub fn star_escape(&mut self, e: &SyntaxNode) {
+        let bad = match e.kind() {
+            CLOSURE_EXPR => {
+                let caps = self.last_captures.clone();
+                self.unsendable_capture(&caps)
+            }
+            PATH_EXPR => self
+                .find_local(e.text().trim())
+                .and_then(|at| self.local(at).unsendable.clone()),
+            _ => None,
+        };
+        if let Some((name, why)) = bad {
+            if why.ends_with(STAR_PARAM) {
+                let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {why}, which cannot outlive the call"))
+                    .label("escapes the call")
+                    .note("a `uses *` parameter may only be called or passed on during the call (8.4); give the parameter a function type with explicit effects to return a closure over it");
+                self.err(d);
             }
         }
     }
@@ -992,6 +1158,9 @@ impl Infer<'_> {
     /// counts (3.8).
     pub fn unsendable_capture(&self, caps: &[(String, Ty)]) -> Option<(String, String)> {
         for (name, t) in caps {
+            if self.find_local(name).is_some_and(|at| self.local(at).star) {
+                return Some((name.clone(), STAR_PARAM.to_string()));
+            }
             if self.is_unsendable(t) {
                 let ts = self.show(&self.resolve(t));
                 return Some((name.clone(), format!("a `{ts}`")));
@@ -1468,7 +1637,8 @@ impl Infer<'_> {
             return Ty::Error;
         };
         let bt = self.expr(base, None);
-        let r = self.resolve(&bt);
+        // An integer literal's variable is an `Int` all the same (4.7).
+        let r = self.literal_defaults(&self.resolve(&bt));
         match &r {
             Ty::Named(h, a) if Some(*h) == self.b.list => {
                 let it = self.int_ty();
@@ -1580,6 +1750,11 @@ impl Infer<'_> {
             self.head_is(&r, self.b.result),
             self.head_is(&r, self.b.option),
         );
+        if (is_res || is_opt) && matches!(ret, Ty::Var(_)) {
+            if let Some(cx) = self.closures.last_mut() {
+                cx.tries.push((qspan, is_res));
+            }
+        }
         if !is_res && !is_opt {
             if !matches!(r, Ty::Error | Ty::Var(_)) {
                 let s = self.show(&r);
@@ -1624,7 +1799,7 @@ impl Infer<'_> {
                 if !ok {
                     let a = self.show(&e1);
                     let b2 = self.show(&e2);
-                    let d = Diagnostic::error("E0301", self.loc(qspan), format!("`?` cannot convert the error `{a}` into `{b2}`"))
+                    let d = Diagnostic::error("E0309", self.loc(qspan), format!("`?` cannot convert the error `{a}` into `{b2}`"))
                         .label(format!("error is `{a}`"))
                         .note(format!("implement `From[{a}]` for `{b2}`, or convert it with `.map_err(...)` (10.3)"));
                     self.err(d);
@@ -1750,9 +1925,9 @@ impl Infer<'_> {
                 if !self.unify(&lt, &rt) {
                     let a = self.show(&lt);
                     let b = self.show(&rt);
-                    let d = Diagnostic::error("E0301", self.loc(span), format!("cannot compare `{a}` with `{b}`"))
+                    let d = Diagnostic::error("E0304", self.loc(span), format!("cannot compare `{a}` with `{b}`"))
                         .label("different types")
-                        .note("both sides of a comparison must have the same type; numbers never convert implicitly (2.2)");
+                        .note("both sides of a comparison must have the same type; numbers never convert implicitly (4.5)");
                     self.err(d);
                     return self.bool_ty();
                 }
@@ -1913,6 +2088,7 @@ impl Infer<'_> {
             ret: ret.clone(),
             captures: Vec::new(),
             scope_depth: self.scopes.len(),
+            tries: Vec::new(),
         });
         self.push_scope();
         let mut ptys = Vec::new();
@@ -1932,10 +2108,29 @@ impl Infer<'_> {
                 }
                 (Some(a), None) => a,
                 (None, Some(w)) => w,
-                (None, None) => self.fresh(),
+                (None, None) => {
+                    // Nothing supplies the type, and a later use does not
+                    // count (6.6).
+                    if want.is_none() {
+                        let pname = p.text().trim().to_string();
+                        let d = Diagnostic::error("E0308", self.loc(p.trimmed_span()), format!("the type of closure parameter `{pname}` cannot be inferred"))
+                            .label("needs a type")
+                            .note("a closure parameter's type comes from the type the closure is expected to have; with none, write it: `fn(x: Int) => ...` (6.6)");
+                        self.err(d);
+                        Ty::Error
+                    } else {
+                        self.fresh()
+                    }
+                }
             };
             let inout = p.token(INOUT_KW).is_some();
             if let Some(pat) = p.children().find(|c| crate::pats::is_pattern(c.kind())) {
+                if !matches!(pat.kind(), BIND_PAT | WILDCARD_PAT) {
+                    // A closure parameter, like a function's, must match
+                    // every argument (5.8).
+                    self.check_pattern(&pat, &t);
+                    self.irrefutable(&pat, &t, "a closure parameter");
+                }
                 self.bind_pattern(&pat, &t, false, true);
                 if inout {
                     if let Some(name) = ident(&pat) {
@@ -1989,6 +2184,27 @@ impl Infer<'_> {
         self.loops = saved_loops;
         self.pop_scope();
         let cx = self.closures.pop().unwrap();
+        // `?` returns from the closure, so the closure must return a
+        // `Result` or an option (10.3).
+        let rr = self.literal_defaults(&self.resolve(&ret));
+        if !matches!(rr, Ty::Var(_) | Ty::Error) {
+            for (qspan, is_res) in &cx.tries {
+                let head = if *is_res {
+                    self.b.result
+                } else {
+                    self.b.option
+                };
+                if !self.head_is(&rr, head) {
+                    let rs = self.show(&rr);
+                    let what = if *is_res { "a `Result`" } else { "an option" };
+                    let d = Diagnostic::error("E0309", self.loc(*qspan), format!("`?` returns early with {what} from the closure, but the closure returns `{rs}`"))
+                        .label("returns from the closure, not the function")
+                        .note("`?` inside a closure returns from the closure (10.3); handle the error inside it, or make the closure return a `Result`");
+                    self.err(d);
+                    break;
+                }
+            }
+        }
         // Captures also count as captures of an enclosing closure.
         if !self.closures.is_empty() {
             let outer_depth = self.depth();
