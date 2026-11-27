@@ -135,3 +135,71 @@ Run-time checks the specification requires (integer overflow 4.4, bounds 4.7, co
 
 Note: these bounds are what the release-runtime benchmarks hold Vow to against Rust and Go. A program the guarantees cover that is slower than its Rust equivalent is a compiler bug, not a language cost.
 
+
+## 3.12 Reference-count cell layout
+
+This section fixes the binary layout and runtime interface of the reference implementation's heap cells (3.10), so that generated code and the runtime platform layer can be built separately. Programs cannot observe it, and another conforming implementation may choose differently. All supported targets are 64-bit.
+
+A cell is a 16-byte header followed by its payload. A pointer to a cell points at the header; the payload starts 16 bytes after it and is 16-byte aligned.
+
+| Offset | Size | Field | Meaning |
+| --- | --- | --- | --- |
+| 0 | 4 | `rc` | signed 32-bit reference count, described below |
+| 4 | 4 | `size` | payload size in bytes, used to free the cell |
+| 8 | 8 | `type` | pointer to the cell's type descriptor |
+
+The sign of `rc` carries the shared flag, so no separate flag word exists:
+
+- `rc > 0`: the cell is local. Only the task that owns it can reach it, and counts change with ordinary loads and stores. The count is `rc`.
+- `rc < 0`: the cell is shared (3.10, 13.8). Counts change with atomic operations, and the count is `-rc`.
+- `rc == 0`: the cell is immortal. Counting operations do nothing, it is never freed, and it is never unique. Cells in static data, such as string literals, are immortal.
+
+A cell becomes shared only by `vow_rt_mark_shared` and never becomes local again.
+
+Overflow: when an increment would take the count past 2,147,483,647, the cell becomes immortal (`rc = 0`) instead. It is then never freed, so the result is a leak, never a use after free.
+
+Memory ordering for shared cells: an increment is a relaxed atomic add, and a decrement is a release atomic subtract. The decrement that reaches zero is followed by an acquire fence before the cell is dropped. The uniqueness test is an acquire load.
+
+The type descriptor gives the runtime what it needs to release or share a cell without knowing its Vow type:
+
+```c
+typedef struct VowCell VowCell;
+
+typedef struct VowCellType {
+    /* Calls visit once for each cell pointer held in the payload. */
+    void (*children)(void *payload, void (*visit)(VowCell *child));
+    /* Releases resources the payload owns that are not cells, such as a
+       handle's release function (3.9); NULL when there are none. */
+    void (*finalize)(void *payload);
+} VowCellType;
+```
+
+The runtime platform layer exports these functions with the C calling convention of each target:
+
+```c
+/* A new local cell with rc = 1 and an uninitialized payload of `size` bytes.
+   Never returns NULL: running out of memory panics with `out of memory` (10.4). */
+VowCell *vow_rt_alloc(const VowCellType *type, uint32_t size);
+
+/* Adds one to the count. */
+void vow_rt_dup(VowCell *cell);
+
+/* Subtracts one from the count. At zero it calls finalize, drops every child
+   reported by children, and frees the cell. */
+void vow_rt_drop(VowCell *cell);
+
+/* True when the count is exactly one, so the caller may write the payload or
+   reuse the cell in place. False for immortal cells. */
+bool vow_rt_is_unique(const VowCell *cell);
+
+/* Marks the cell and every cell reachable from it shared. Called on a value
+   before it crosses to another task, while the sending task is its only owner.
+   Cells already shared or immortal, and everything below them, are skipped. */
+void vow_rt_mark_shared(VowCell *cell);
+
+/* Frees a cell's memory without touching its count, payload or children.
+   Used after code specialized for the cell's type has dropped the children. */
+void vow_rt_free(VowCell *cell);
+```
+
+Generated code may inline the local and immortal cases of `dup`, `drop` and `is_unique` and call the runtime only for shared cells and for frees. Both paths must behave as described here.
