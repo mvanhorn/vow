@@ -816,6 +816,8 @@ Waits on: PR10 (needed before this group can start: the eval measures the releas
 | Guide | guide examples run; token budget under 12,000 | from PR10 |
 | Clean install | clean-VM jobs from U29 | PR10 onward |
 | Eval smoke | `harness/run.py --suite smoke --lang vow` shows no drop against the last merged score; a drop means a Fisher exact test at p < 0.05 on pass counts at the same trial count | every Vow PR from PR5 |
+| Parity and scorecard audit | after each PR group merges, a Codex session that did not build that group picks claimed `PARITY.md` rows and scorecard wins at random, writes its own Vow program or measurement for each, and records pass or fail in the ledger; a failed claim reverts the row to unproven | every Vow PR group from PR3 |
+| Status reports | every progress report states counts, not adjectives: conformance tests passing out of total, `PARITY.md` rows proven out of total, scorecard vectors won out of total | every report |
 | Eval audits | the user's eval tool pre-audit before each scored run and post-audit after | PR1, PR11 and every full run |
 
 ---
