@@ -1,6 +1,6 @@
 //! The `vow` command.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -217,7 +217,8 @@ fn apply_round(
     write: &mut BTreeMap<String, String>,
 ) -> usize {
     let mut by_file: BTreeMap<String, Vec<(vow_diag::Span, String)>> = BTreeMap::new();
-    let mut applied = 0;
+    // The files each accepted fix edits.
+    let mut accepted: Vec<BTreeSet<String>> = Vec::new();
     for (_, f) in fixes {
         // A fix is applied whole or not at all.
         let mut ok = true;
@@ -241,19 +242,48 @@ fn apply_round(
                 .or_default()
                 .push((e.loc.span, e.text.clone()));
         }
-        applied += 1;
+        accepted.push(f.edits.iter().map(|e| e.loc.file.clone()).collect());
     }
+    let mut out = BTreeMap::new();
+    let mut failed = BTreeSet::new();
     for (file, edits) in by_file {
-        let Some((text, _)) = sources.get(&file) else {
-            continue;
-        };
-        let refs: Vec<(vow_diag::Span, &str)> =
-            edits.iter().map(|(s, t)| (*s, t.as_str())).collect();
-        if let Ok(new) = vow_diag::fix::apply(text, &refs) {
-            write.insert(file, new);
+        let new = sources.get(&file).and_then(|(text, _)| {
+            let refs: Vec<(vow_diag::Span, &str)> =
+                edits.iter().map(|(s, t)| (*s, t.as_str())).collect();
+            vow_diag::fix::apply(text, &refs).ok()
+        });
+        match new {
+            Some(new) => {
+                out.insert(file, new);
+            }
+            None => {
+                failed.insert(file);
+            }
         }
     }
-    applied
+    // A fix is applied whole or not at all: a file that could not take its
+    // edits drops every fix that touched it, and with them their other files.
+    loop {
+        let spread: BTreeSet<String> = accepted
+            .iter()
+            .filter(|files| !files.is_disjoint(&failed))
+            .flatten()
+            .cloned()
+            .collect();
+        if spread.is_subset(&failed) {
+            break;
+        }
+        failed.extend(spread);
+    }
+    for f in &failed {
+        out.remove(f);
+        eprintln!("warning: could not apply the fixes to {f}");
+    }
+    write.extend(out);
+    accepted
+        .iter()
+        .filter(|files| files.is_disjoint(&failed))
+        .count()
 }
 
 fn fix(o: Opts) -> ExitCode {

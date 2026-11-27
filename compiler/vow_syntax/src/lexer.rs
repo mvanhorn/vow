@@ -254,10 +254,19 @@ impl<'a> Lexer<'a> {
         if converted.is_empty() {
             converted.push_str("//");
         }
-        self.error("E0110", span, "Vow has no block comments")
+        // Code after the comment on its last line would end up inside a
+        // `//` comment, so only a comment that ends its line is converted.
+        let rest = &self.text[self.pos..];
+        let rest = &rest[..rest.find('\n').unwrap_or(rest.len())];
+        let d = self
+            .error("E0110", span, "Vow has no block comments")
             .label("block comment")
-            .note("comments start with `//` and run to the end of the line")
-            .fix_edit(Safety::Safe, "convert to line comments", span, converted);
+            .note("comments start with `//` and run to the end of the line");
+        if rest.trim().is_empty() {
+            d.fix_edit(Safety::Safe, "convert to line comments", span, converted);
+        } else {
+            d.note("code follows the comment on this line; move the comment to its own line as `//` comments");
+        }
     }
 
     fn is_multiline_open(&self) -> bool {

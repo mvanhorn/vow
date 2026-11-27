@@ -332,11 +332,17 @@ impl Loader<'_> {
             if EFFECTS.contains(&e) {
                 out.push(e.to_string());
             } else {
-                let needle = format!("\"{e}\"");
-                let span = text
-                    .find(&needle)
-                    .map(|i| Span::new(i as u32, (i + needle.len()) as u32))
-                    .unwrap_or(Span::at(0));
+                // The string as written, in either TOML quote style, after
+                // the `[effects]` table header when there is one.
+                let from = text.find("[effects]").unwrap_or(0);
+                let found = ['"', '\''].into_iter().find_map(|q| {
+                    let needle = format!("{q}{e}{q}");
+                    text[from..].find(&needle).map(|i| {
+                        let i = from + i;
+                        (q, Span::new(i as u32, (i + needle.len()) as u32))
+                    })
+                });
+                let span = found.map_or(Span::at(0), |(_, s)| s);
                 let close = close_matches(e, EFFECTS);
                 let mut d = Diagnostic::error(
                     "E0802",
@@ -345,12 +351,12 @@ impl Loader<'_> {
                 )
                 .label("not an effect")
                 .note(format!("the effects are {}", EFFECTS.join(", ")));
-                if let Some(c) = close.first() {
+                if let (Some(c), Some((q, _))) = (close.first(), found) {
                     d = d.fix_edit(
                         Safety::Safe,
                         format!("write `{c}`"),
                         Loc::abs(manifest, span),
-                        format!("\"{c}\""),
+                        format!("{q}{c}{q}"),
                     );
                 }
                 self.diagnostics.push(d);

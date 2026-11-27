@@ -1396,7 +1396,7 @@ pub fn not_object_safe(db: &dyn Db, iface: ItemId) -> Option<String> {
                 });
                 found
             };
-            if sig.star || sig.star_params().first().is_some() {
+            if sig.star || !sig.star_params().is_empty() {
                 return Some(format!("its method `{name}` declares `uses *`"));
             }
             if sig.self_param.is_none() {

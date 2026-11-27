@@ -250,8 +250,17 @@ fn safe_fixes_introduce_no_new_errors() {
                 });
         let name = f.file_name().unwrap().to_string_lossy().to_string();
         let after_path = scratch(&name, &new_text);
-        let after = error_codes(&after_path);
-        let new: Vec<&String> = after.iter().filter(|c| !before.contains_key(*c)).collect();
+        let mut after: BTreeMap<String, usize> = BTreeMap::new();
+        for c in error_codes(&after_path) {
+            *after.entry(c).or_default() += 1;
+        }
+        // A safe fix may remove errors but never add one, not even another
+        // instance of a code the program already had.
+        let new: Vec<(&String, usize)> = after
+            .iter()
+            .filter(|(c, n)| **n > before.get(*c).copied().unwrap_or(0))
+            .map(|(c, n)| (c, *n))
+            .collect();
         if !new.is_empty() {
             failures.push(format!(
                 "{}: safe fixes introduced {new:?}\n{new_text}",

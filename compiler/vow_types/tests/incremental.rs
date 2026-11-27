@@ -40,7 +40,7 @@ fn item(db: &Database, f: SourceFile, name: &str) -> ItemId {
 
 fn ran(log: &[String], query: &str, id: ItemId) -> bool {
     let key = format!("{query}({:?})", id.as_id());
-    log.iter().any(|l| *l == key)
+    log.contains(&key)
 }
 
 const PROGRAM: &str = "fn helper(n: Int) -> Int {\n    n + 1\n}\n\nfn other() -> Int {\n    2\n}\n\nfn main() uses io {\n    print(helper(1))\n    print(other())\n}\n";

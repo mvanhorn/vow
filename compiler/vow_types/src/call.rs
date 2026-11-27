@@ -794,7 +794,6 @@ impl Infer<'_> {
                     return Ty::Error;
                 }
                 let c = self.callee_of(m.item, Some(&m), explicit);
-                let c = self.special_methods(c, &r, &name);
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 if name == "spawn" && self.is_std_item(m.item) {
                     self.check_spawn(args.as_ref());
@@ -814,11 +813,6 @@ impl Infer<'_> {
                 Ty::Error
             }
         }
-    }
-
-    /// Adjustments the declarations cannot express.
-    fn special_methods(&mut self, c: Callee, _recv: &Ty, _name: &str) -> Callee {
-        c
     }
 
     /// `s.spawn(f)`: everything `f` captures must be sendable (13.4).
@@ -1617,9 +1611,7 @@ impl Infer<'_> {
                     let bits = matches!(op.kind(), AMP | PIPE | CARET | SHL | SHR);
                     let ok = if bits {
                         int
-                    } else if int || float {
-                        true
-                    } else if op.kind() == PLUS && Some(*h) == self.b.str_ {
+                    } else if int || float || (op.kind() == PLUS && Some(*h) == self.b.str_) {
                         true
                     } else {
                         let iface = match op.kind() {

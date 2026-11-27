@@ -168,3 +168,90 @@ fn a_bare_file_name_is_checked_and_fixed_in_place() {
     assert_eq!(code(&run(&["fix", "bare.vow"])), 0);
     assert!(std::fs::read_to_string(&p).unwrap().contains("var x = 1"));
 }
+
+/// Runs `vow fix` then `vow check` on a file and returns the fixed text.
+fn fix_then_check(name: &str, text: &str) -> String {
+    let p = file(name, text);
+    let o = vow(&["fix", p.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let fixed = std::fs::read_to_string(&p).unwrap();
+    let o = vow(&["check", p.to_str().unwrap()]);
+    assert_eq!(
+        code(&o),
+        0,
+        "fixed program still has errors:\n{fixed}\n{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    fixed
+}
+
+#[test]
+fn a_block_comment_with_code_after_it_keeps_the_code() {
+    let p = file(
+        "inline_comment.vow",
+        "fn main() uses io {\n    let x = /* note */ 5\n    print(x)\n}\n",
+    );
+    let before = std::fs::read_to_string(&p).unwrap();
+    vow(&["fix", p.to_str().unwrap()]);
+    let after = std::fs::read_to_string(&p).unwrap();
+    assert!(
+        after.contains("5"),
+        "the initializer was commented out:\n{after}"
+    );
+    assert_eq!(after, before, "no safe fix applies here:\n{after}");
+}
+
+#[test]
+fn a_block_comment_on_its_own_line_is_converted() {
+    let fixed = fix_then_check(
+        "own_line_comment.vow",
+        "fn main() uses io {\n    /* note */\n    print(1)\n}\n",
+    );
+    assert!(fixed.contains("// note"), "{fixed}");
+}
+
+#[test]
+fn the_var_fix_changes_the_innermost_let() {
+    let fixed = fix_then_check(
+        "nested_let.vow",
+        "fn main() uses io {\n    let f = fn() -> Int {\n        let x = 1\n        x = 2\n        x\n    }\n    print(f())\n}\n",
+    );
+    assert!(fixed.contains("let f"), "{fixed}");
+    assert!(fixed.contains("var x"), "{fixed}");
+}
+
+fn package(manifest: &str) -> PathBuf {
+    let main = file("main.vow", OK);
+    let dir = main.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::rename(&main, dir.join("src/main.vow")).unwrap();
+    std::fs::write(dir.join("vow.toml"), manifest).unwrap();
+    dir
+}
+
+const MANIFEST: &str =
+    "[package]\nname = \"demo/app\"\nversion = \"0.1.0\"\nvow = \"1.0\"\n\n[effects]\n";
+
+#[test]
+fn a_misspelled_effect_in_the_manifest_is_fixed_in_either_quote_style() {
+    for (allow, want) in [
+        ("allow = [\"io\", \"netw\"]\n", "\"net\""),
+        ("allow = ['io', 'netw']\n", "'net'"),
+    ] {
+        let dir = package(&format!("{MANIFEST}{allow}"));
+        let d = dir.to_str().unwrap();
+        assert_eq!(code(&vow(&["check", d])), 1, "{allow}");
+        let o = vow(&["fix", d]);
+        assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+        let manifest = std::fs::read_to_string(dir.join("vow.toml")).unwrap();
+        assert!(manifest.starts_with("[package]"), "{manifest}");
+        assert!(manifest.contains(want), "{manifest}");
+        let o = vow(&["check", d]);
+        assert_eq!(
+            code(&o),
+            0,
+            "{manifest}\n{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}

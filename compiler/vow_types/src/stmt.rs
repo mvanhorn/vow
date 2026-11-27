@@ -63,21 +63,10 @@ impl Infer<'_> {
         }
         self.pop_scope();
         self.diverged = diverged;
-        if diverged
-            && !self.is_never(&ty)
-            && stmts
-                .last()
-                .is_none_or(|s| s.kind() != EXPR_STMT || !self.value_used_tail(s))
-        {
+        if diverged && !self.is_never(&ty) {
             return self.never_ty();
         }
         ty
-    }
-
-    /// Whether the last statement produced the value (rather than an
-    /// earlier `return` making the block diverge).
-    fn value_used_tail(&self, _s: &SyntaxNode) -> bool {
-        false
     }
 
     /// A value computed and dropped by an expression statement (4.12).
@@ -421,15 +410,16 @@ impl Infer<'_> {
         d
     }
 
-    /// The `let` keyword of the statement declaring the binding at `span`.
+    /// The `let` keyword of the statement declaring the binding at `span`:
+    /// the innermost `let` around it, since a closure or block in an outer
+    /// `let`'s initializer can hold the real declaration.
     fn let_keyword_at(&self, span: Span) -> Option<Span> {
         let root = self.body_root.clone()?;
-        for s in root.descendants().filter(|n| n.kind() == LET_STMT) {
-            if s.trimmed_span().contains(span.start) {
-                return s.token(LET_KW).map(|t| t.span());
-            }
-        }
-        None
+        let stmt = root
+            .descendants()
+            .filter(|n| n.kind() == LET_STMT && n.trimmed_span().contains(span.start))
+            .last()?;
+        stmt.token(LET_KW).map(|t| t.span())
     }
 
     /// A method with `inout self` called on a value that cannot change.

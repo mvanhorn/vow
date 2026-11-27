@@ -368,9 +368,7 @@ impl Env<'_> {
             _ => {
                 // Opaque standard types are sendable unless they are tied to
                 // one task.
-                if Some(iface) == b.send && Some(head) != b.scope {
-                    None
-                } else if Some(iface) == b.show {
+                if (Some(iface) == b.send && Some(head) != b.scope) || Some(iface) == b.show {
                     None
                 } else {
                     Some(String::new())

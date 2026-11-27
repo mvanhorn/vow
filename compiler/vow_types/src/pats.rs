@@ -644,9 +644,12 @@ impl Infer<'_> {
                 .note("a `let` pattern must match every value; use `let ... else { ... }` or `match` for patterns that can fail (5.6)");
             if where_ == "a `let`" {
                 if let Some(stmt) = self.body_root.clone().and_then(|r| {
-                    r.descendants().find(|s| {
-                        s.kind() == LET_STMT && s.trimmed_span().contains(p.trimmed_span().start)
-                    })
+                    r.descendants()
+                        .filter(|s| {
+                            s.kind() == LET_STMT
+                                && s.trimmed_span().contains(p.trimmed_span().start)
+                        })
+                        .last()
                 }) {
                     let end = stmt.trimmed_span().end;
                     d = d.fix_edit(
@@ -667,14 +670,14 @@ impl Infer<'_> {
         if rt.has_error() || matches!(rt, Ty::Var(_)) {
             return;
         }
-        let mut rows = Vec::new();
+        let mut rows: Vec<Vec<Pat>> = Vec::new();
         for a in arms {
             let Some(p) = a.children().find(|c| is_pattern(c.kind())) else {
                 continue;
             };
             let row = vec![self.lower_pat(&p, &rt)];
             // W0004: an arm whose values earlier arms already match (5.9).
-            let expanded: Vec<Vec<Pat>> = rows.iter().flat_map(expand_or).collect();
+            let expanded: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand_or(r)).collect();
             if !self.useful(&expanded, &row, std::slice::from_ref(&rt), 0) {
                 let d = Diagnostic::error("W0004", self.loc(p.trimmed_span()), "this arm can never match")
                     .label("unreachable arm")
@@ -973,7 +976,7 @@ impl Infer<'_> {
     /// A value not matched by any row, as text per column, or `None` if the
     /// rows cover everything.
     pub fn useful_witness(&self, rows: &[Vec<Pat>], tys: &[Ty]) -> Option<Vec<String>> {
-        let rows: Vec<Vec<Pat>> = rows.iter().flat_map(expand_or).collect();
+        let rows: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand_or(r)).collect();
         self.witness(&rows, tys, 0)
     }
 
@@ -1189,7 +1192,7 @@ impl Infer<'_> {
     }
 }
 
-fn expand_or(row: &Vec<Pat>) -> Vec<Vec<Pat>> {
+fn expand_or(row: &[Pat]) -> Vec<Vec<Pat>> {
     match row.first() {
         Some(Pat::Or(alts)) => alts
             .iter()
@@ -1199,7 +1202,7 @@ fn expand_or(row: &Vec<Pat>) -> Vec<Vec<Pat>> {
                 expand_or(&r)
             })
             .collect(),
-        _ => vec![row.clone()],
+        _ => vec![row.to_vec()],
     }
 }
 
