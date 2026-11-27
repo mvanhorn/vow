@@ -1,0 +1,1085 @@
+//! Blocks, statements, control flow and mutation.
+
+use vow_diag::{Diagnostic, Safety, Span};
+use vow_hir::items::ItemKind;
+use vow_syntax::{SyntaxKind::*, SyntaxNode};
+
+use crate::expr::Res;
+use crate::infer::{exprs, ident, Infer, Local, LoopCx};
+use crate::ty::Ty;
+
+impl Infer<'_> {
+    /// A block's value is its last expression statement.
+    pub fn block(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let discard = std::mem::take(&mut self.discard_tail);
+        self.push_scope();
+        let stmts: Vec<SyntaxNode> = n
+            .children()
+            .filter(|c| matches!(c.kind(), LET_STMT | ASSIGN_STMT | EXPR_STMT | NESTED_ITEM))
+            .collect();
+        let mut ty = Ty::unit();
+        let last = stmts.len().saturating_sub(1);
+        let mut diverged = false;
+        let mut warned = false;
+        for (i, s) in stmts.iter().enumerate() {
+            // W0003: statements after one that never finishes (4.14).
+            if diverged && !warned {
+                warned = true;
+                let end = stmts
+                    .last()
+                    .map(|l| l.trimmed_span().end)
+                    .unwrap_or(s.trimmed_span().end);
+                let d = Diagnostic::error("W0003", self.loc(Span::new(s.trimmed_span().start, end)), "this code can never run")
+                    .label("unreachable")
+                    .secondary(self.loc(stmts[i - 1].trimmed_span()), "the block never gets past this")
+                    .note("the statement before it returns, breaks, continues or panics on every path (4.14); remove the unreachable code or move it before that statement");
+                self.err(d);
+            }
+            self.diverged = false;
+            match s.kind() {
+                LET_STMT => self.let_stmt(s),
+                ASSIGN_STMT => self.assign(s),
+                EXPR_STMT => {
+                    let Some(e) = exprs(s).next() else { continue };
+                    if i == last && discard {
+                        self.discard_tail = matches!(e.kind(), IF_EXPR | MATCH_EXPR | BLOCK);
+                        let t = self.expr(&e, None);
+                        self.discard_tail = false;
+                        self.discarded(&e, &t);
+                        ty = Ty::unit();
+                    } else if i == last {
+                        ty = self.expr(&e, want);
+                    } else {
+                        let t = self.expr(&e, None);
+                        self.discarded(&e, &t);
+                    }
+                }
+                _ => {}
+            }
+            diverged |= self.diverged;
+        }
+        if stmts.last().is_none_or(|s| s.kind() != EXPR_STMT) {
+            ty = Ty::unit();
+        }
+        self.pop_scope();
+        self.diverged = diverged;
+        if diverged
+            && !self.is_never(&ty)
+            && stmts
+                .last()
+                .is_none_or(|s| s.kind() != EXPR_STMT || !self.value_used_tail(s))
+        {
+            return self.never_ty();
+        }
+        ty
+    }
+
+    /// Whether the last statement produced the value (rather than an
+    /// earlier `return` making the block diverge).
+    fn value_used_tail(&self, _s: &SyntaxNode) -> bool {
+        false
+    }
+
+    /// A value computed and dropped by an expression statement (4.12).
+    pub fn discarded(&mut self, e: &SyntaxNode, t: &Ty) {
+        let r = self.resolve(t);
+        if r.is_unit() || matches!(r, Ty::Error | Ty::Var(_)) || self.is_never(&r) {
+            return;
+        }
+        if !matches!(e.kind(), CALL_EXPR | METHOD_CALL_EXPR) {
+            if matches!(
+                e.kind(),
+                IF_EXPR
+                    | MATCH_EXPR
+                    | BLOCK
+                    | LOOP_EXPR
+                    | WHILE_EXPR
+                    | FOR_EXPR
+                    | SELECT_EXPR
+                    | ASSIGN_STMT
+            ) {
+                return;
+            }
+            let s = self.show(&r);
+            let d = Diagnostic::error("E0310", self.loc(e.trimmed_span()), format!("this `{s}` value is computed and then dropped"))
+                .label("unused value")
+                .note("an expression statement must have type `()` (4.12); bind the value with `let _ = ...` if dropping it is intended")
+                .fix_edit(Safety::Suggestion, "bind it to `_`", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
+            self.err(d);
+            return;
+        }
+        if self.last_call_discardable {
+            return;
+        }
+        let name = call_name(e);
+        if self.head_is(&r, self.b.result) {
+            let d = Diagnostic::error("E0306", self.loc(e.trimmed_span()), format!("the `Result` of `{name}` is ignored"))
+                .label("may have failed")
+                .note("a failed call is not noticed unless its `Result` is used (10.2); propagate it with `?`, handle it with `match`, or drop it explicitly with `let _ = ...`")
+                .fix_edit(Safety::Suggestion, "drop it explicitly", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
+            self.err(d);
+            return;
+        }
+        if self.last_call_effects.is_empty() {
+            let s = self.show(&r);
+            let mut d = Diagnostic::error("E0310", self.loc(e.trimmed_span()), format!("the `{s}` returned by `{name}` is computed and then dropped"))
+                .label("unused value")
+                .note(format!("`{name}` has no effects, so calling it only for its result and dropping the result does nothing (4.12)"));
+            if e.kind() == METHOD_CALL_EXPR {
+                if let Some(recv) = e.children().next() {
+                    let rtext = recv.text().trim().to_string();
+                    if name == "sorted" || name == "reversed" {
+                        let m = if name == "sorted" { "sort" } else { "reverse" };
+                        d = d.note(format!(
+                            "to change `{rtext}` in place, call `{rtext}.{m}()` on a `var`"
+                        ));
+                    }
+                }
+            }
+            d = d.fix_edit(
+                Safety::Suggestion,
+                "bind it to `_`",
+                self.loc(Span::at(e.trimmed_span().start)),
+                "let _ = ",
+            );
+            self.err(d);
+        }
+    }
+
+    fn let_stmt(&mut self, s: &SyntaxNode) {
+        let mutable = s.token(VAR_KW).is_some();
+        let pat = s.children().find(|c| crate::pats::is_pattern(c.kind()));
+        let ann_node = s.children().find(|c| crate::lower::is_type_node(c.kind()));
+        let ann = ann_node.as_ref().map(|t| self.lower.ty(t));
+        self.flush_lower();
+        let value = exprs(s).next();
+        let let_else = s.child(LET_ELSE);
+        let t = match (&ann, &value) {
+            (Some(a), Some(v)) => {
+                self.check(v, a);
+                a.clone()
+            }
+            (None, Some(v)) => self.expr(v, None),
+            (Some(a), None) => a.clone(),
+            (None, None) => self.fresh(),
+        };
+        let mut pending_span = None;
+        if ann.is_none() && value.is_some() {
+            if let Some(p) = &pat {
+                pending_span = Some(p.trimmed_span());
+            }
+        }
+        if let Some(le) = &let_else {
+            // `let PATTERN = e else { ... }`: the else block must not fall
+            // through (5.6).
+            if let Some(b) = le.child(BLOCK) {
+                let saved = self.diverged;
+                self.diverged = false;
+                let bt = self.block(&b, None);
+                if !self.diverged && !self.is_never(&bt) {
+                    let d = Diagnostic::error("E0323", self.loc(le.trimmed_span()), "the `else` block of `let ... else` must not finish normally")
+                        .label("falls through")
+                        .note("when the pattern does not match, the `else` block must leave the scope with `return`, `break`, `continue` or a call that never returns, such as `panic` (5.6)");
+                    self.err(d);
+                }
+                self.diverged = saved;
+            }
+        }
+        if let Some(p) = &pat {
+            self.check_pattern(p, &t);
+            if let_else.is_none() {
+                self.irrefutable(p, &t, "a `let`");
+            }
+            let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
+            self.bind_pattern(p, &t, mutable, value.is_some());
+            if let Some(ps) = pending_span {
+                if let Some(sc) = self.scopes.last_mut() {
+                    for l in sc.iter_mut().skip(before) {
+                        l.let_span = Some(ps);
+                    }
+                }
+                self.pending_lets.push((ps, t.clone()));
+            }
+        }
+    }
+
+    /// Declares the names a pattern binds.
+    pub fn bind_pattern(&mut self, p: &SyntaxNode, t: &Ty, mutable: bool, init: bool) {
+        let mut binds = Vec::new();
+        self.pattern_bindings(p, t, &mut binds);
+        let depth = self.depth();
+        let in_or = p.kind() == OR_PAT || p.descendants().any(|d| d.kind() == OR_PAT);
+        for (name, ty, span, var) in binds {
+            let shorthand = p.descendants().any(|d| {
+                d.kind() == STRUCT_PAT_FIELD
+                    && d.token(COLON).is_none()
+                    && ident(&d).is_some_and(|t| t.span() == span)
+            });
+            let fix = if in_or {
+                None
+            } else if shorthand {
+                Some(format!("{name}: _{name}"))
+            } else {
+                Some(format!("_{name}"))
+            };
+            self.declare(Local {
+                name,
+                ty,
+                mutable: mutable || var,
+                inout: false,
+                span,
+                depth,
+                init,
+                star: false,
+                let_span: None,
+                used: false,
+                unused: Some(fix),
+            });
+        }
+    }
+
+    fn assign(&mut self, s: &SyntaxNode) {
+        let es: Vec<SyntaxNode> = exprs(s).collect();
+        let (Some(target), Some(value)) = (es.first(), es.get(1)) else {
+            for e in &es {
+                self.expr(e, None);
+            }
+            return;
+        };
+        let op = s.child_tokens().find(|t| {
+            matches!(
+                t.kind(),
+                EQ | PLUSEQ
+                    | MINUSEQ
+                    | STAREQ
+                    | SLASHEQ
+                    | PERCENTEQ
+                    | AMPEQ
+                    | PIPEEQ
+                    | CARETEQ
+                    | SHLEQ
+                    | SHREQ
+            )
+        });
+        let compound = op.as_ref().is_some_and(|o| o.kind() != EQ);
+        // A plain `x = v` to a `var` declared without a value initializes it.
+        if !compound && target.kind() == PATH_EXPR {
+            if let Some(name) = target.first_token() {
+                if let Some(at) = self.find_local(name.text()) {
+                    let l = self.local(at).clone();
+                    if !l.init {
+                        let lt = l.ty.clone();
+                        self.check(value, &lt);
+                        if !l.mutable {
+                            self.not_mutable(target, &l);
+                        }
+                        if self.unconditional() {
+                            self.local_mut(at).init = true;
+                        } else {
+                            self.assigned_in_branch.push(name.text().to_string());
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+        if !self.check_mutable_place(target, false) {
+            self.expr(value, None);
+            return;
+        }
+        let tt = self.expr(target, None);
+        if compound {
+            let vt = self.expr(value, Some(&tt));
+            if !self.unify(&tt, &vt) {
+                self.mismatch(&vt, &tt, value.trimmed_span());
+            }
+        } else {
+            self.check(value, &tt);
+        }
+    }
+
+    /// Whether code here runs whenever the enclosing statement list does.
+    fn unconditional(&self) -> bool {
+        self.branch_depth == 0
+    }
+
+    /// Checks that `e` names something that may be changed. Reports and
+    /// returns false otherwise.
+    pub fn check_mutable_place(&mut self, e: &SyntaxNode, inout_arg: bool) -> bool {
+        match e.kind() {
+            PATH_EXPR | SELF_EXPR => {
+                let Some(t) = e.first_token() else {
+                    return true;
+                };
+                let name = t.text().to_string();
+                let Some(at) = self.find_local(&name) else {
+                    if let Some(Res::Item(_, ItemKind::Const)) =
+                        self.resolve_name(&name, t.span(), None)
+                    {
+                        let d = Diagnostic::error(
+                            "E0601",
+                            self.loc(e.trimmed_span()),
+                            format!("`{name}` is a constant and cannot be assigned"),
+                        )
+                        .label("constant");
+                        self.err(d);
+                        return false;
+                    }
+                    return true;
+                };
+                let l = self.local(at).clone();
+                if l.depth < self.depth() && !l.inout {
+                    let d = Diagnostic::error("E0604", self.loc(e.trimmed_span()), format!("a closure cannot assign `{name}`, which it captures"))
+                        .label("captured variable")
+                        .secondary(self.loc(l.span), "declared outside the closure")
+                        .note("closures capture variables by value (6.6); return the new value from the closure, or use a loop instead");
+                    self.err(d);
+                    return false;
+                }
+                if !l.mutable {
+                    if inout_arg {
+                        let d = Diagnostic::error("E0606", self.loc(e.trimmed_span()), format!("`{name}` is declared with `let`, so it cannot be passed as `inout`"))
+                            .label("not a `var`")
+                            .secondary(self.loc(l.span), "declared here")
+                            .note("only a `var` can be changed by the function it is passed to (3.4)");
+                        let d = self.var_fix(d, &l);
+                        self.err(d);
+                    } else {
+                        self.not_mutable(e, &l);
+                    }
+                    return false;
+                }
+                true
+            }
+            FIELD_EXPR | INDEX_EXPR => {
+                // The base must be a mutable place; `self` in an inout
+                // method is.
+                let Some(base) = e.children().next() else {
+                    return true;
+                };
+                if matches!(base.kind(), CALL_EXPR | METHOD_CALL_EXPR) {
+                    self.not_a_place(e);
+                    return false;
+                }
+                if base.kind() == PATH_EXPR {
+                    if let Some(t) = base.first_token() {
+                        if self.find_local(t.text()).is_none() {
+                            // A module or type path, reported elsewhere.
+                            return true;
+                        }
+                    }
+                }
+                self.check_mutable_place(&base, inout_arg)
+            }
+            PAREN_EXPR => match exprs(e).next() {
+                Some(x) => self.check_mutable_place(&x, inout_arg),
+                None => true,
+            },
+            _ => {
+                self.not_a_place(e);
+                false
+            }
+        }
+    }
+
+    fn not_a_place(&mut self, e: &SyntaxNode) {
+        let d = Diagnostic::error("E0602", self.loc(e.trimmed_span()), "only a variable, field or element can be assigned")
+            .label("not a place")
+            .note("the left side of `=` must name a variable, a field of one, or an element of one (4.13)");
+        self.err(d);
+    }
+
+    fn not_mutable(&mut self, e: &SyntaxNode, l: &Local) {
+        let name = &l.name;
+        let what = if name == "self" {
+            "`self` is not `inout` in this method".to_string()
+        } else {
+            format!("`{name}` is declared with `let`")
+        };
+        let d = Diagnostic::error(
+            "E0601",
+            self.loc(e.trimmed_span()),
+            format!("cannot assign to `{name}`: {what}"),
+        )
+        .label("cannot assign")
+        .secondary(self.loc(l.span), "declared here")
+        .note("`let` bindings never change; declare it with `var` to allow assignment (3.4)");
+        let d = self.var_fix(d, l);
+        self.err(d);
+    }
+
+    /// A fix turning the `let` that declared `l` into `var`.
+    fn var_fix(&self, d: vow_hir::Diag, l: &Local) -> vow_hir::Diag {
+        if let Some(lk) = self.let_keyword_at(l.span) {
+            return d.fix_edit(
+                Safety::Safe,
+                format!("declare `{}` with `var`", l.name),
+                self.loc(lk),
+                "var",
+            );
+        }
+        d
+    }
+
+    /// The `let` keyword of the statement declaring the binding at `span`.
+    fn let_keyword_at(&self, span: Span) -> Option<Span> {
+        let root = self.body_root.clone()?;
+        for s in root.descendants().filter(|n| n.kind() == LET_STMT) {
+            if s.trimmed_span().contains(span.start) {
+                return s.token(LET_KW).map(|t| t.span());
+            }
+        }
+        None
+    }
+
+    /// A method with `inout self` called on a value that cannot change.
+    pub fn mutating_receiver(&mut self, recv: &SyntaxNode, _t: &Ty, method: &str) {
+        let root_name = place_root(recv);
+        let Some(name) = root_name else { return };
+        let Some(at) = self.find_local(&name) else {
+            return;
+        };
+        let l = self.local(at).clone();
+        if l.depth < self.depth() && !l.inout {
+            let d = Diagnostic::error(
+                "E0604",
+                self.loc(recv.trimmed_span()),
+                format!(
+                    "a closure cannot change `{name}`, which it captures, by calling `{method}`"
+                ),
+            )
+            .label("captured variable")
+            .note("closures capture variables by value (6.6)");
+            self.err(d);
+            return;
+        }
+        if !l.mutable {
+            let d = Diagnostic::error(
+                "E0607",
+                self.loc(recv.trimmed_span()),
+                format!("`{method}` changes `{name}`, which is declared with `let`"),
+            )
+            .label(format!("`{method}` takes `inout self`"))
+            .secondary(self.loc(l.span), "declared here")
+            .note("a method that changes its receiver needs a `var` (3.4)");
+            let d = self.var_fix(d, &l);
+            self.err(d);
+        }
+    }
+
+    pub fn place_text(&self, e: &SyntaxNode) -> Option<String> {
+        match e.kind() {
+            PATH_EXPR | SELF_EXPR | FIELD_EXPR | INDEX_EXPR => {
+                Some(e.text().split_whitespace().collect::<String>())
+            }
+            PAREN_EXPR => exprs(e).next().and_then(|x| self.place_text(&x)),
+            _ => None,
+        }
+    }
+
+    // ----- Control flow -----
+
+    /// An `if` or `while` condition, which may contain `let` patterns
+    /// joined by `&&`. Bindings go into the current scope.
+    pub fn condition(&mut self, n: &SyntaxNode) {
+        match n.kind() {
+            LET_COND => {
+                let pat = n.children().find(|c| crate::pats::is_pattern(c.kind()));
+                let e = exprs(n).next();
+                let t = match &e {
+                    Some(e) => self.expr(e, None),
+                    None => Ty::Error,
+                };
+                if let Some(p) = pat {
+                    self.check_pattern(&p, &t);
+                    self.bind_pattern(&p, &t, false, true);
+                }
+            }
+            BIN_EXPR
+                if n.token(AMP2).is_some() && n.descendants().any(|d| d.kind() == LET_COND) =>
+            {
+                for c in n.children().collect::<Vec<_>>() {
+                    self.condition(&c);
+                }
+            }
+            _ => {
+                let bt = self.bool_ty();
+                let t = self.expr(n, Some(&bt));
+                let r = self.resolve(&t);
+                if !self.unify(&r, &bt) {
+                    let s = self.show(&r);
+                    let mut d = Diagnostic::error(
+                        "E0301",
+                        self.loc(n.trimmed_span()),
+                        format!("a condition must be `Bool`, found `{s}`"),
+                    )
+                    .label(format!("this is `{s}`"))
+                    .note("Vow has no truthiness: compare explicitly (4.7)");
+                    let text = n.text().trim().to_string();
+                    if let Ty::Named(h, _) = &r {
+                        if self.b.int_kind(*h).is_some() {
+                            d = d.fix_edit(
+                                Safety::Suggestion,
+                                format!("write `{text} != 0`"),
+                                self.loc(n.trimmed_span()),
+                                format!("{text} != 0"),
+                            );
+                        } else if Some(*h) == self.b.option {
+                            d = d.fix_edit(
+                                Safety::Suggestion,
+                                format!("write `{text}.is_some()`"),
+                                self.loc(n.trimmed_span()),
+                                format!("{text}.is_some()"),
+                            );
+                        } else if Some(*h) == self.b.str_ || Some(*h) == self.b.list {
+                            d = d.fix_edit(
+                                Safety::Suggestion,
+                                format!("write `!{text}.is_empty()`"),
+                                self.loc(n.trimmed_span()),
+                                format!("!{text}.is_empty()"),
+                            );
+                        }
+                    }
+                    self.err(d);
+                }
+            }
+        }
+    }
+
+    pub fn if_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let kids: Vec<SyntaxNode> = n.children().collect();
+        let Some(cond) = kids.first() else {
+            return Ty::Error;
+        };
+        let discard = std::mem::take(&mut self.discard_tail);
+        self.push_scope();
+        self.condition(cond);
+        self.discard_tail = discard;
+        let then = kids.get(1).cloned();
+        let els = kids.get(2).cloned();
+        self.branch_depth += 1;
+        let before = self.assigned_in_branch.len();
+        let tt = match &then {
+            Some(b) => self.expr(b, want),
+            None => Ty::unit(),
+        };
+        let then_div = self.diverged;
+        self.pop_scope();
+        let then_assigned: Vec<String> = self.assigned_in_branch.drain(before..).collect();
+        self.diverged = false;
+        let result = match &els {
+            None => {
+                self.branch_depth -= 1;
+                self.diverged = false;
+                let _ = then_div;
+                Ty::unit()
+            }
+            Some(e) => {
+                self.discard_tail = discard;
+                let et = self.expr(e, Some(want.unwrap_or(&tt)));
+                self.discard_tail = false;
+                let else_div = self.diverged;
+                let else_assigned: Vec<String> = self.assigned_in_branch.drain(before..).collect();
+                self.branch_depth -= 1;
+                // Assigned on both paths (or the other path leaves).
+                for name in then_assigned
+                    .iter()
+                    .filter(|n| else_assigned.contains(n) || else_div)
+                    .chain(else_assigned.iter().filter(|_| then_div))
+                {
+                    self.mark_init(name);
+                }
+                self.diverged = then_div && else_div;
+                if self.is_never(&tt) {
+                    et
+                } else if self.is_never(&et) {
+                    tt
+                } else {
+                    if (want.is_none() || !self.resolve(want.unwrap()).is_unit())
+                        && !self.unify(&tt, &et)
+                    {
+                        let a = self.show(&tt);
+                        let b = self.show(&et);
+                        let d = Diagnostic::error("E0301", self.loc(crate::call::tail_span(e)), format!("`if` and `else` have different types: `{a}` and `{b}`"))
+                                .label(format!("this is `{b}`"))
+                                .note("both branches of an `if` used as a value must have the same type (4.7)");
+                        self.err(d);
+                    }
+                    tt
+                }
+            }
+        };
+        if self.branch_depth > 0 {
+            // Inside another branch, the assignment is still conditional.
+            self.assigned_in_branch
+                .extend(then_assigned.into_iter().filter(|_| false));
+        }
+        result
+    }
+
+    fn mark_init(&mut self, name: &str) {
+        if self.branch_depth > 0 {
+            self.assigned_in_branch.push(name.to_string());
+            return;
+        }
+        if let Some(at) = self.find_local(name) {
+            self.local_mut(at).init = true;
+        }
+    }
+
+    pub fn match_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let Some(scrut) = exprs(n).next() else {
+            return Ty::Error;
+        };
+        let discard = std::mem::take(&mut self.discard_tail);
+        let st = self.expr(&scrut, None);
+        let arms: Vec<SyntaxNode> = n
+            .child(MATCH_ARM_LIST)
+            .map(|l| l.children_of(MATCH_ARM).collect())
+            .unwrap_or_default();
+        let mut result: Option<Ty> = want.cloned();
+        let mut all_div = !arms.is_empty();
+        let mut first_ty: Option<Ty> = None;
+        self.branch_depth += 1;
+        let before = self.assigned_in_branch.len();
+        let mut per_arm: Vec<Vec<String>> = Vec::new();
+        for arm in &arms {
+            self.push_scope();
+            let pat = arm.children().find(|c| crate::pats::is_pattern(c.kind()));
+            if let Some(p) = &pat {
+                self.check_pattern(p, &st);
+                self.bind_pattern(p, &st, false, true);
+            }
+            if let Some(g) = arm.child(MATCH_GUARD) {
+                if let Some(ge) = exprs(&g).next() {
+                    let bt = self.bool_ty();
+                    self.check(&ge, &bt);
+                }
+            }
+            self.diverged = false;
+            let body = arm
+                .children()
+                .filter(|c| crate::infer::is_expr(c.kind()))
+                .last();
+            if let Some(b) = body {
+                self.discard_tail = discard;
+                let t = if discard {
+                    let t = self.expr(&b, None);
+                    if b.kind() != BLOCK {
+                        self.discarded(&b, &t);
+                    }
+                    Ty::unit()
+                } else {
+                    self.expr(&b, result.as_ref())
+                };
+                self.discard_tail = false;
+                let div = self.diverged || self.is_never(&t);
+                all_div &= div;
+                if !self.is_never(&t) {
+                    match &result {
+                        Some(r) => {
+                            let r = r.clone();
+                            if (!self.resolve(&r).is_unit() || first_ty.is_some())
+                                && !self.unify(&t, &r)
+                            {
+                                let a = self.show(&r);
+                                let b2 = self.show(&t);
+                                let d = Diagnostic::error("E0301", self.loc(crate::call::tail_span(&b)), format!("match arms have different types: expected `{a}`, found `{b2}`"))
+                                        .label(format!("this is `{b2}`"))
+                                        .note("every arm of a `match` used as a value must have the same type (4.8)");
+                                self.err(d);
+                            }
+                        }
+                        None => result = Some(t.clone()),
+                    }
+                    if first_ty.is_none() {
+                        first_ty = Some(t);
+                    }
+                }
+            }
+            per_arm.push(self.assigned_in_branch.drain(before..).collect());
+            self.pop_scope();
+        }
+        self.branch_depth -= 1;
+        if let Some(first) = per_arm.first() {
+            for name in first.clone() {
+                if per_arm.iter().all(|a| a.contains(&name)) {
+                    self.mark_init(&name);
+                }
+            }
+        }
+        self.diverged = all_div;
+        self.exhaustive(n, &st, &arms);
+        if all_div {
+            return self.never_ty();
+        }
+        match (first_ty, want) {
+            (Some(t), _) => t,
+            (None, Some(w)) => w.clone(),
+            (None, None) => Ty::unit(),
+        }
+    }
+
+    pub fn loop_expr(&mut self, n: &SyntaxNode, _want: Option<&Ty>) -> Ty {
+        let label = n
+            .child(LABEL)
+            .and_then(|l| ident(&l))
+            .map(|t| t.text().to_string());
+        let is_loop = n.kind() == LOOP_EXPR;
+        self.push_scope();
+        match n.kind() {
+            WHILE_EXPR => {
+                if let Some(c) = n
+                    .children()
+                    .find(|c| c.kind() != LABEL && c.kind() != BLOCK)
+                {
+                    self.condition(&c);
+                }
+            }
+            FOR_EXPR => {
+                let pat = n.children().find(|c| crate::pats::is_pattern(c.kind()));
+                let iter = n
+                    .children()
+                    .find(|c| crate::infer::is_expr(c.kind()) && c.kind() != BLOCK);
+                let elem = match &iter {
+                    Some(e) => {
+                        let t = self.expr(e, None);
+                        self.element_type(&t, e.trimmed_span())
+                    }
+                    None => Ty::Error,
+                };
+                if let Some(p) = pat {
+                    self.check_pattern(&p, &elem);
+                    self.irrefutable(&p, &elem, "a `for` loop");
+                    self.bind_pattern(&p, &elem, false, true);
+                }
+            }
+            _ => {}
+        }
+        self.loops.push(LoopCx {
+            label,
+            break_ty: None,
+            depth: self.depth(),
+            is_loop,
+            broke: false,
+        });
+        self.branch_depth += usize::from(!is_loop);
+        let before = self.assigned_in_branch.len();
+        if let Some(b) = n.child(BLOCK) {
+            self.discard_tail = true;
+            let t = self.block(&b, None);
+            let _ = t;
+        }
+        if !is_loop {
+            self.assigned_in_branch.truncate(before);
+            self.branch_depth -= 1;
+        }
+        self.pop_scope();
+        let lp = self.loops.pop().unwrap();
+        if is_loop {
+            if !lp.broke {
+                self.diverged = true;
+                return self.never_ty();
+            }
+            self.diverged = false;
+            return lp.break_ty.unwrap_or_else(Ty::unit);
+        }
+        self.diverged = false;
+        Ty::unit()
+    }
+
+    /// The type of the items `for` produces from `t` (7.9).
+    pub fn element_type(&mut self, t: &Ty, span: Span) -> Ty {
+        if let Ty::Var(v) = self.shallow(t) {
+            match self.kinds[v as usize] {
+                crate::infer::VarKind::Int => {
+                    let i = self.int_ty();
+                    self.unify(t, &i);
+                }
+                crate::infer::VarKind::Float => {
+                    let f = self.float_ty();
+                    self.unify(t, &f);
+                }
+                crate::infer::VarKind::General => {}
+            }
+        }
+        let r = self.resolve(t);
+        let b = self.b.clone();
+        match &r {
+            Ty::Error | Ty::Var(_) => return Ty::Error,
+            Ty::Named(h, a)
+                if [b.list, b.set, b.range, b.iter].contains(&Some(*h)) && a.len() == 1 =>
+            {
+                return a[0].clone()
+            }
+            Ty::Named(h, a) if Some(*h) == b.map && a.len() == 2 => {
+                return Ty::Tuple(vec![a[0].clone(), a[1].clone()].into())
+            }
+            _ => {}
+        }
+        for iface in [b.iterator, b.iterable].into_iter().flatten() {
+            if self.env().implements(&r, iface) {
+                if let Some(t) = self.env().assoc(&r, iface, "Item") {
+                    return t;
+                }
+                if let Ty::Param(..) = r {
+                    return Ty::Assoc(std::sync::Arc::new(r.clone()), iface, "Item".into());
+                }
+                return Ty::Error;
+            }
+        }
+        let s = self.show(&r);
+        let mut d = Diagnostic::error("E0313", self.loc(span), format!("`{s}` cannot be iterated"))
+            .label("not iterable")
+            .note("`for` takes a list, set, map, range, or a value implementing `Iterable` or `Iterator` (4.10)");
+        if let Ty::Named(h, _) = &r {
+            if b.int_kind(*h).is_some() {
+                d = d.fix_edit(
+                    Safety::Suggestion,
+                    "iterate over a range",
+                    self.loc(Span::at(span.start)),
+                    "0..",
+                );
+            }
+        }
+        self.err(d);
+        Ty::Error
+    }
+
+    fn find_loop_index(&mut self, n: &SyntaxNode, what: &str) -> Option<usize> {
+        let label = n
+            .child(LABEL)
+            .and_then(|l| ident(&l))
+            .map(|t| (t.text().to_string(), t.span()));
+        let depth = self.depth();
+        let usable: Vec<usize> = (0..self.loops.len())
+            .filter(|&i| self.loops[i].depth == depth)
+            .collect();
+        if usable.is_empty() {
+            let d = Diagnostic::error(
+                "E0312",
+                self.loc(n.trimmed_span()),
+                format!("`{what}` outside of a loop"),
+            )
+            .label(format!("no loop to {what}"))
+            .note(if depth > 0 {
+                "a closure body is a separate function, so it cannot leave a loop around it (4.11)"
+            } else {
+                "`break` and `continue` work only inside `for`, `while` and `loop` (4.11)"
+            });
+            self.err(d);
+            return None;
+        }
+        match label {
+            None => usable.last().copied(),
+            Some((l, span)) => {
+                let found = usable
+                    .iter()
+                    .rev()
+                    .find(|&&i| self.loops[i].label.as_deref() == Some(l.as_str()))
+                    .copied();
+                if found.is_none() {
+                    let labels: Vec<String> = usable
+                        .iter()
+                        .filter_map(|&i| self.loops[i].label.clone())
+                        .collect();
+                    let mut d = Diagnostic::error(
+                        "E0237",
+                        self.loc(span),
+                        format!("no enclosing loop is labeled `{l}`"),
+                    )
+                    .label("unknown label");
+                    if labels.is_empty() {
+                        d = d.note(format!("label the loop to leave: `{l}: for ...`, or drop the label to leave the innermost loop (4.11)"));
+                    } else {
+                        d = d.note(format!(
+                            "the enclosing loops are labeled {}",
+                            labels
+                                .iter()
+                                .map(|x| format!("`{x}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ));
+                    }
+                    self.err(d);
+                }
+                found
+            }
+        }
+    }
+
+    pub fn find_loop(&mut self, n: &SyntaxNode, what: &str) {
+        let _ = self.find_loop_index(n, what);
+        self.diverged = true;
+    }
+
+    pub fn break_expr(&mut self, n: &SyntaxNode) -> Ty {
+        // `break n` names a label only when a loop has that label; otherwise
+        // `n` is a variable and its value is the loop's value.
+        let label = n.child(LABEL).and_then(|l| ident(&l));
+        if let Some(l) = &label {
+            let depth = self.depth();
+            let labeled = self
+                .loops
+                .iter()
+                .any(|lp| lp.depth == depth && lp.label.as_deref() == Some(l.text()));
+            if !labeled {
+                if let Some(at) = self.find_local(l.text()) {
+                    let t = self.use_local(at, l.span());
+                    let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
+                    if let Some(i) = idx {
+                        self.loops[i].broke = true;
+                        match self.loops[i].break_ty.clone() {
+                            Some(p) => {
+                                if !self.unify(&t, &p) {
+                                    self.mismatch(&t, &p, l.span());
+                                }
+                            }
+                            None => self.loops[i].break_ty = Some(t),
+                        }
+                        if !self.loops[i].is_loop {
+                            let d = Diagnostic::error(
+                                "E0301",
+                                self.loc(l.span()),
+                                "only `loop` can produce a value with `break`",
+                            )
+                            .label("value not allowed here")
+                            .note("`for` and `while` loops have type `()` (4.10)");
+                            self.err(d);
+                        }
+                    } else {
+                        let _ = self.find_loop_index(n, "break");
+                    }
+                    self.diverged = true;
+                    return self.never_ty();
+                }
+            }
+        }
+        let idx = self.find_loop_index(n, "break");
+        let value = exprs(n).next();
+        if let Some(i) = idx {
+            self.loops[i].broke = true;
+            if let Some(v) = &value {
+                let prev = self.loops[i].break_ty.clone();
+                match prev {
+                    Some(p) => {
+                        self.check(v, &p);
+                    }
+                    None => {
+                        let t = self.expr(v, None);
+                        self.loops[i].break_ty = Some(t);
+                    }
+                }
+                if !self.loops[i].is_loop {
+                    let d = Diagnostic::error(
+                        "E0301",
+                        self.loc(v.trimmed_span()),
+                        "only `loop` can produce a value with `break`",
+                    )
+                    .label("value not allowed here")
+                    .note("`for` and `while` loops have type `()` (4.10)");
+                    self.err(d);
+                }
+            } else if self.loops[i].is_loop {
+                let u = Ty::unit();
+                match self.loops[i].break_ty.clone() {
+                    Some(p) => {
+                        self.unify(&p, &u);
+                    }
+                    None => self.loops[i].break_ty = Some(u),
+                }
+            }
+        } else if let Some(v) = &value {
+            self.expr(v, None);
+        }
+        self.diverged = true;
+        self.never_ty()
+    }
+
+    pub fn select_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let arms: Vec<SyntaxNode> = n.children_of(SELECT_ARM).collect();
+        if arms.is_empty() {
+            let d = Diagnostic::error("E0902", self.loc(n.trimmed_span()), "`select` needs at least one arm")
+                .label("no arms")
+                .note("a `select` with no arms would wait forever (13.5); add a `recv`, `send`, `after` or `default` arm");
+            self.err(d);
+            return self.never_ty();
+        }
+        let mut result = want.cloned();
+        for arm in arms {
+            self.push_scope();
+            let kw = arm
+                .first_token()
+                .map(|t| t.text().to_string())
+                .unwrap_or_default();
+            let args: Vec<SyntaxNode> = arm
+                .child(ARG_LIST)
+                .map(|a| {
+                    a.children_of(ARG)
+                        .filter_map(|x| exprs(&x).next())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a, None)).collect();
+            if kw == "recv" {
+                let item = match arg_tys.first().map(|t| self.resolve(t)) {
+                    Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),
+                    _ => Ty::Error,
+                };
+                if let Some(p) = arm.children().find(|c| crate::pats::is_pattern(c.kind())) {
+                    self.check_pattern(&p, &item);
+                    self.bind_pattern(&p, &item, false, true);
+                }
+            }
+            let body = arm
+                .children()
+                .filter(|c| crate::infer::is_expr(c.kind()) && c.kind() != ARG_LIST)
+                .last();
+            if let Some(b) = body {
+                if args.iter().any(|a| a == &b) {
+                    self.pop_scope();
+                    continue;
+                }
+                let t = self.expr(&b, result.as_ref());
+                match &result {
+                    Some(r) => {
+                        let r = r.clone();
+                        if !self.is_never(&t) && !self.resolve(&r).is_unit() {
+                            self.coerce(&t, &r, crate::call::tail_span(&b));
+                        }
+                    }
+                    None => result = Some(t),
+                }
+            }
+            self.pop_scope();
+        }
+        result.unwrap_or_else(Ty::unit)
+    }
+}
+
+/// The variable at the root of a place: `xs` in `xs[0].name`.
+pub fn place_root(e: &SyntaxNode) -> Option<String> {
+    match e.kind() {
+        PATH_EXPR | SELF_EXPR => e.first_token().map(|t| t.text().to_string()),
+        FIELD_EXPR | INDEX_EXPR | PAREN_EXPR => e.children().next().and_then(|b| place_root(&b)),
+        _ => None,
+    }
+}
+
+/// The name of the function a call expression calls.
+pub fn call_name(e: &SyntaxNode) -> String {
+    match e.kind() {
+        METHOD_CALL_EXPR => e
+            .child_tokens()
+            .filter(|t| t.kind() == IDENT)
+            .last()
+            .map(|t| t.text().to_string())
+            .unwrap_or_default(),
+        CALL_EXPR => e
+            .children()
+            .next()
+            .map(|c| c.text().trim().to_string())
+            .unwrap_or_default(),
+        _ => e.text().trim().to_string(),
+    }
+}

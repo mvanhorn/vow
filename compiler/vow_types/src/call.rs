@@ -1,0 +1,1912 @@
+//! Calls, methods, fields, operators and closures.
+
+use std::sync::Arc;
+
+use vow_db::Workspace;
+use vow_diag::{close_matches, Diagnostic, Safety, Span};
+use vow_hir::items::ItemKind;
+use vow_hir::ItemId;
+use vow_syntax::{SyntaxKind::*, SyntaxNode};
+
+use crate::expr::Res;
+use crate::infer::{exprs, ident, ClosureCx, Infer};
+use crate::interfaces::{impl_index, MethodRef};
+use crate::lower::{adt_def, fn_sig, impl_def, info, interface_def, with_supers, Bound};
+use crate::ty::{Effects, FnTy, ParamTy, Ty};
+
+/// A function ready to be called: its parameters with types instantiated
+/// for this call.
+#[derive(Clone, Debug)]
+pub struct Callee {
+    pub name: String,
+    pub item: Option<ItemId>,
+    /// (name, type, inout)
+    pub params: Vec<(String, Ty, bool)>,
+    pub ret: Ty,
+    pub effects: Effects,
+    /// Parameters whose argument's effects the call performs.
+    pub star: Vec<usize>,
+    /// Bounds to check once the arguments are known: (type, interface,
+    /// parameter name).
+    pub bounds: Vec<(Ty, ItemId, String)>,
+    /// Equalities from `where` clauses.
+    pub eqs: Vec<(Ty, Ty)>,
+    pub discardable: bool,
+    /// For a method: whether `self` is `inout`.
+    pub self_inout: Option<bool>,
+    /// The function's own type parameters, instantiated.
+    pub generic_args: Vec<Ty>,
+    /// Calls through a `uses *` value perform unknown effects.
+    pub star_value: bool,
+}
+
+impl Infer<'_> {
+    /// Instantiates the signature of `id`. `m` gives the owner's arguments
+    /// and `Self` for a method; `explicit` gives the function's own type
+    /// arguments when written.
+    pub fn callee_of(
+        &mut self,
+        id: ItemId,
+        m: Option<&MethodRef>,
+        explicit: Option<Vec<Ty>>,
+    ) -> Callee {
+        let sig = fn_sig(self.db, id).sig.clone();
+        let name = info(self.db, id).map(|i| i.name).unwrap_or_default();
+        let own: Vec<Ty> = match explicit {
+            Some(e) if e.len() == sig.generics.params.len() => e,
+            _ => sig.generics.params.iter().map(|_| self.fresh()).collect(),
+        };
+        let owner = m.map(|m| m.owner).or(sig.owner);
+        let mut owner_args: Vec<Ty> = m.map(|m| m.owner_args.clone()).unwrap_or_default();
+        let self_ty = m.map(|m| m.self_ty.clone());
+        // Owner parameters not fixed by the receiver get fresh variables.
+        if let Some(o) = owner {
+            let n = match info(self.db, o).map(|i| i.kind) {
+                Some(ItemKind::Impl) => impl_def(self.db, o).generics.params.len(),
+                Some(ItemKind::Interface) => interface_def(self.db, o).generics.params.len(),
+                _ => 0,
+            };
+            while owner_args.len() < n {
+                let v = self.fresh();
+                owner_args.push(v);
+            }
+            for a in owner_args.iter_mut() {
+                if a.is_error() {
+                    *a = Ty::Error;
+                }
+            }
+        }
+        let st = self_ty.clone();
+        let subst = move |t: &Ty| -> Ty {
+            t.subst(&|o, i| {
+                if o == id {
+                    own.get(i as usize).cloned()
+                } else if Some(o) == owner && i == u32::MAX {
+                    st.clone()
+                } else if Some(o) == owner {
+                    owner_args.get(i as usize).cloned()
+                } else if i == u32::MAX {
+                    st.clone()
+                } else {
+                    None
+                }
+            })
+        };
+        let mut params: Vec<(String, Ty, bool)> = sig
+            .params
+            .iter()
+            .map(|p| (p.name.clone(), subst(&p.ty), p.inout))
+            .collect();
+        let ret = subst(&sig.ret);
+        let ret = self.normalize(&ret);
+        for p in params.iter_mut() {
+            p.1 = self.normalize(&p.1);
+        }
+        let callee = self.finish_callee(id, name, &sig, params, ret, &subst, self_ty.is_some());
+        let mut c = callee;
+        c.generic_args = sig.generics.params.iter().map(|g| subst(&g.ty)).collect();
+        c
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_callee(
+        &mut self,
+        id: ItemId,
+        name: String,
+        sig: &crate::lower::FnSig,
+        params: Vec<(String, Ty, bool)>,
+        ret: Ty,
+        subst: &dyn Fn(&Ty) -> Ty,
+        method: bool,
+    ) -> Callee {
+        let mut bounds = Vec::new();
+        for g in &sig.generics.params {
+            for bd in &g.bounds {
+                if let Bound::Iface { iface, .. } = bd {
+                    bounds.push((subst(&g.ty), *iface, g.name.to_string()));
+                }
+            }
+        }
+        for (t, bd) in &sig.generics.preds {
+            if let Bound::Iface { iface, .. } = bd {
+                bounds.push((subst(t), *iface, String::new()));
+            }
+        }
+        let mut eqs: Vec<(Ty, Ty)> = sig
+            .generics
+            .eqs
+            .iter()
+            .map(|(a, b)| (subst(a), subst(b)))
+            .collect();
+        // `F: fn(Int) -> Int` fixes the shape of `F`; its effects are
+        // forwarded through the argument.
+        for g in &sig.generics.params {
+            for bd in &g.bounds {
+                if let Bound::Fn(f) = bd {
+                    eqs.push((subst(&g.ty), subst(&Ty::Fn(f.clone()))));
+                }
+            }
+        }
+        let star = sig.star_params();
+        Callee {
+            name,
+            item: Some(id),
+            params,
+            ret,
+            effects: sig.effects,
+            star,
+            bounds,
+            eqs,
+            discardable: sig.discardable,
+            self_inout: if method { sig.self_param } else { None },
+            generic_args: Vec::new(),
+            star_value: sig.star,
+        }
+    }
+
+    /// Resolves associated types that became known.
+    pub fn normalize(&self, t: &Ty) -> Ty {
+        match t {
+            Ty::Assoc(base, iface, name) => {
+                let b = self.resolve(base);
+                self.env()
+                    .assoc(&b, *iface, name)
+                    .unwrap_or_else(|| Ty::Assoc(Arc::new(b), *iface, name.clone()))
+            }
+            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| self.normalize(x)).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.normalize(x)).collect()),
+            Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
+                params: f
+                    .params
+                    .iter()
+                    .map(|p| ParamTy {
+                        ty: self.normalize(&p.ty),
+                        inout: p.inout,
+                        label: p.label.clone(),
+                    })
+                    .collect(),
+                ret: self.normalize(&f.ret),
+                effects: f.effects,
+                star: f.star,
+            })),
+            _ => t.clone(),
+        }
+    }
+
+    /// A callee for a value of function type.
+    /// The function-type bound of a type parameter, if it has one.
+    pub fn fn_bound(&self, t: &Ty) -> Option<std::sync::Arc<crate::ty::FnTy>> {
+        let from_params = self
+            .generics
+            .iter()
+            .filter(|g| &g.ty == t)
+            .flat_map(|g| g.bounds.iter());
+        let from_preds = self.preds.iter().filter(|(x, _)| x == t).map(|(_, b)| b);
+        from_params.chain(from_preds).find_map(|b| match b {
+            Bound::Fn(f) => Some(f.clone()),
+            _ => None,
+        })
+    }
+
+    pub fn callee_of_fn(&self, name: String, f: &FnTy, star_value: bool) -> Callee {
+        Callee {
+            name,
+            item: None,
+            params: f
+                .params
+                .iter()
+                .map(|p| {
+                    (
+                        p.label.as_deref().unwrap_or("").to_string(),
+                        p.ty.clone(),
+                        p.inout,
+                    )
+                })
+                .collect(),
+            ret: f.ret.clone(),
+            effects: f.effects,
+            star: Vec::new(),
+            bounds: Vec::new(),
+            eqs: Vec::new(),
+            discardable: false,
+            self_inout: None,
+            generic_args: Vec::new(),
+            star_value,
+        }
+    }
+
+    pub fn call_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let Some(callee_node) = n.children().next() else {
+            return Ty::Error;
+        };
+        let args = n.child(ARG_LIST);
+        let span = n.trimmed_span();
+        // `f[T](x)`: explicit type arguments.
+        let (target, explicit) =
+            if callee_node.kind() == INDEX_EXPR && callee_node.child(TYPE_ARGS).is_some() {
+                let ta = callee_node.child(TYPE_ARGS).unwrap();
+                let tys: Vec<Ty> = ta.children().map(|c| self.lower.ty(&c)).collect();
+                self.flush_lower();
+                (
+                    callee_node.children().next().unwrap_or(callee_node.clone()),
+                    Some(tys),
+                )
+            } else {
+                (callee_node.clone(), None)
+            };
+        // `old(x)` in contracts.
+        if target.kind() == PATH_EXPR
+            && target.first_token().is_some_and(|t| t.text() == "old")
+            && self.find_local("old").is_none()
+        {
+            return self.old_expr(n, args.as_ref());
+        }
+        let res = match target.kind() {
+            PATH_EXPR => {
+                let t = target.first_token();
+                match t {
+                    Some(t) => {
+                        let name = t.text().to_string();
+                        match self.resolve_name(&name, t.span(), want) {
+                            Some(r) => Some((r, name, t.span())),
+                            None => {
+                                self.unknown_name(&name, t.span());
+                                self.skip_args(args.as_ref());
+                                return Ty::Error;
+                            }
+                        }
+                    }
+                    None => None,
+                }
+            }
+            FIELD_EXPR => {
+                let name = target.child_tokens().filter(|t| t.kind() == IDENT).last();
+                match (self.qualifier(&target, want), name) {
+                    (Some(r), Some(nm)) => Some((r, nm.text().to_string(), nm.span())),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        match res {
+            Some((
+                Res::Item(id, ItemKind::Fn | ItemKind::ExternFn | ItemKind::Method),
+                name,
+                _,
+            )) => {
+                let c = self.callee_of(id, None, explicit);
+                let _ = name;
+                self.call(c, args.as_ref(), span, None, want)
+            }
+            Some((Res::Variant(e, i), _, _)) => {
+                let (ety, fields) = self.instantiate_variant(e, i, want);
+                let vname = adt_def(self.db, e)
+                    .variants
+                    .get(i as usize)
+                    .map(|v| v.name.clone())
+                    .unwrap_or_default();
+                let c = Callee {
+                    name: vname,
+                    item: None,
+                    params: fields
+                        .into_iter()
+                        .map(|t| (String::new(), t, false))
+                        .collect(),
+                    ret: ety,
+                    effects: Effects::NONE,
+                    star: Vec::new(),
+                    bounds: Vec::new(),
+                    eqs: Vec::new(),
+                    discardable: false,
+                    self_inout: None,
+                    generic_args: Vec::new(),
+                    star_value: false,
+                };
+                self.call(c, args.as_ref(), span, None, want)
+            }
+            Some((Res::Error, _, _)) => {
+                self.skip_args(args.as_ref());
+                Ty::Error
+            }
+            Some((Res::Local(at), name, nspan)) => {
+                let star = self.local(at).star;
+                self.star_ok = true;
+                let t = self.use_local(at, nspan);
+                self.star_ok = false;
+                self.call_value(t, name, args.as_ref(), span, star, want)
+            }
+            Some((r, name, nspan)) => {
+                let t = self.res_value(r, nspan, &name, want);
+                self.call_value(t, name, args.as_ref(), span, false, want)
+            }
+            None => {
+                let t = self.expr(&target, None);
+                self.call_value(
+                    t,
+                    target.text().trim().to_string(),
+                    args.as_ref(),
+                    span,
+                    false,
+                    want,
+                )
+            }
+        }
+    }
+
+    fn call_value(
+        &mut self,
+        t: Ty,
+        name: String,
+        args: Option<&SyntaxNode>,
+        span: Span,
+        star: bool,
+        want: Option<&Ty>,
+    ) -> Ty {
+        match self.shallow(&t) {
+            Ty::Fn(f) => {
+                let c = self.callee_of_fn(name, &f, star);
+                self.call(c, args, span, None, want)
+            }
+            Ty::Var(v) if self.kinds[v as usize] != crate::infer::VarKind::General => {
+                let s = self.show(&t);
+                let d = Diagnostic::error(
+                    "E0315",
+                    self.loc(span),
+                    format!("`{name}` is `{s}`, which cannot be called"),
+                )
+                .label("not a function");
+                self.err(d);
+                self.skip_args(args);
+                Ty::Error
+            }
+            Ty::Error | Ty::Var(_) => {
+                self.skip_args(args);
+                Ty::Error
+            }
+            p @ Ty::Param(..) if self.fn_bound(&p).is_some() => {
+                // Calling a value whose type has a function bound forwards
+                // its effects to the caller's instantiation.
+                let f = self.fn_bound(&p).unwrap();
+                let c = self.callee_of_fn(name, &f, true);
+                self.call(c, args, span, None, want)
+            }
+            other => {
+                let s = self.show(&other);
+                let d = Diagnostic::error(
+                    "E0315",
+                    self.loc(span),
+                    format!("`{name}` is `{s}`, which cannot be called"),
+                )
+                .label("not a function");
+                self.err(d);
+                self.skip_args(args);
+                Ty::Error
+            }
+        }
+    }
+
+    pub fn skip_args(&mut self, args: Option<&SyntaxNode>) {
+        if let Some(a) = args {
+            for arg in a.children_of(ARG) {
+                for e in exprs(&arg).collect::<Vec<_>>() {
+                    self.expr(&e, None);
+                }
+            }
+        }
+    }
+
+    pub fn flush_lower(&mut self) {
+        let ds = std::mem::take(&mut self.lower.diags);
+        for d in ds {
+            self.err(d);
+        }
+    }
+
+    /// Checks the arguments of a call and returns its result type.
+    /// `recv` is the receiver of a method call: its type and node.
+    pub fn call(
+        &mut self,
+        c: Callee,
+        args: Option<&SyntaxNode>,
+        span: Span,
+        recv: Option<(&SyntaxNode, Ty)>,
+        want: Option<&Ty>,
+    ) -> Ty {
+        let arg_nodes: Vec<SyntaxNode> = args
+            .map(|a| a.children_of(ARG).collect())
+            .unwrap_or_default();
+        if let Some(id) = c.item {
+            let callee_span = args
+                .map(|a| Span::new(span.start, a.trimmed_span().start))
+                .unwrap_or(span);
+            self.deprecated_use(id, callee_span);
+        }
+        // Function bounds shape closure arguments, so bind them first.
+        for (a, b) in &c.eqs {
+            if matches!(b, Ty::Fn(_)) {
+                self.unify(a, b);
+            }
+        }
+        // The result type guides closures in the arguments.
+        if let Some(w) = want {
+            let r = self.shallow(&c.ret);
+            if matches!(r, Ty::Var(_)) || r.has_unknowns() {
+                let _ = self.unify_probe(&c.ret, w) && self.unify(&c.ret, w);
+            }
+        }
+        if let Some((rn, rt)) = &recv {
+            if c.self_inout == Some(true) {
+                self.mutating_receiver(rn, rt, &c.name);
+            }
+        }
+        if arg_nodes.len() != c.params.len() && !(c.name == "assert" && arg_nodes.len() == 2) {
+            let want_n = c.params.len();
+            let got = arg_nodes.len();
+            let sig: Vec<String> = c
+                .params
+                .iter()
+                .map(|p| {
+                    if p.0.is_empty() {
+                        self.show(&p.1)
+                    } else {
+                        format!("{}: {}", p.0, self.show(&p.1))
+                    }
+                })
+                .collect();
+            let d = Diagnostic::error(
+                "E0302",
+                self.loc(span),
+                format!(
+                    "`{}` takes {want_n} argument{}, but {got} {} given",
+                    c.name,
+                    if want_n == 1 { "" } else { "s" },
+                    if got == 1 { "was" } else { "were" }
+                ),
+            )
+            .label(format!("expected {want_n}"))
+            .note(format!("the signature is `{}({})`", c.name, sig.join(", ")));
+            self.err(d);
+        }
+        let mut need = c.effects;
+        let mut inout_places: Vec<(String, Span)> = Vec::new();
+        for (i, a) in arg_nodes.iter().enumerate() {
+            let e = exprs(a).next();
+            let Some(e) = e else { continue };
+            let label = if a.token(COLON).is_some() {
+                ident(a)
+            } else {
+                None
+            };
+            let has_inout = a.token(INOUT_KW).is_some();
+            let Some((pname, pty, pinout)) = c.params.get(i).cloned() else {
+                self.expr(&e, None);
+                continue;
+            };
+            if let Some(l) = &label {
+                if !pname.is_empty() && l.text() != pname {
+                    let d = Diagnostic::error(
+                        "E0317",
+                        self.loc(l.span()),
+                        format!(
+                            "argument {} of `{}` is `{pname}`, not `{}`",
+                            i + 1,
+                            c.name,
+                            l.text()
+                        ),
+                    )
+                    .label(format!("expected `{pname}`"))
+                    .note("argument labels must match the parameter names, in order (6.2)")
+                    .fix_edit(
+                        Safety::Safe,
+                        format!("write `{pname}`"),
+                        self.loc(l.span()),
+                        pname.clone(),
+                    );
+                    self.err(d);
+                }
+            }
+            let is_star = c.star.contains(&i);
+            let pty_r = self.shallow(&pty);
+            // A closure passed to a C function pointer must not capture.
+            let ffi_fnptr = match &pty_r {
+                Ty::Named(h, a)
+                    if self.b.is_ffi(*h)
+                        && info(self.db, *h).is_some_and(|x| x.name == "FnPtr") =>
+                {
+                    a.first().cloned()
+                }
+                _ => None,
+            };
+            if let Some(inner) = ffi_fnptr {
+                let wf = match self.shallow(&inner) {
+                    Ty::Fn(f) => Some((*f).clone()),
+                    _ => None,
+                };
+                if e.kind() == CLOSURE_EXPR {
+                    // A C function pointer is a bare code address (18.7).
+                    let (_, caps) = self.closure(&e, wf);
+                    let why = if caps.is_empty() {
+                        String::new()
+                    } else {
+                        format!(
+                            ", and this one captures {}",
+                            caps.iter()
+                                .map(|c| format!("`{c}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    };
+                    let d = Diagnostic::error("E1002", self.loc(e.trimmed_span()), format!("a C callback must be a named function, not a closure{why}"))
+                        .label("closure")
+                        .note("a C function pointer carries no environment (18.7); declare a top-level function with the callback's signature and pass it by name, and pass any state through the library's user-data pointer");
+                    self.err(d);
+                    continue;
+                }
+                // A named function with the callback's signature.
+                let t = self.expr(&e, Some(&inner));
+                let r = self.shallow(&t);
+                if matches!(r, Ty::Fn(_)) {
+                    self.coerce(&t, &inner, e.trimmed_span());
+                } else if !matches!(r, Ty::Error | Ty::Var(_)) {
+                    self.coerce(&t, &pty, e.trimmed_span());
+                }
+                continue;
+            }
+            if is_star || matches!(pty_r, Ty::Fn(_)) {
+                self.star_ok = is_star;
+            }
+            let at = if e.kind() == CLOSURE_EXPR {
+                let wf = match self.shallow(&pty) {
+                    Ty::Fn(f) => Some((*f).clone()),
+                    _ => None,
+                };
+                let (t, _) = self.closure(&e, wf.clone());
+                if let (Ty::Fn(cf), Some(wf)) = (&t, &wf) {
+                    if is_star || wf.star {
+                        need = need.union(cf.effects);
+                    } else {
+                        let extra = cf.effects.minus(wf.effects);
+                        if !extra.is_empty() {
+                            let d = Diagnostic::error("E0404", self.loc(e.trimmed_span()), format!("this closure uses {}, which the parameter `{pname}` of `{}` does not allow", extra.list(), c.name))
+                                .label(format!("uses {}", extra.list()))
+                                .note("a function parameter's type lists the effects a function passed there may use (8.4)");
+                            self.err(d);
+                        }
+                    }
+                }
+                self.coerce(&t, &pty, e.trimmed_span());
+                t
+            } else {
+                // A `Str` passed for an `ffi.CStr` parameter is copied into a
+                // NUL-terminated buffer for the call (18.4).
+                let cstr = matches!(&pty_r, Ty::Named(h, _) if self.b.is_ffi(*h) && info(self.db, *h).is_some_and(|x| x.name == "CStr"));
+                let t = if cstr {
+                    let t = self.expr(&e, Some(&pty));
+                    let is_str =
+                        matches!(self.shallow(&t), Ty::Named(h, _) if Some(h) == self.b.str_);
+                    if !is_str {
+                        self.coerce(&t, &pty, e.trimmed_span());
+                    }
+                    t
+                } else {
+                    self.check(&e, &pty)
+                };
+                if is_star {
+                    if let Ty::Fn(f) = self.shallow(&t) {
+                        need = need.union(f.effects);
+                    }
+                }
+                t
+            };
+            self.star_ok = false;
+            let _ = at;
+            // `inout` arguments (3.4).
+            if pinout {
+                let place = self.place_text(&e);
+                if !has_inout {
+                    let text = e.text().trim().to_string();
+                    let d = Diagnostic::error("E0603", self.loc(e.trimmed_span()), format!("`{pname}` is an `inout` parameter, so the argument must be marked: `inout {text}`"))
+                        .label("missing `inout`")
+                        .note("marking the argument shows at the call site that the function changes it (3.4)")
+                        .fix_edit(Safety::Safe, "add `inout`", self.loc(Span::at(e.trimmed_span().start)), "inout ");
+                    self.err(d);
+                } else {
+                    self.check_mutable_place(&e, true);
+                }
+                if let Some(p) = place {
+                    if let Some((_, prev)) = inout_places.iter().find(|(q, _)| overlaps(q, &p)) {
+                        let d = Diagnostic::error("E0605", self.loc(e.trimmed_span()), format!("`{p}` is passed as `inout` twice in one call"))
+                            .label("second `inout` use")
+                            .secondary(self.loc(*prev), "first `inout` use")
+                            .note("two `inout` arguments may not refer to overlapping places, since each call changes its own copy (3.4)");
+                        self.err(d);
+                    }
+                    inout_places.push((p, e.trimmed_span()));
+                }
+            } else if has_inout {
+                let d = Diagnostic::error("E0603", self.loc(e.trimmed_span()), format!("`{pname}` is not an `inout` parameter, so the argument cannot be marked `inout`"))
+                    .label("unexpected `inout`");
+                self.err(d);
+            }
+        }
+        for (a, b) in &c.eqs {
+            let (a, b) = (self.normalize(a), self.normalize(b));
+            self.unify(&a, &b);
+        }
+        for (t, iface, pname) in &c.bounds {
+            let why = if pname.is_empty() {
+                Some(format!("`{}` requires it in its `where` clause", c.name))
+            } else {
+                Some(format!(
+                    "`{}` requires its type parameter `{pname}` to implement it",
+                    c.name
+                ))
+            };
+            let t = self.normalize(t);
+            self.require(&t, *iface, span, why);
+        }
+        if !c.star_value {
+            let shown = c.name.clone();
+            self.perform(need, span, &shown);
+        }
+        self.last_call_discardable =
+            c.discardable || c.self_inout == Some(true) || c.params.iter().any(|p| p.2);
+        self.last_call_effects = need;
+        let ret = self.normalize(&c.ret);
+        // A scope must not escape `task.scope` (13.2).
+        if c.item.is_some_and(|i| {
+            self.is_std_item(i) && info(self.db, i).is_some_and(|x| x.name == "scope")
+        }) {
+            if let Some(sc) = self.b.scope {
+                let r = self.resolve(&ret);
+                let mut leaks = false;
+                r.walk(&mut |x| {
+                    if matches!(x, Ty::Named(h, _) if *h == sc) {
+                        leaks = true;
+                    }
+                });
+                if leaks {
+                    let d = Diagnostic::error("E0903", self.loc(span), "the task scope escapes `task.scope`")
+                        .label("returns the scope")
+                        .note("a `Scope` is only valid inside the function given to `task.scope`, which waits for every task it spawned (13.2); return the tasks' results instead");
+                    self.err(d);
+                }
+            }
+        }
+        ret
+    }
+
+    pub fn is_std_item(&self, id: ItemId) -> bool {
+        vow_hir::items::is_std_path(id.file(self.db).path(self.db))
+    }
+
+    // ----- Methods and fields -----
+
+    pub fn method_call(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let Some(recv) = n.children().next() else {
+            return Ty::Error;
+        };
+        let Some(name_tok) = n.child_tokens().filter(|t| t.kind() == IDENT).last() else {
+            return Ty::Error;
+        };
+        let name = name_tok.text().to_string();
+        let nspan = name_tok.span();
+        let args = n.child(ARG_LIST);
+        let span = n.trimmed_span();
+        let explicit: Option<Vec<Ty>> = n
+            .child(TYPE_ARGS)
+            .map(|ta| ta.children().map(|c| self.lower.ty(&c)).collect());
+        self.flush_lower();
+        match self.qualifier(&recv, None) {
+            Some(Res::Module(m)) => {
+                return match self.module_item(m, &name, nspan) {
+                    Res::Item(id, ItemKind::Fn | ItemKind::ExternFn) => {
+                        let mut c = self.callee_of(id, None, explicit);
+                        c.name = format!(
+                            "{}.{name}",
+                            self.module_name(m).rsplit('.').next().unwrap_or("")
+                        );
+                        self.call(c, args.as_ref(), span, None, want)
+                    }
+                    Res::Type(_) | Res::Item(..) => {
+                        let d = Diagnostic::error(
+                            "E0315",
+                            self.loc(nspan),
+                            format!("`{name}` is not a function"),
+                        )
+                        .label("not callable");
+                        self.err(d);
+                        self.skip_args(args.as_ref());
+                        Ty::Error
+                    }
+                    _ => {
+                        self.skip_args(args.as_ref());
+                        Ty::Error
+                    }
+                };
+            }
+            Some(Res::Type(t)) => {
+                return self.assoc_call(
+                    t,
+                    &name,
+                    (recv.trimmed_span(), nspan),
+                    args.as_ref(),
+                    span,
+                    want,
+                    explicit,
+                )
+            }
+            Some(Res::Variant(..)) | Some(Res::Error) => {
+                self.skip_args(args.as_ref());
+                return Ty::Error;
+            }
+            _ => {}
+        }
+        let rt = self.expr(&recv, None);
+        let r = self.resolve(&rt);
+        if matches!(r, Ty::Error | Ty::Var(_)) {
+            self.skip_args(args.as_ref());
+            return Ty::Error;
+        }
+        let found = self.env().method(&r, &name);
+        match found {
+            Some(m) => {
+                let sig = fn_sig(self.db, m.item);
+                if sig.sig.self_param.is_none() {
+                    // A function without `self` called on a value.
+                    let tn = self.show(&r);
+                    let d = Diagnostic::error("E0231", self.loc(nspan), format!("`{name}` has no `self` parameter, so call it on the type: `{tn}.{name}(...)`"))
+                        .label("associated function, not a method")
+                        .note("a function in an `impl` without `self` is called through the type (7.3)");
+                    // Replacing a variable with its type drops nothing.
+                    let d = if recv.kind() == PATH_EXPR && !tn.contains('_') {
+                        d.fix_edit(
+                            Safety::Safe,
+                            format!("call it on `{tn}`"),
+                            self.loc(recv.trimmed_span()),
+                            tn.clone(),
+                        )
+                    } else {
+                        d
+                    };
+                    self.err(d);
+                    self.skip_args(args.as_ref());
+                    return Ty::Error;
+                }
+                let c = self.callee_of(m.item, Some(&m), explicit);
+                let c = self.special_methods(c, &r, &name);
+                let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
+                if name == "spawn" && self.is_std_item(m.item) {
+                    self.check_spawn(args.as_ref());
+                }
+                t
+            }
+            None => {
+                // A field holding a function: `(s.f)(x)` written `s.f(x)`.
+                if let Some(ft) = self.field_type(&r, &name) {
+                    if let Ty::Fn(f) = self.shallow(&ft) {
+                        let c = self.callee_of_fn(name.clone(), &f, false);
+                        return self.call(c, args.as_ref(), span, None, want);
+                    }
+                }
+                self.unknown_method(&r, &name, nspan);
+                self.skip_args(args.as_ref());
+                Ty::Error
+            }
+        }
+    }
+
+    /// Adjustments the declarations cannot express.
+    fn special_methods(&mut self, c: Callee, _recv: &Ty, _name: &str) -> Callee {
+        c
+    }
+
+    /// `s.spawn(f)`: everything `f` captures must be sendable (13.4).
+    fn check_spawn(&mut self, args: Option<&SyntaxNode>) {
+        let Some(a) = args.and_then(|a| a.children_of(ARG).next()) else {
+            return;
+        };
+        let Some(e) = exprs(&a).next() else { return };
+        let caps = self.last_captures.clone();
+        let Some(send) = self.b.send else { return };
+        if e.kind() != CLOSURE_EXPR {
+            return;
+        }
+        for (name, t) in caps {
+            let r = self.resolve(&t);
+            if self.env().missing(&r, send, 0).is_some() || self.not_sendable(&r) {
+                let ts = self.show(&r);
+                let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, a `{ts}`, which cannot be sent to another task"))
+                    .label(format!("captures `{name}`"))
+                    .note("values that hold foreign resources or a task scope stay in the task that made them (13.4); pass the data the task needs instead");
+                self.err(d);
+                return;
+            }
+        }
+    }
+
+    /// Handles, `ffi` types and scopes stay in their task (13.4).
+    pub fn not_sendable(&self, t: &Ty) -> bool {
+        let mut bad = false;
+        t.walk(&mut |x| {
+            if let Ty::Named(h, _) = x {
+                let k = info(self.db, *h).map(|i| i.kind);
+                let handle = k == Some(ItemKind::Handle)
+                    && !crate::lower::has_attribute(self.db, *h, "sendable");
+                if handle || self.b.is_ffi(*h) || Some(*h) == self.b.scope {
+                    bad = true;
+                }
+            }
+        });
+        bad
+    }
+
+    pub fn unknown_method(&mut self, r: &Ty, name: &str, span: Span) {
+        let ts = self.show(r);
+        let names = self.method_names(r);
+        let close = close_matches(name, names.iter().map(String::as_str));
+        let mut d = Diagnostic::error(
+            "E0316",
+            self.loc(span),
+            format!("`{ts}` has no method `{name}`"),
+        )
+        .label("unknown method");
+        // Names other languages use for a method Vow spells differently.
+        let alias = METHOD_ALIASES
+            .iter()
+            .find(|(from, to)| *from == name && names.iter().any(|n| n == to))
+            .map(|(_, to)| *to);
+        if let Some(to) = alias {
+            d = d
+                .label(format!("Vow calls this `{to}`"))
+                .note(format!(
+                    "`{name}` is what other languages call `{to}` (15.1)"
+                ))
+                .fix_edit(Safety::Safe, format!("write `{to}`"), self.loc(span), to);
+            self.err(d);
+            return;
+        }
+        if let Some(c) = close.first() {
+            d = d.label(format!("did you mean `{c}`?"));
+            d = d.fix_edit(
+                Safety::Suggestion,
+                format!("write `{c}`"),
+                self.loc(span),
+                c.clone(),
+            );
+        }
+        if let Ty::Param(_, _, pn) = r {
+            d = d.note(format!("a type parameter has only the methods of its bounds; add a bound that provides `{name}`: `{pn}: SomeInterface`"));
+        }
+        self.err(d);
+    }
+
+    /// Every method name available on `t`, for suggestions.
+    pub fn method_names(&self, t: &Ty) -> Vec<String> {
+        let mut out = Vec::new();
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        let mut ifaces = Vec::new();
+        if let Ty::Named(h, _) = t {
+            let mut heads = vec![*h];
+            if self.b.int_kind(*h).is_some() {
+                heads.extend(self.b.int);
+            }
+            if self.b.is_float(*h) {
+                heads.extend(self.b.float);
+            }
+            for h in heads {
+                for &imp in idx.for_head(h) {
+                    let d = impl_def(self.db, imp);
+                    out.extend(d.methods.iter().map(|m| m.0.clone()));
+                    if let Some((i, _)) = &d.iface {
+                        ifaces.extend(with_supers(self.db, *i));
+                    }
+                }
+            }
+        }
+        ifaces.extend(self.env().param_bounds(t));
+        if let Ty::Any(i, _) = t {
+            ifaces.extend(with_supers(self.db, *i));
+        }
+        ifaces.extend(self.b.show);
+        for i in ifaces {
+            out.extend(
+                interface_def(self.db, i)
+                    .methods
+                    .iter()
+                    .map(|m| m.0.clone()),
+            );
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// `Type.name(...)`: a variant constructor or an associated function.
+    #[allow(clippy::too_many_arguments)]
+    fn assoc_call(
+        &mut self,
+        t: Ty,
+        name: &str,
+        (tspan, nspan): (Span, Span),
+        args: Option<&SyntaxNode>,
+        span: Span,
+        want: Option<&Ty>,
+        explicit: Option<Vec<Ty>>,
+    ) -> Ty {
+        let r = self.shallow(&t);
+        if let Ty::Named(e, _) = &r {
+            if let Some(i) = crate::expr::variant_index(self.db, *e, name) {
+                let (ety, fields) = self.instantiate_variant(*e, i, want);
+                let c = Callee {
+                    name: name.to_string(),
+                    item: None,
+                    params: fields
+                        .into_iter()
+                        .map(|t| (String::new(), t, false))
+                        .collect(),
+                    ret: ety,
+                    effects: Effects::NONE,
+                    star: Vec::new(),
+                    bounds: Vec::new(),
+                    eqs: Vec::new(),
+                    discardable: false,
+                    self_inout: None,
+                    generic_args: Vec::new(),
+                    star_value: false,
+                };
+                return self.call(c, args, span, None, want);
+            }
+            if crate::lower::info(self.db, *e).map(|i| i.kind) == Some(ItemKind::Enum)
+                && name.starts_with(|c: char| c.is_ascii_uppercase())
+            {
+                self.unknown_variant(*e, name, nspan);
+                self.skip_args(args);
+                return Ty::Error;
+            }
+        }
+        match self.env().method(&r, name) {
+            Some(m) => {
+                let c = self.callee_of(m.item, Some(&m), explicit);
+                let mut c = c;
+                if fn_sig(self.db, m.item).sig.self_param.is_some() {
+                    let given = args.map(|a| a.children_of(ARG).count()).unwrap_or(0);
+                    if given == c.params.len() {
+                        // `Counter.get()`: the arguments fit the method
+                        // without a receiver.
+                        self.no_receiver(&r, name, tspan, span);
+                        self.skip_args(args);
+                        return self.normalize(&c.ret);
+                    }
+                    // `Type.method(value, ...)`: the receiver is the first
+                    // argument.
+                    c.params.insert(0, ("self".into(), r.clone(), false));
+                }
+                c.name = format!("{}.{name}", self.show(&r));
+                self.call(c, args, span, None, want)
+            }
+            None => {
+                self.unknown_method(&r, name, nspan);
+                self.skip_args(args);
+                Ty::Error
+            }
+        }
+    }
+
+    /// E0230: a method called on its type with no value to work on.
+    fn no_receiver(&mut self, r: &Ty, name: &str, tspan: Span, span: Span) {
+        let tn = self.show(r);
+        let mut d = Diagnostic::error("E0230", self.loc(span), format!("`{name}` is a method of `{tn}`, so it needs a value: `value.{name}(...)`"))
+            .label("no receiver")
+            .note(format!("a method takes `self`; call it on a `{tn}` value, or pass the value first: `{tn}.{name}(value, ...)` (7.3)"));
+        // With exactly one value of the type in scope, call it on that.
+        let mut candidates: Vec<String> = Vec::new();
+        for scope in self.scopes.clone() {
+            for l in scope {
+                let lt = self.resolve(&l.ty);
+                if !l.name.starts_with('_')
+                    && self.unify_probe(&lt, r)
+                    && !matches!(lt, Ty::Var(_) | Ty::Error)
+                    && !candidates.contains(&l.name)
+                {
+                    candidates.push(l.name.clone());
+                }
+            }
+        }
+        match candidates.as_slice() {
+            [one] => {
+                // The fix reads the variable, so it is not unused.
+                if let Some(at) = self.find_local(one) {
+                    self.local_mut(at).used = true;
+                }
+                d = d.fix_edit(
+                    Safety::Safe,
+                    format!("call it on `{one}`"),
+                    self.loc(tspan),
+                    one.clone(),
+                );
+            }
+            [] => {}
+            many => {
+                d = d.note(format!(
+                    "values of type `{tn}` in scope: {}",
+                    many.iter()
+                        .map(|m| format!("`{m}`"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ))
+            }
+        }
+        self.err(d);
+    }
+
+    pub fn unknown_variant(&mut self, e: ItemId, name: &str, span: Span) {
+        let def = adt_def(self.db, e);
+        let ename = self.b.display_name(self.db, e);
+        let names: Vec<&str> = def.variants.iter().map(|v| v.name.as_str()).collect();
+        let close = close_matches(name, names.iter().copied());
+        let mut d = Diagnostic::error(
+            "E0223",
+            self.loc(span),
+            format!("`{ename}` has no variant `{name}`"),
+        )
+        .label("unknown variant")
+        .note(format!(
+            "its variants are {}",
+            names
+                .iter()
+                .map(|n| format!("`{n}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        if let Some(c) = close.first() {
+            d = d.fix_edit(
+                Safety::Suggestion,
+                format!("write `{c}`"),
+                self.loc(span),
+                c.clone(),
+            );
+        }
+        self.err(d);
+    }
+
+    /// The type of field `name` of `t`, if it has one.
+    pub fn field_type(&self, t: &Ty, name: &str) -> Option<Ty> {
+        let Ty::Named(h, args) = self.shallow(t) else {
+            return None;
+        };
+        if !matches!(
+            info(self.db, h).map(|i| i.kind),
+            Some(ItemKind::Struct | ItemKind::ExternStruct)
+        ) {
+            return None;
+        }
+        let def = adt_def(self.db, h);
+        let f = def.fields.iter().find(|f| f.name == name)?;
+        Some(f.ty.subst(&|o, k| {
+            if o == h {
+                args.get(k as usize).cloned()
+            } else {
+                None
+            }
+        }))
+    }
+
+    pub fn field_expr(&mut self, n: &SyntaxNode) -> Ty {
+        let Some(base) = n.children().next() else {
+            return Ty::Error;
+        };
+        // `t.0`
+        if let Some(i) = n.child_tokens().find(|t| t.kind() == INT) {
+            let bt = self.expr(&base, None);
+            let idx: usize = i.text().parse().unwrap_or(usize::MAX);
+            return match self.shallow(&bt) {
+                Ty::Tuple(ts) => match ts.get(idx) {
+                    Some(t) => t.clone(),
+                    None => {
+                        let s = self.show(&bt);
+                        let d = Diagnostic::error(
+                            "E0314",
+                            self.loc(i.span()),
+                            format!("`{s}` has no element {idx}"),
+                        )
+                        .label("out of range");
+                        self.err(d);
+                        Ty::Error
+                    }
+                },
+                Ty::Error | Ty::Var(_) => Ty::Error,
+                other => {
+                    let s = self.show(&other);
+                    let d = Diagnostic::error(
+                        "E0314",
+                        self.loc(i.span()),
+                        format!("`{s}` is not a tuple"),
+                    )
+                    .label("not a tuple");
+                    self.err(d);
+                    Ty::Error
+                }
+            };
+        }
+        let Some(name) = n.child_tokens().filter(|t| t.kind() == IDENT).last() else {
+            return Ty::Error;
+        };
+        match self.qualifier(&base, None) {
+            Some(Res::Module(m)) => {
+                return match self.module_item(m, name.text(), name.span()) {
+                    r @ (Res::Item(..) | Res::Variant(..)) => {
+                        self.res_value(r, name.span(), name.text(), None)
+                    }
+                    Res::Type(t) => self.res_value(Res::Type(t), name.span(), name.text(), None),
+                    _ => Ty::Error,
+                };
+            }
+            Some(Res::Type(t)) => {
+                let r = self.shallow(&t);
+                if let Ty::Named(e, _) = &r {
+                    if let Some(i) = crate::expr::variant_index(self.db, *e, name.text()) {
+                        return self.variant_value(*e, i, name.span(), None);
+                    }
+                    if info(self.db, *e).map(|i| i.kind) == Some(ItemKind::Enum)
+                        && name.text().starts_with(|c: char| c.is_ascii_uppercase())
+                    {
+                        self.unknown_variant(*e, name.text(), name.span());
+                        return Ty::Error;
+                    }
+                }
+                // `Type.CONST` or `Type.function` as a value.
+                return match self.env().method(&r, name.text()) {
+                    Some(m) => {
+                        let k = info(self.db, m.item).map(|i| i.kind);
+                        if k == Some(ItemKind::AssocConst) {
+                            let ct = crate::lower::const_ty(self.db, m.item).clone();
+                            replace_self(&ct, &r)
+                        } else {
+                            let c = self.callee_of(m.item, Some(&m), None);
+                            Ty::Fn(Arc::new(FnTy {
+                                params: c
+                                    .params
+                                    .iter()
+                                    .map(|p| ParamTy {
+                                        ty: p.1.clone(),
+                                        inout: p.2,
+                                        label: None,
+                                    })
+                                    .collect(),
+                                ret: c.ret,
+                                effects: c.effects,
+                                star: false,
+                            }))
+                        }
+                    }
+                    None => {
+                        self.unknown_method(&r, name.text(), name.span());
+                        Ty::Error
+                    }
+                };
+            }
+            Some(Res::Variant(..)) | Some(Res::Error) => return Ty::Error,
+            _ => {}
+        }
+        let bt = self.expr(&base, None);
+        let r = self.resolve(&bt);
+        if matches!(r, Ty::Error | Ty::Var(_)) {
+            return Ty::Error;
+        }
+        if let Some(t) = self.field_type(&r, name.text()) {
+            if let Ty::Named(h, _) = &r {
+                let def = adt_def(self.db, *h);
+                if let Some(f) = def.fields.iter().find(|f| f.name == name.text()) {
+                    let other =
+                        vow_hir::modules::module_of(self.db, h.file(self.db)) != self.names.module;
+                    if other && f.vis == vow_hir::items::Vis::Private {
+                        let sname = self.b.display_name(self.db, *h);
+                        let d = Diagnostic::error(
+                            "E0203",
+                            self.loc(name.span()),
+                            format!("field `{}` of `{sname}` is private", name.text()),
+                        )
+                        .label("private field");
+                        self.err(d);
+                    }
+                }
+            }
+            return t;
+        }
+        if let Ty::Named(h, _) = &r {
+            if matches!(
+                info(self.db, *h).map(|i| i.kind),
+                Some(ItemKind::Struct | ItemKind::ExternStruct)
+            ) {
+                let def = adt_def(self.db, *h);
+                let sname = self.b.display_name(self.db, *h);
+                self.unknown_field(def, &sname, name.text(), name.span());
+                return Ty::Error;
+            }
+        }
+        // A method named without a call.
+        if self.env().method(&r, name.text()).is_some() {
+            let d = Diagnostic::error(
+                "E0314",
+                self.loc(name.span()),
+                format!(
+                    "`{}` is a method; call it: `{}()`",
+                    name.text(),
+                    name.text()
+                ),
+            )
+            .label("method, not a field")
+            .fix_edit(
+                Safety::Suggestion,
+                "call it",
+                self.loc(Span::at(name.span().end)),
+                "()",
+            );
+            self.err(d);
+            return Ty::Error;
+        }
+        let s = self.show(&r);
+        let d = Diagnostic::error(
+            "E0314",
+            self.loc(name.span()),
+            format!("`{s}` has no field `{}`", name.text()),
+        )
+        .label("unknown field");
+        self.err(d);
+        Ty::Error
+    }
+
+    pub fn index_expr(&mut self, n: &SyntaxNode) -> Ty {
+        let es: Vec<SyntaxNode> = exprs(n).collect();
+        if n.child(TYPE_ARGS).is_some() {
+            // `f[T]` without a call.
+            if let Some(f) = es.first() {
+                return self.expr(f, None);
+            }
+            return Ty::Error;
+        }
+        let (Some(base), Some(idx)) = (es.first(), es.get(1)) else {
+            return Ty::Error;
+        };
+        let bt = self.expr(base, None);
+        let r = self.resolve(&bt);
+        match &r {
+            Ty::Named(h, a) if Some(*h) == self.b.list => {
+                let it = self.int_ty();
+                let xt = self.expr(idx, Some(&it));
+                if let Ty::Named(rh, _) = self.resolve(&xt) {
+                    if Some(rh) == self.b.range {
+                        self.check(idx, &Ty::Named(rh, vec![it].into()));
+                        return r.clone();
+                    }
+                }
+                self.coerce(&xt, &it, idx.trimmed_span());
+                a[0].clone()
+            }
+            Ty::Named(h, a) if Some(*h) == self.b.map => {
+                self.check(idx, &a[0]);
+                a[1].clone()
+            }
+            Ty::Error | Ty::Var(_) => {
+                self.expr(idx, None);
+                Ty::Error
+            }
+            _ => {
+                let s = self.show(&r);
+                let Some(ix) = self.b.index else {
+                    return Ty::Error;
+                };
+                let t = self.expr(idx, None);
+                // The key types `r` accepts: `K` of each `impl Index[K]`.
+                let mut keys: Vec<Ty> = Vec::new();
+                if let Ty::Named(h, _) = &r {
+                    for imp in impl_index(self.db, Workspace::get(self.db))
+                        .for_head(*h)
+                        .to_vec()
+                    {
+                        let d = impl_def(self.db, imp);
+                        let Some((i, args)) = &d.iface else { continue };
+                        if *i != ix {
+                            continue;
+                        }
+                        let mut sub = Vec::new();
+                        if crate::interfaces::match_ty(&d.self_ty, &r, imp, &mut sub) {
+                            if let Some(k) = args.first() {
+                                keys.push(k.subst(&|o, j| {
+                                    if o == imp {
+                                        sub.get(j as usize).cloned().flatten()
+                                    } else {
+                                        None
+                                    }
+                                }));
+                            }
+                        }
+                    }
+                }
+                if !keys.is_empty() {
+                    let fits = keys.iter().any(|k| self.unify_probe(&t, k));
+                    if fits && self.env().implements(&r, ix) {
+                        if let Some(k) = keys.iter().find(|k| self.unify_probe(&t, k)).cloned() {
+                            self.unify(&t, &k);
+                        }
+                        return self.env().assoc(&r, ix, "Output").unwrap_or(Ty::Error);
+                    }
+                    let ts = self.show(&t);
+                    let accepted = keys
+                        .iter()
+                        .map(|k| format!("`{}`", self.show(k)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let mut d = Diagnostic::error(
+                        "E0318",
+                        self.loc(n.trimmed_span()),
+                        format!("`{s}` cannot be indexed by `{ts}`"),
+                    )
+                    .label(format!("`{s}` accepts {accepted}"));
+                    if matches!(&r, Ty::Named(h, _) if Some(*h) == self.b.str_) {
+                        let base_text = base.text().trim().to_string();
+                        let idx_text = idx.text().trim().to_string();
+                        d = d
+                            .note("a string is UTF-8 bytes with no character type (2.6); slice it with a byte range, or ask for a character")
+                            .fix_edit(Safety::Suggestion, format!("call `{base_text}.char_at({idx_text})`"), self.loc(n.trimmed_span()), format!("{base_text}.char_at({idx_text})"));
+                    }
+                    self.err(d);
+                    return Ty::Error;
+                }
+                let d = Diagnostic::error("E0318", self.loc(n.trimmed_span()), format!("`{s}` cannot be indexed"))
+                    .label("does not implement `Index`")
+                    .note("lists index by `Int` and by ranges, maps by key, and other types only when they implement `Index` (7.7)");
+                self.err(d);
+                Ty::Error
+            }
+        }
+    }
+
+    pub fn try_expr(&mut self, n: &SyntaxNode) -> Ty {
+        let Some(e) = exprs(n).next() else {
+            return Ty::Error;
+        };
+        let t = self.expr(&e, None);
+        let r = self.resolve(&t);
+        let ret = if self.closures.is_empty() {
+            self.resolve(&self.ret.clone())
+        } else {
+            self.resolve(&self.closures.last().unwrap().ret.clone())
+        };
+        let qspan = n
+            .token(QUESTION)
+            .map(|q| q.span())
+            .unwrap_or(n.trimmed_span());
+        let (is_res, is_opt) = (
+            self.head_is(&r, self.b.result),
+            self.head_is(&r, self.b.option),
+        );
+        if !is_res && !is_opt {
+            if !matches!(r, Ty::Error | Ty::Var(_)) {
+                let s = self.show(&r);
+                let d = Diagnostic::error(
+                    "E0309",
+                    self.loc(qspan),
+                    format!("`?` needs a `Result` or an option, found `{s}`"),
+                )
+                .label("not a `Result` or option");
+                self.err(d);
+            }
+            return Ty::Error;
+        }
+        let inner = self.args_of(&r).first().cloned().unwrap_or(Ty::Error);
+        let fn_ok = if is_res {
+            self.head_is(&ret, self.b.result)
+        } else {
+            self.head_is(&ret, self.b.option)
+        };
+        if !fn_ok && !matches!(ret, Ty::Error | Ty::Var(_)) {
+            let rs = self.show(&ret);
+            let what = if is_res { "a `Result`" } else { "an option" };
+            let d = Diagnostic::error("E0309", self.loc(qspan), format!("`?` returns early with {what}, but `{}` returns `{rs}`", self.fn_name))
+                .label("cannot return the error from here")
+                .note(if is_res {
+                    "handle the error here with `match`, `.or(default)` or `.unwrap()`, or change the function to return `Result[_, E]` (10.3)"
+                } else {
+                    "handle the missing value here with `match`, `.or(default)` or `.unwrap()`, or change the function to return an option (10.3)"
+                });
+            self.err(d);
+            return inner;
+        }
+        if is_res && fn_ok {
+            let e1 = self.args_of(&r).get(1).cloned().unwrap_or(Ty::Error);
+            let e2 = self.args_of(&ret).get(1).cloned().unwrap_or(Ty::Error);
+            if !self.unify_probe(&e1, &e2) {
+                // `?` converts the error with `From` (10.3).
+                let ok = match (self.b.from, self.resolve(&e2)) {
+                    (Some(from), Ty::Named(h, _)) => self.has_from(h, &e1, from),
+                    _ => true,
+                };
+                if !ok {
+                    let a = self.show(&e1);
+                    let b2 = self.show(&e2);
+                    let d = Diagnostic::error("E0301", self.loc(qspan), format!("`?` cannot convert the error `{a}` into `{b2}`"))
+                        .label(format!("error is `{a}`"))
+                        .note(format!("implement `From[{a}]` for `{b2}`, or convert it with `.map_err(...)` (10.3)"));
+                    self.err(d);
+                }
+            } else {
+                self.unify(&e1, &e2);
+            }
+        }
+        inner
+    }
+
+    fn has_from(&self, target: ItemId, src: &Ty, from: ItemId) -> bool {
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        let src = self.resolve(src);
+        idx.for_head(target).iter().any(|&imp| {
+            let d = impl_def(self.db, imp);
+            match &d.iface {
+                Some((i, args)) if *i == from => args.first().is_none_or(|a| {
+                    a == &src
+                        || a.has_unknowns()
+                        || src.has_unknowns()
+                        || matches!(a, Ty::Param(..))
+                }),
+                _ => false,
+            }
+        })
+    }
+
+    pub fn prefix(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let Some(op) = n.first_token() else {
+            return Ty::Error;
+        };
+        let Some(e) = exprs(n).next() else {
+            return Ty::Error;
+        };
+        match op.kind() {
+            MINUS => {
+                if e.kind() == LITERAL {
+                    return self.literal(&e, want, true);
+                }
+                let t = self.expr(&e, want);
+                let r = self.resolve(&t);
+                if let Ty::Named(h, _) = &r {
+                    if self.b.int_kind(*h).is_some_and(|k| !k.signed) {
+                        let tn = self.b.display_name(self.db, *h);
+                        let text = e.text().trim().to_string();
+                        let d = Diagnostic::error("E0303", self.loc(op.span()), format!("`{tn}` is unsigned, so it cannot be negated"))
+                            .label(format!("`{text}` is `{tn}`"))
+                            .note(format!("an unsigned value has no negative counterpart (4.4); convert first, `-{text}.to_int()`, or use `{text}.wrapping_neg()` if wrapping is intended"));
+                        self.err(d);
+                        return Ty::Error;
+                    }
+                    let numeric = self.b.int_kind(*h).is_some_and(|k| k.signed)
+                        || self.b.is_float(*h)
+                        || crate::interfaces::is_ffi_int(self.db, &self.b, *h);
+                    if !numeric {
+                        if let Some(neg) = self.b.neg {
+                            self.require(&r, neg, n.trimmed_span(), None);
+                        }
+                    }
+                }
+                t
+            }
+            BANG => {
+                // `!` negates a `Bool`, and is bitwise not on integers (4.4).
+                let bt = self.bool_ty();
+                let t = self.expr(&e, want);
+                let r = self.shallow(&t);
+                let is_int = match &r {
+                    Ty::Var(v) => self.kinds[*v as usize] == crate::infer::VarKind::Int,
+                    Ty::Named(h, _) => self.b.int_kind(*h).is_some(),
+                    _ => false,
+                };
+                if is_int {
+                    return t;
+                }
+                self.coerce(&t, &bt, e.trimmed_span());
+                bt
+            }
+            _ => {
+                self.expr(&e, None);
+                Ty::Error
+            }
+        }
+    }
+
+    pub fn binary(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let es: Vec<SyntaxNode> = n.children().collect();
+        let Some(op) = n.child_tokens().find(|t| {
+            t.kind() != vow_syntax::SyntaxKind::WHITESPACE
+                && t.kind() != NEWLINE
+                && t.kind() != COMMENT
+        }) else {
+            return Ty::Error;
+        };
+        let span = n.trimmed_span();
+        if op.kind() == AS_KW {
+            if let Some(l) = es.first() {
+                self.expr(l, None);
+            }
+            return Ty::Error;
+        }
+        let (Some(l), Some(r)) = (es.first(), es.get(1)) else {
+            for e in &es {
+                self.expr(e, None);
+            }
+            return Ty::Error;
+        };
+        match op.kind() {
+            AMP2 | PIPE2 => {
+                let bt = self.bool_ty();
+                if l.kind() == LET_COND || r.kind() == LET_COND {
+                    self.condition(n);
+                    return bt;
+                }
+                self.check(l, &bt);
+                self.check(r, &bt);
+                bt
+            }
+            EQ2 | NEQ | LT | LTEQ | GT | GTEQ => {
+                let lt = self.expr(l, None);
+                let rt = self.expr(r, Some(&lt));
+                if !self.unify(&lt, &rt) {
+                    let a = self.show(&lt);
+                    let b = self.show(&rt);
+                    let d = Diagnostic::error("E0301", self.loc(span), format!("cannot compare `{a}` with `{b}`"))
+                        .label("different types")
+                        .note("both sides of a comparison must have the same type; numbers never convert implicitly (2.2)");
+                    self.err(d);
+                    return self.bool_ty();
+                }
+                let ordering = matches!(op.kind(), LT | LTEQ | GT | GTEQ);
+                let iface = if ordering { self.b.ord } else { self.b.eq };
+                if let Some(i) = iface {
+                    let t = self.resolve(&lt);
+                    if t.has_unknowns() {
+                        self.pending_compare.push((span, lt.clone(), i, ordering));
+                    } else {
+                        self.compare_check(span, &t, i, ordering);
+                    }
+                }
+                self.bool_ty()
+            }
+            PLUS | MINUS | STAR | SLASH | PERCENT | AMP | PIPE | CARET | SHL | SHR => {
+                let lt = self.expr(l, want);
+                let rt = self.expr(r, Some(&lt));
+                if !self.unify(&lt, &rt) {
+                    let a = self.show(&lt);
+                    let b = self.show(&rt);
+                    let mut d = Diagnostic::error(
+                        "E0301",
+                        self.loc(span),
+                        format!(
+                            "`{}` needs two values of the same type, found `{a}` and `{b}`",
+                            op.text()
+                        ),
+                    )
+                    .label(format!("`{a}` {} `{b}`", op.text()));
+                    d = d.note("numbers never convert implicitly; convert one side, for example `Float.from(n)` or `x.to_int()` (2.2)");
+                    self.err(d);
+                    return Ty::Error;
+                }
+                let t = self.resolve(&lt);
+                if let Ty::Named(h, _) = &t {
+                    let int = self.b.int_kind(*h).is_some()
+                        || crate::interfaces::is_ffi_int(self.db, &self.b, *h);
+                    let float = self.b.is_float(*h);
+                    let bits = matches!(op.kind(), AMP | PIPE | CARET | SHL | SHR);
+                    let ok = if bits {
+                        int
+                    } else if int || float {
+                        true
+                    } else if op.kind() == PLUS && Some(*h) == self.b.str_ {
+                        true
+                    } else {
+                        let iface = match op.kind() {
+                            PLUS => self.b.add,
+                            MINUS => self.b.sub,
+                            STAR => self.b.mul,
+                            SLASH => self.b.div,
+                            _ => self.b.rem,
+                        };
+                        iface.is_some_and(|i| self.env().implements(&t, i))
+                    };
+                    if !ok {
+                        let s = self.show(&t);
+                        let d = Diagnostic::error(
+                            "E0307",
+                            self.loc(span),
+                            format!("`{s}` does not support `{}`", op.text()),
+                        )
+                        .label("unsupported operator");
+                        self.err(d);
+                        return Ty::Error;
+                    }
+                }
+                lt
+            }
+            _ => {
+                self.expr(l, None);
+                self.expr(r, None);
+                Ty::Error
+            }
+        }
+    }
+
+    pub fn compare_check(&mut self, span: Span, t: &Ty, iface: ItemId, ordering: bool) {
+        if self.env().implements(t, iface) {
+            return;
+        }
+        let s = self.show(t);
+        let iname = if ordering { "Ord" } else { "Eq" };
+        if let Ty::Param(_, i, pn) = t {
+            if *i != u32::MAX {
+                self.require_now(
+                    t,
+                    iface,
+                    span,
+                    Some(format!(
+                        "comparing with `{}` needs `{pn}: {iname}`",
+                        if ordering { "<" } else { "==" }
+                    )),
+                );
+                return;
+            }
+        }
+        let note = if matches!(t, Ty::Fn(_)) {
+            "functions cannot be compared (7.8)".to_string()
+        } else {
+            format!("`{s}` does not implement `{iname}`; implement it or compare a field that does (7.8)")
+        };
+        let d = Diagnostic::error(
+            "E0304",
+            self.loc(span),
+            format!("values of type `{s}` cannot be compared"),
+        )
+        .label(format!("`{s}` is not `{iname}`"))
+        .note(note);
+        self.err(d);
+    }
+
+    /// `old(x)` in an `ensures` clause.
+    fn old_expr(&mut self, n: &SyntaxNode, args: Option<&SyntaxNode>) -> Ty {
+        if self.contract != crate::infer::Contract::Ensures {
+            let d = Diagnostic::error("E0702", self.loc(n.trimmed_span()), "`old(...)` is only available in an `ensures` clause")
+                .label("not in `ensures`")
+                .note("`old(e)` is the value `e` had when the function was called, so it only makes sense after the body runs (9.2)");
+            self.err(d);
+            self.skip_args(args);
+            return Ty::Error;
+        }
+        let Some(e) = args
+            .and_then(|a| a.children_of(ARG).next())
+            .and_then(|a| exprs(&a).next())
+        else {
+            return Ty::Error;
+        };
+        self.expr(&e, None)
+    }
+
+    // ----- Closures -----
+
+    /// Checks a closure; returns its type and the names it captures.
+    pub fn closure(&mut self, n: &SyntaxNode, want: Option<FnTy>) -> (Ty, Vec<String>) {
+        let params: Vec<SyntaxNode> = n
+            .child(PARAM_LIST)
+            .map(|p| p.children_of(CLOSURE_PARAM).collect())
+            .unwrap_or_default();
+        let ret_ann = n
+            .child(RET_TYPE)
+            .and_then(|r| r.children().next())
+            .map(|t| self.lower.ty(&t));
+        let ret = match (&ret_ann, &want) {
+            (Some(t), _) => t.clone(),
+            (None, Some(w)) => w.ret.clone(),
+            _ => self.fresh(),
+        };
+        self.closures.push(ClosureCx {
+            effects: Effects::NONE,
+            ret: ret.clone(),
+            captures: Vec::new(),
+            scope_depth: self.scopes.len(),
+        });
+        self.push_scope();
+        let mut ptys = Vec::new();
+        for (i, p) in params.iter().enumerate() {
+            let ann = p
+                .children()
+                .find(|c| crate::lower::is_type_node(c.kind()))
+                .map(|t| self.lower.ty(&t));
+            let wt = want
+                .as_ref()
+                .and_then(|w| w.params.get(i))
+                .map(|p| p.ty.clone());
+            let t = match (ann, wt) {
+                (Some(a), Some(w)) => {
+                    self.unify(&a, &w);
+                    a
+                }
+                (Some(a), None) => a,
+                (None, Some(w)) => w,
+                (None, None) => self.fresh(),
+            };
+            let inout = p.token(INOUT_KW).is_some();
+            if let Some(pat) = p.children().find(|c| crate::pats::is_pattern(c.kind())) {
+                self.bind_pattern(&pat, &t, false, true);
+                if inout {
+                    if let Some(name) = ident(&pat) {
+                        if let Some(at) = self.find_local(name.text()) {
+                            self.local_mut(at).mutable = true;
+                            self.local_mut(at).inout = true;
+                        }
+                    }
+                }
+            }
+            ptys.push(ParamTy {
+                ty: t,
+                inout,
+                label: None,
+            });
+        }
+        self.flush_lower();
+        if let Some(w) = &want {
+            if w.params.len() != params.len() && n.child(PARAM_LIST).is_some() {
+                let d = Diagnostic::error(
+                    "E0302",
+                    self.loc(n.trimmed_span()),
+                    format!(
+                        "this closure takes {} parameter{}, but {} {} expected",
+                        params.len(),
+                        if params.len() == 1 { "" } else { "s" },
+                        w.params.len(),
+                        if w.params.len() == 1 { "is" } else { "are" }
+                    ),
+                )
+                .label("wrong number of parameters");
+                self.err(d);
+            }
+        }
+        let saved_loops = std::mem::take(&mut self.loops);
+        let saved_div = self.diverged;
+        let body = n
+            .children()
+            .filter(|c| crate::infer::is_expr(c.kind()))
+            .last();
+        if let Some(b) = &body {
+            let t = self.expr(b, Some(&ret));
+            if !self.diverged || !self.is_never(&t) {
+                let unit_ok = self.resolve(&ret).is_unit() && b.kind() != BLOCK;
+                if !unit_ok {
+                    self.coerce(&t, &ret, tail_span(b));
+                }
+            }
+        }
+        self.diverged = saved_div;
+        self.loops = saved_loops;
+        self.pop_scope();
+        let cx = self.closures.pop().unwrap();
+        // Captures also count as captures of an enclosing closure.
+        if let Some(outer) = self.closures.last_mut() {
+            for (name, t) in &cx.captures {
+                let declared_outside = true;
+                if declared_outside && !outer.captures.iter().any(|(n2, _)| n2 == name) {
+                    outer.captures.push((name.clone(), t.clone()));
+                }
+            }
+        }
+        let caps: Vec<String> = cx
+            .captures
+            .iter()
+            .filter(|(name, _)| {
+                self.find_local(name)
+                    .is_some_and(|at| self.local(at).depth < self.depth() + 1)
+            })
+            .map(|(n, _)| n.clone())
+            .collect();
+        self.last_captures = cx.captures.clone();
+        let f = FnTy {
+            params: ptys,
+            ret,
+            effects: cx.effects,
+            star: false,
+        };
+        (Ty::Fn(Arc::new(f)), caps)
+    }
+}
+
+pub fn tail_span(b: &SyntaxNode) -> Span {
+    if b.kind() == BLOCK {
+        if let Some(last) = b.children().filter(|c| c.kind() == EXPR_STMT).last() {
+            return last.trimmed_span();
+        }
+    }
+    b.trimmed_span()
+}
+
+/// Two places overlap when one is a prefix of the other.
+fn overlaps(a: &str, b: &str) -> bool {
+    a == b
+        || a.starts_with(&format!("{b}."))
+        || b.starts_with(&format!("{a}."))
+        || a.starts_with(&format!("{b}["))
+        || b.starts_with(&format!("{a}["))
+}
+
+/// `t` with `from` replaced by `to`.
+pub fn replace(t: &Ty, from: &Ty, to: &Ty) -> Ty {
+    if t == from {
+        return to.clone();
+    }
+    match t {
+        Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| replace(x, from, to)).collect()),
+        Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| replace(x, from, to)).collect()),
+        Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
+            params: f
+                .params
+                .iter()
+                .map(|p| ParamTy {
+                    ty: replace(&p.ty, from, to),
+                    inout: p.inout,
+                    label: p.label.clone(),
+                })
+                .collect(),
+            ret: replace(&f.ret, from, to),
+            effects: f.effects,
+            star: f.star,
+        })),
+        _ => t.clone(),
+    }
+}
+
+/// Method names from other languages and the Vow method each one means.
+/// The fix applies only when the type has the Vow method.
+const METHOD_ALIASES: &[(&str, &str)] = &[
+    ("length", "len"),
+    ("size", "len"),
+    ("count", "len"),
+    ("add", "push"),
+    ("push_back", "push"),
+    ("pop_back", "pop"),
+    ("includes", "contains"),
+    ("has", "contains"),
+    ("contains_key", "contains"),
+    ("startsWith", "starts_with"),
+    ("endsWith", "ends_with"),
+    ("toLowerCase", "to_lower"),
+    ("toUpperCase", "to_upper"),
+    ("lower", "to_lower"),
+    ("upper", "to_upper"),
+    ("to_lowercase", "to_lower"),
+    ("to_uppercase", "to_upper"),
+    ("toString", "to_str"),
+    ("to_string", "to_str"),
+    ("strip", "trim"),
+    ("isEmpty", "is_empty"),
+    ("empty", "is_empty"),
+    ("indexOf", "index_of"),
+];
+
+/// An associated constant's type, with `Self` the type it was read from.
+pub fn replace_self(t: &Ty, s: &Ty) -> Ty {
+    t.subst(&|_, i| if i == u32::MAX { Some(s.clone()) } else { None })
+}

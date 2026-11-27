@@ -1,0 +1,386 @@
+//! Checking one item's body: setting up its parameters and running the
+//! checks that need the whole body.
+
+use std::sync::Arc;
+
+use vow_db::{Db, Workspace};
+use vow_diag::{Diagnostic, Span};
+use vow_hir::items::{item_info, ItemKind};
+use vow_hir::modules::module_of;
+use vow_hir::{Diag, ItemId};
+use vow_syntax::{SyntaxKind::*, SyntaxNode};
+
+use crate::infer::{exprs, BodyKind, Contract, Infer, Local};
+use crate::lower::{fn_sig, info, owner_context, syntax};
+use crate::ty::{Effects, Ty};
+
+#[salsa::tracked]
+pub fn body_diagnostics(db: &dyn Db, id: ItemId) -> Arc<Vec<Diag>> {
+    let Some(it) = info(db, id) else {
+        return Arc::new(Vec::new());
+    };
+    let Some(n) = syntax(db, id) else {
+        return Arc::new(Vec::new());
+    };
+    if vow_hir::items::is_std_path(id.file(db).path(db)) {
+        return Arc::new(Vec::new());
+    }
+    let diags = match it.kind {
+        ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn),
+        ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test),
+        ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name),
+        _ => Vec::new(),
+    };
+    Arc::new(diags)
+}
+
+/// The effects the package of `id` may use, from its own `[effects] allow`
+/// and the `[policy]` of packages depending on it.
+fn package_cap(db: &dyn Db, id: ItemId) -> Option<(Effects, &'static str)> {
+    let ws = Workspace::get(db);
+    let m = module_of(db, id.file(db))?;
+    let pkg = ws.modules(db)[m as usize].package;
+    let pkgs = ws.packages(db);
+    let p = &pkgs[pkg as usize];
+    if let Some(allow) = &p.effects_allow {
+        let set = allow
+            .iter()
+            .filter_map(|e| Effects::of(e))
+            .fold(Effects::NONE, Effects::union);
+        return Some((set, "allow"));
+    }
+    let mut cap: Option<Effects> = None;
+    for other in pkgs.iter() {
+        for (dep, allowed) in &other.policy {
+            if *dep == pkg {
+                let set = allowed
+                    .iter()
+                    .filter_map(|e| Effects::of(e))
+                    .fold(Effects::NONE, Effects::union);
+                cap = Some(cap.map_or(set, |c| Effects(c.0 & set.0)));
+            }
+        }
+    }
+    cap.map(|c| (c, "policy"))
+}
+
+fn check_fn(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, kind: BodyKind) -> Vec<Diag> {
+    let mut cx = Infer::new(db, id, kind);
+    cx.fn_name = if kind == BodyKind::Test {
+        format!("test {name}")
+    } else {
+        name.to_string()
+    };
+    cx.body_root = Some(n.clone());
+    cx.cap = package_cap(db, id);
+    let sig = fn_sig(db, id).sig.clone();
+    let owner = sig.owner;
+    if let Some(o) = owner {
+        owner_context(db, o, &mut cx.lower);
+        if let Some(st) = cx.lower.self_ty.clone() {
+            if let Ty::Param(i, u32::MAX, _) = &st {
+                let _ = i;
+            }
+        }
+    }
+    // The type parameters in scope: the owner's and the function's.
+    let mut generics = cx.lower.params.clone();
+    generics.extend(sig.generics.params.iter().cloned());
+    cx.generics = generics.clone();
+    cx.preds = sig.generics.preds.clone();
+    if let Some(o) = owner {
+        if info(db, o).map(|i| i.kind) == Some(ItemKind::Impl) {
+            cx.preds
+                .extend(crate::lower::impl_def(db, o).generics.preds.iter().cloned());
+        }
+    }
+    cx.lower.params = generics;
+    cx.ret = sig.ret.clone();
+    cx.ret_written = sig.ret_written;
+    // Tests may use every effect (14.1).
+    cx.effects = if kind == BodyKind::Test {
+        Effects::ALL
+    } else {
+        sig.effects
+    };
+    cx.effects_span = sig.effects_span;
+    cx.sig_end = n
+        .child(RET_TYPE)
+        .map(|r| r.trimmed_span().end)
+        .or_else(|| n.child(PARAM_LIST).map(|p| p.trimmed_span().end))
+        .unwrap_or(0);
+    // Parameters.
+    if let Some(inout) = sig.self_param {
+        let st = cx.lower.self_ty.clone().unwrap_or(Ty::Error);
+        let span = n
+            .child(PARAM_LIST)
+            .and_then(|p| p.child(SELF_PARAM))
+            .map(|s| s.trimmed_span())
+            .unwrap_or(Span::at(0));
+        cx.declare(Local {
+            name: "self".into(),
+            ty: st,
+            mutable: inout,
+            inout,
+            span,
+            depth: 0,
+            init: true,
+            star: false,
+            let_span: None,
+            used: false,
+            unused: None,
+        });
+    }
+    let star = sig.star_params();
+    for (i, p) in sig.params.iter().enumerate() {
+        if p.pattern {
+            if let Some(pl) = n.child(PARAM_LIST) {
+                if let Some(pn) = pl.children_of(PARAM).nth(i) {
+                    if let Some(pat) = pn.children().find(|c| crate::pats::is_pattern(c.kind())) {
+                        cx.check_pattern(&pat, &p.ty);
+                        cx.irrefutable(&pat, &p.ty, "a parameter");
+                        cx.bind_pattern(&pat, &p.ty, false, true);
+                    }
+                }
+            }
+            continue;
+        }
+        cx.declare(Local {
+            name: p.name.clone(),
+            ty: p.ty.clone(),
+            mutable: p.inout,
+            inout: p.inout,
+            span: p.name_span,
+            depth: 0,
+            init: true,
+            star: star.contains(&i),
+            let_span: None,
+            used: false,
+            unused: None,
+        });
+    }
+    // Property test parameters: `test "name" for (x: T)`.
+    if kind == BodyKind::Test {
+        test_params(&mut cx, n);
+    }
+    // Contracts.
+    for c in n.children_of(CONTRACT) {
+        let ensures = c.token(ENSURES_KW).is_some();
+        cx.contract = if ensures {
+            Contract::Ensures
+        } else {
+            Contract::Requires
+        };
+        cx.push_scope();
+        if ensures {
+            let rt = cx.ret.clone();
+            cx.declare(Local {
+                name: "result".into(),
+                ty: rt,
+                mutable: false,
+                inout: false,
+                span: c.trimmed_span(),
+                depth: 0,
+                init: true,
+                star: false,
+                let_span: None,
+                used: false,
+                unused: None,
+            });
+        }
+        if let Some(e) = exprs(&c).next() {
+            // W0005: a clause that holds whatever the function does.
+            if e.kind() == LITERAL && e.first_token().is_some_and(|t| t.kind() == TRUE_KW) {
+                let kw = if ensures { "ensures" } else { "requires" };
+                let d = Diagnostic::error("W0005", cx.loc(c.trimmed_span()), format!("`{kw} true` can never fail"))
+                    .label("always holds")
+                    .note(format!("a contract documents and checks a property that a wrong program could break (9.7); state the property, for example `{kw} {}`, or remove the clause", if ensures { "result >= 0" } else { "x > 0" }));
+                cx.err(d);
+            }
+            let t = cx.expr(&e, None);
+            let bt = cx.bool_ty();
+            if !cx.unify(&t, &bt) {
+                let s = cx.show(&t);
+                let d = Diagnostic::error(
+                    "E0703",
+                    cx.loc(e.trimmed_span()),
+                    format!("a contract must be a `Bool` condition, found `{s}`"),
+                )
+                .label(format!("this is `{s}`"))
+                .note("`requires` and `ensures` take a condition that must hold (9.1)");
+                cx.err(d);
+            }
+        }
+        cx.pop_scope();
+        cx.contract = Contract::None;
+    }
+    // The body.
+    if let Some(body) = n.child(BLOCK) {
+        let ret = cx.ret.clone();
+        let unit = cx.resolve(&ret).is_unit();
+        let want = if unit { None } else { Some(&ret) };
+        cx.discard_tail = unit;
+        let t = cx.block(&body, want);
+        let diverged = cx.diverged || cx.is_never(&t);
+        if !unit && !diverged {
+            let last = body
+                .children()
+                .filter(|c| matches!(c.kind(), LET_STMT | ASSIGN_STMT | EXPR_STMT))
+                .last();
+            let tail_unit = cx.resolve(&t).is_unit();
+            match last {
+                Some(l) if l.kind() == EXPR_STMT && !tail_unit => {
+                    cx.coerce(&t, &ret, crate::call::tail_span(&body));
+                }
+                _ => {
+                    let rs = cx.show(&ret);
+                    let (span, label) = match &last {
+                        Some(l) => (
+                            l.trimmed_span(),
+                            "the function ends here without a value".to_string(),
+                        ),
+                        None => (body.trimmed_span(), "empty body".to_string()),
+                    };
+                    let d = Diagnostic::error("E0305", cx.loc(span), format!("`{name}` must return `{rs}`, but this path reaches the end without a value"))
+                        .label(label)
+                        .note(format!("the last expression of the body is the return value (6.3); end every path with a `{rs}` value or `return`"));
+                    cx.err(d);
+                }
+            }
+        }
+    }
+    finish(cx)
+}
+
+/// `test "name" for (x: T, ...)`: every parameter type must implement
+/// `Arbitrary` (14.4).
+fn test_params(cx: &mut Infer, n: &SyntaxNode) {
+    let Some(pl) = n.child(PARAM_LIST) else {
+        return;
+    };
+    let sig = fn_sig(cx.db, cx.item).sig.clone();
+    for (p, param) in pl.children_of(PARAM).zip(sig.params.iter()) {
+        let r = cx.resolve(&param.ty);
+        if let Some(arb) = cx.b.arbitrary {
+            if !r.has_unknowns() && !arbitrary(cx, &r, arb) {
+                let s = cx.show(&r);
+                let d = Diagnostic::error("E1101", cx.loc(p.trimmed_span()), format!("`{s}` does not implement `Arbitrary`, so the test cannot generate values for `{}`", param.name))
+                    .label("cannot be generated")
+                    .note("a property test's parameters are generated randomly, so their types must implement `Arbitrary` (14.4); implement it, or build the value inside the test");
+                cx.err(d);
+            }
+        }
+    }
+}
+
+/// Built-in types, and compositions of `Arbitrary` types, implement
+/// `Arbitrary` (14.4).
+fn arbitrary(cx: &Infer, t: &Ty, arb: ItemId) -> bool {
+    let b = &cx.b;
+    match t {
+        Ty::Tuple(ts) => ts.iter().all(|x| arbitrary(cx, x, arb)),
+        Ty::Named(h, args) => {
+            let prim = b.int_kind(*h).is_some()
+                || b.is_float(*h)
+                || Some(*h) == b.bool_
+                || Some(*h) == b.str_;
+            let container = [b.list, b.option, b.result, b.map, b.set].contains(&Some(*h));
+            if prim {
+                return true;
+            }
+            if container {
+                return args.iter().all(|a| arbitrary(cx, a, arb));
+            }
+            cx.env().explicit_impl(*h, args, arb, 0).is_some()
+        }
+        Ty::Error => true,
+        _ => false,
+    }
+}
+
+fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str) -> Vec<Diag> {
+    let mut cx = Infer::new(db, id, BodyKind::Const);
+    cx.fn_name = name.to_string();
+    cx.body_root = Some(n.clone());
+    if let Some(o) = item_info(db, id).clone().and_then(|i| i.parent) {
+        owner_context(db, o, &mut cx.lower);
+    }
+    let ty = crate::lower::const_ty(db, id).clone();
+    // Report problems in the written type once, here.
+    if let Some(t) = n.children().find(|c| crate::lower::is_type_node(c.kind())) {
+        cx.lower.ty(&t);
+        cx.flush_lower();
+    }
+    if let Some(e) = exprs(n).next() {
+        cx.check(&e, &ty);
+    }
+    let refs = cx.const_refs.clone();
+    let mut out = finish(cx);
+    out.extend(crate::consts::const_checks(db, id, &refs));
+    out
+}
+
+/// Checks that need every constraint of the body: unresolved types,
+/// deferred bounds and literal ranges.
+fn finish(mut cx: Infer) -> Vec<Diag> {
+    cx.default_literals();
+    // E0102: integer literals out of range of their type.
+    for (span, text, neg, t) in std::mem::take(&mut cx.int_literals) {
+        let r = cx.resolve(&t);
+        let Ty::Named(h, _) = r else { continue };
+        let Some(k) = cx.b.int_kind(h) else { continue };
+        let v = crate::pats::parse_int(&text);
+        let val = v.map(|v| if neg { -v } else { v });
+        let ok = val.is_some_and(|v| v >= k.min() && v <= k.max());
+        if !ok {
+            let tn = cx.b.display_name(cx.db, h);
+            let d = Diagnostic::error(
+                "E0102",
+                cx.loc(span),
+                format!(
+                    "`{}{text}` does not fit in `{tn}`",
+                    if neg { "-" } else { "" }
+                ),
+            )
+            .label(format!("`{tn}` holds {} to {}", k.min(), k.max()))
+            .note(
+                "integer literals must fit their type (1.6); use a wider type or a smaller value",
+            );
+            cx.err(d);
+        }
+    }
+    for (span, t, iface, why) in std::mem::take(&mut cx.pending_bounds) {
+        let r = cx.resolve(&t);
+        if r.has_unknowns() {
+            continue;
+        }
+        cx.require_now(&r, iface, span, why);
+    }
+    for (span, t, iface, ordering) in std::mem::take(&mut cx.pending_compare) {
+        let r = cx.resolve(&t);
+        if r.has_unknowns() {
+            continue;
+        }
+        cx.compare_check(span, &r, iface, ordering);
+    }
+    // E0308: a binding whose type is still unknown.
+    let mut reported = Vec::new();
+    for (span, t) in std::mem::take(&mut cx.pending_lets) {
+        let r = cx.resolve(&t);
+        let mut unknown = false;
+        r.walk(&mut |x| {
+            if matches!(x, Ty::Var(_)) {
+                unknown = true;
+            }
+        });
+        if unknown && !r.has_error() && !reported.contains(&span) {
+            reported.push(span);
+            let s = cx.show(&r);
+            let d = Diagnostic::error("E0308", cx.loc(span), format!("cannot infer the full type of this binding: `{s}`"))
+                .label("type annotation needed")
+                .note("nothing in the function says what the `_` parts are; write the type, for example `let xs: [Int] = []` (4.2)");
+            cx.err(d);
+        }
+    }
+    cx.diags
+}

@@ -1,0 +1,604 @@
+//! Implementations: which types implement which interfaces (7.3, 7.8), and
+//! where a method comes from.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use vow_db::{Db, Workspace};
+use vow_hir::items::{file_items, item_info, ItemKind};
+use vow_hir::modules::module;
+use vow_hir::ItemId;
+
+use crate::builtins::Builtins;
+use crate::lower::{adt_def, impl_def, interface_def, with_supers, Bound, GenericParam};
+use crate::ty::Ty;
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct ImplIndex {
+    /// Impls by the item at the head of their self type.
+    pub by_head: Vec<(ItemId, Vec<ItemId>)>,
+    /// Impls whose self type has no item at its head (tuples, functions,
+    /// type parameters).
+    pub other: Vec<ItemId>,
+}
+
+impl ImplIndex {
+    pub fn for_head(&self, head: ItemId) -> &[ItemId] {
+        self.by_head
+            .iter()
+            .find(|(h, _)| *h == head)
+            .map(|(_, v)| v.as_slice())
+            .unwrap_or(&[])
+    }
+}
+
+/// Every impl of the program and the standard library.
+#[salsa::tracked]
+pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
+    let mut by_head: HashMap<ItemId, Vec<ItemId>> = HashMap::new();
+    let mut order: Vec<ItemId> = Vec::new();
+    let mut other = Vec::new();
+    for i in 0..ws.modules(db).len() {
+        let file = module(db, i as u32).file;
+        for it in file_items(db, file).items.iter() {
+            if it.kind != ItemKind::Impl {
+                continue;
+            }
+            match &impl_def(db, it.id).self_ty {
+                Ty::Named(h, _) => {
+                    if !by_head.contains_key(h) {
+                        order.push(*h);
+                    }
+                    by_head.entry(*h).or_default().push(it.id);
+                }
+                _ => other.push(it.id),
+            }
+        }
+    }
+    let by_head = order
+        .into_iter()
+        .map(|h| (h, by_head.remove(&h).unwrap_or_default()))
+        .collect();
+    Arc::new(ImplIndex { by_head, other })
+}
+
+/// Matches `pat`, written with the type parameters of `owner`, against `ty`,
+/// binding the parameters in `subst`. Unknown parts of `ty` match anything.
+pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -> bool {
+    match (pat, ty) {
+        (Ty::Param(o, i, _), _) if *o == owner => {
+            let i = *i as usize;
+            if subst.len() <= i {
+                subst.resize(i + 1, None);
+            }
+            match &subst[i] {
+                Some(prev) => prev == ty || prev.has_unknowns() || ty.has_unknowns(),
+                None => {
+                    subst[i] = Some(ty.clone());
+                    true
+                }
+            }
+        }
+        (_, Ty::Var(_) | Ty::Error) => true,
+        (Ty::Named(a, xs), Ty::Named(b, ys)) => {
+            a == b
+                && xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(x, y)| match_ty(x, y, owner, subst))
+        }
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(x, y)| match_ty(x, y, owner, subst))
+        }
+        (Ty::Fn(f), Ty::Fn(g)) => {
+            f.params.len() == g.params.len()
+                && f.params
+                    .iter()
+                    .zip(g.params.iter())
+                    .all(|(x, y)| match_ty(&x.ty, &y.ty, owner, subst))
+                && match_ty(&f.ret, &g.ret, owner, subst)
+        }
+        (Ty::Any(a, _), Ty::Any(b, _)) => a == b,
+        (Ty::Param(..), Ty::Param(..)) => pat == ty,
+        _ => false,
+    }
+}
+
+/// What the checker knows about type parameters where a question is asked.
+pub struct Env<'a> {
+    pub db: &'a dyn Db,
+    pub b: &'a Builtins,
+    pub params: &'a [GenericParam],
+    pub preds: &'a [(Ty, Bound)],
+}
+
+thread_local! {
+    /// Types whose structural implementation is being decided, so a
+    /// recursive type is assumed to implement the interface (7.8).
+    static VISITING: std::cell::RefCell<Vec<(Ty, ItemId)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Interfaces the compiler derives structurally (7.8).
+fn derivable(b: &Builtins, iface: ItemId) -> bool {
+    [b.eq, b.ord, b.hash, b.show, b.send].contains(&Some(iface))
+}
+
+impl Env<'_> {
+    /// The interfaces a type parameter is bounded by, with what they require.
+    pub fn param_bounds(&self, ty: &Ty) -> Vec<ItemId> {
+        let mut out = Vec::new();
+        if let Ty::Param(o, u32::MAX, _) = ty {
+            out.extend(with_supers(self.db, *o));
+        }
+        for p in self.params.iter().filter(|p| &p.ty == ty) {
+            for b in &p.bounds {
+                if let Bound::Iface { iface, .. } = b {
+                    out.extend(with_supers(self.db, *iface));
+                }
+            }
+        }
+        for (t, b) in self.preds {
+            if t == ty {
+                if let Bound::Iface { iface, .. } = b {
+                    out.extend(with_supers(self.db, *iface));
+                }
+            }
+        }
+        out
+    }
+
+    pub fn implements(&self, ty: &Ty, iface: ItemId) -> bool {
+        self.missing(ty, iface, 0).is_none()
+    }
+
+    /// Why `ty` does not implement `iface`: `Some("")` when it simply does
+    /// not, `Some(path)` naming the part that lacks it. `None` when it does.
+    pub fn missing(&self, ty: &Ty, iface: ItemId, depth: u32) -> Option<String> {
+        if depth > 12 {
+            return None;
+        }
+        let b = self.b;
+        match ty {
+            Ty::Var(_) | Ty::Error | Ty::Assoc(..) => None,
+            Ty::Param(..) => {
+                if self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
+            Ty::Any(i, _) => {
+                if with_supers(self.db, *i).contains(&iface) || Some(iface) == b.send {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
+            Ty::Fn(_) => {
+                if Some(iface) == b.show || Some(iface) == b.send {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
+            Ty::Tuple(xs) => {
+                if !derivable(b, iface) {
+                    return Some(String::new());
+                }
+                for (i, x) in xs.iter().enumerate() {
+                    if let Some(m) = self.missing(x, iface, depth + 1) {
+                        return Some(if m.is_empty() {
+                            format!(".{i}")
+                        } else {
+                            format!(".{i}{m}")
+                        });
+                    }
+                }
+                None
+            }
+            Ty::Named(head, args) => {
+                if Some(*head) == b.never {
+                    return None;
+                }
+                if self.explicit_impl(*head, args, iface, depth).is_some() {
+                    return None;
+                }
+                // `impl Int` stands for every integer type.
+                if b.int_kind(*head).is_some() && Some(*head) != b.int {
+                    if let Some(int) = b.int {
+                        if self.explicit_impl(int, &[], iface, depth).is_some() {
+                            return None;
+                        }
+                    }
+                }
+                if !derivable(b, iface) {
+                    return Some(String::new());
+                }
+                let key = (ty.clone(), iface);
+                if VISITING.with(|v| v.borrow().contains(&key)) {
+                    return None;
+                }
+                VISITING.with(|v| v.borrow_mut().push(key.clone()));
+                let r = self.structural(*head, args, iface, depth);
+                VISITING.with(|v| {
+                    let mut v = v.borrow_mut();
+                    if let Some(i) = v.iter().rposition(|k| *k == key) {
+                        v.remove(i);
+                    }
+                });
+                r
+            }
+        }
+    }
+
+    /// An impl of `iface` for `head[args]`, with its bounds satisfied.
+    pub fn explicit_impl(
+        &self,
+        head: ItemId,
+        args: &[Ty],
+        iface: ItemId,
+        depth: u32,
+    ) -> Option<(ItemId, Vec<Option<Ty>>)> {
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        let ty = Ty::Named(head, args.into());
+        for &imp in idx.for_head(head) {
+            let d = impl_def(self.db, imp);
+            let Some((i, _)) = &d.iface else { continue };
+            if !with_supers(self.db, *i).contains(&iface)
+                || (*i != iface && !self.implements_direct(*i, iface))
+            {
+                continue;
+            }
+            let mut subst = Vec::new();
+            if !match_ty(&d.self_ty, &ty, imp, &mut subst) {
+                continue;
+            }
+            let ok = d.generics.params.iter().enumerate().all(|(k, gp)| {
+                let Some(Some(arg)) = subst.get(k) else {
+                    return true;
+                };
+                gp.bounds.iter().all(|bd| match bd {
+                    Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
+                    Bound::Fn(_) => true,
+                })
+            });
+            if ok {
+                return Some((imp, subst));
+            }
+        }
+        None
+    }
+
+    fn implements_direct(&self, _i: ItemId, _iface: ItemId) -> bool {
+        // An impl of `Ord` makes the type `Eq` only if `Eq` is also
+        // implemented; the requirement is checked where the impl is.
+        false
+    }
+
+    fn structural(&self, head: ItemId, args: &[Ty], iface: ItemId, depth: u32) -> Option<String> {
+        let b = self.b;
+        let kind = item_info(self.db, head).clone().map(|i| i.kind);
+        // Built-in containers implement them when their parts do.
+        let std = Some(head) == b.option
+            || Some(head) == b.result
+            || Some(head) == b.list
+            || Some(head) == b.set
+            || Some(head) == b.map
+            || Some(head) == b.range;
+        if std {
+            if Some(head) == b.map && Some(iface) == b.ord {
+                return Some(String::new());
+            }
+            for a in args {
+                if let Some(m) = self.missing(a, iface, depth + 1) {
+                    return Some(m);
+                }
+            }
+            return None;
+        }
+        match kind {
+            Some(ItemKind::Struct) | Some(ItemKind::Enum) => {
+                let is_std = vow_hir::items::is_std_path(head.file(self.db).path(self.db));
+                // Plain data in the standard library (`FsError`) derives
+                // the structural interfaces like user types do.
+                let derivable = [b.send, b.eq, b.hash, b.show].contains(&Some(iface));
+                if is_std && !derivable {
+                    // Standard types declare what they implement.
+                    return if Some(iface) == b.show {
+                        None
+                    } else {
+                        Some(String::new())
+                    };
+                }
+                let def = adt_def(self.db, head);
+                let sub = |t: &Ty| {
+                    t.subst(&|o, i| {
+                        if o == head {
+                            args.get(i as usize).cloned()
+                        } else {
+                            None
+                        }
+                    })
+                };
+                for f in &def.fields {
+                    let t = sub(&f.ty);
+                    if matches!(&t, Ty::Named(h, _) if *h == head) {
+                        continue;
+                    }
+                    if let Some(m) = self.missing(&t, iface, depth + 1) {
+                        return Some(if m.is_empty() {
+                            format!(".{}", f.name)
+                        } else {
+                            format!(".{}{m}", f.name)
+                        });
+                    }
+                }
+                for v in &def.variants {
+                    for t in &v.fields {
+                        let t = sub(t);
+                        if matches!(&t, Ty::Named(h, _) if *h == head) {
+                            continue;
+                        }
+                        if let Some(m) = self.missing(&t, iface, depth + 1) {
+                            return Some(if m.is_empty() {
+                                format!(" ({})", v.name)
+                            } else {
+                                m
+                            });
+                        }
+                    }
+                }
+                None
+            }
+            Some(ItemKind::Handle) => {
+                // `@sendable` declares a handle safe to move between tasks.
+                let sendable =
+                    Some(iface) == b.send && crate::lower::has_attribute(self.db, head, "sendable");
+                if Some(iface) == b.show || sendable {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
+            _ => {
+                // Opaque standard types are sendable unless they are tied to
+                // one task.
+                if Some(iface) == b.send && Some(head) != b.scope {
+                    None
+                } else if Some(iface) == b.show {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
+        }
+    }
+}
+
+/// Where a method was found.
+#[derive(Clone, Debug)]
+pub struct MethodRef {
+    pub item: ItemId,
+    /// The impl or interface it belongs to.
+    pub owner: ItemId,
+    /// Arguments for the owner's type parameters.
+    pub owner_args: Vec<Ty>,
+    /// What `Self` means for this call.
+    pub self_ty: Ty,
+}
+
+impl Env<'_> {
+    /// Finds `name` on `ty`: inherent methods first, then interface methods.
+    /// `assoc` also finds functions without `self`.
+    pub fn method(&self, ty: &Ty, name: &str) -> Option<MethodRef> {
+        let b = self.b;
+        match ty {
+            Ty::Param(..) => {
+                for i in self.param_bounds(ty) {
+                    if let Some(m) = iface_method(self.db, i, name) {
+                        return Some(MethodRef {
+                            item: m,
+                            owner: i,
+                            owner_args: Vec::new(),
+                            self_ty: ty.clone(),
+                        });
+                    }
+                }
+                self.derived_method(ty, name)
+            }
+            Ty::Any(i, _) => {
+                for i in with_supers(self.db, *i) {
+                    if let Some(m) = iface_method(self.db, i, name) {
+                        return Some(MethodRef {
+                            item: m,
+                            owner: i,
+                            owner_args: Vec::new(),
+                            self_ty: ty.clone(),
+                        });
+                    }
+                }
+                None
+            }
+            Ty::Named(head, args) => {
+                let idx = impl_index(self.db, Workspace::get(self.db));
+                let mut heads = vec![*head];
+                if b.int_kind(*head).is_some() {
+                    heads.extend(b.int);
+                }
+                if b.is_float(*head) {
+                    heads.extend(b.float);
+                }
+                if let Some(ffi_int) = self.ffi_int_head(*head) {
+                    heads.push(ffi_int);
+                }
+                // Inherent impls.
+                for h in &heads {
+                    for &imp in idx.for_head(*h) {
+                        let d = impl_def(self.db, imp);
+                        if d.iface.is_some() {
+                            continue;
+                        }
+                        if let Some(m) = self.in_impl(imp, d, ty, *h != *head, name) {
+                            return Some(m);
+                        }
+                    }
+                }
+                // Interface impls, with the interface's default methods.
+                for h in &heads {
+                    for &imp in idx.for_head(*h) {
+                        let d = impl_def(self.db, imp);
+                        let Some((iface, iargs)) = &d.iface else {
+                            continue;
+                        };
+                        let mut subst = Vec::new();
+                        let generic_head = *h != *head;
+                        if !generic_head && !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                            continue;
+                        }
+                        if let Some(m) = self.in_impl(imp, d, ty, generic_head, name) {
+                            return Some(m);
+                        }
+                        for i in with_supers(self.db, *iface) {
+                            if let Some(m) = iface_method(self.db, i, name) {
+                                let owner_args = if i == *iface {
+                                    iargs.iter().map(|t| inst(t, imp, &subst)).collect()
+                                } else {
+                                    Vec::new()
+                                };
+                                return Some(MethodRef {
+                                    item: m,
+                                    owner: i,
+                                    owner_args,
+                                    self_ty: ty.clone(),
+                                });
+                            }
+                        }
+                    }
+                }
+                let _ = args;
+                self.derived_method(ty, name)
+            }
+            Ty::Tuple(_) | Ty::Fn(_) => self.derived_method(ty, name),
+            _ => None,
+        }
+    }
+
+    /// Methods of the structurally derived interfaces, such as `to_str`.
+    fn derived_method(&self, ty: &Ty, name: &str) -> Option<MethodRef> {
+        let b = self.b;
+        for i in [b.show, b.eq, b.ord, b.hash].into_iter().flatten() {
+            if let Some(m) = iface_method(self.db, i, name) {
+                if self.implements(ty, i) {
+                    return Some(MethodRef {
+                        item: m,
+                        owner: i,
+                        owner_args: Vec::new(),
+                        self_ty: ty.clone(),
+                    });
+                }
+            }
+        }
+        None
+    }
+
+    fn in_impl(
+        &self,
+        imp: ItemId,
+        d: &crate::lower::ImplDef,
+        ty: &Ty,
+        family: bool,
+        name: &str,
+    ) -> Option<MethodRef> {
+        let (_, m) = d
+            .methods
+            .iter()
+            .chain(d.consts.iter())
+            .find(|(n, _)| n == name)?;
+        let mut subst = Vec::new();
+        if !family && !match_ty(&d.self_ty, ty, imp, &mut subst) {
+            return None;
+        }
+        let owner_args = (0..d.generics.params.len())
+            .map(|k| subst.get(k).cloned().flatten().unwrap_or(Ty::Error))
+            .collect();
+        Some(MethodRef {
+            item: *m,
+            owner: imp,
+            owner_args,
+            self_ty: ty.clone(),
+        })
+    }
+
+    /// The `ffi` integer types share the methods of `Int`.
+    fn ffi_int_head(&self, head: ItemId) -> Option<ItemId> {
+        if is_ffi_int(self.db, self.b, head) {
+            self.b.int
+        } else {
+            None
+        }
+    }
+
+    /// The type bound to `name` by `ty`'s implementation of `iface`.
+    pub fn assoc(&self, ty: &Ty, iface: ItemId, name: &str) -> Option<Ty> {
+        match ty {
+            Ty::Named(head, _) => {
+                let idx = impl_index(self.db, Workspace::get(self.db));
+                for &imp in idx.for_head(*head) {
+                    let d = impl_def(self.db, imp);
+                    let Some((i, _)) = &d.iface else { continue };
+                    if !with_supers(self.db, *i).contains(&iface) && *i != iface {
+                        continue;
+                    }
+                    let mut subst = Vec::new();
+                    if !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                        continue;
+                    }
+                    if let Some((_, t)) = d.assoc.iter().find(|(n, _)| &**n == name) {
+                        return Some(inst(t, imp, &subst));
+                    }
+                }
+                None
+            }
+            Ty::Any(_, binds) => binds
+                .iter()
+                .find(|(n, _)| &**n == name)
+                .map(|(_, t)| t.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// `t` with the owner's parameters replaced by what was matched.
+pub fn inst(t: &Ty, owner: ItemId, subst: &[Option<Ty>]) -> Ty {
+    t.subst(&|o, i| {
+        if o == owner {
+            subst.get(i as usize).cloned().flatten().or(Some(Ty::Error))
+        } else {
+            None
+        }
+    })
+}
+
+/// A method declared in an interface body.
+pub fn iface_method(db: &dyn Db, iface: ItemId, name: &str) -> Option<ItemId> {
+    interface_def(db, iface)
+        .methods
+        .iter()
+        .find(|(n, _)| n == name)
+        .map(|(_, m)| *m)
+}
+
+pub fn is_ffi_int(db: &dyn Db, b: &Builtins, head: ItemId) -> bool {
+    b.is_ffi(head)
+        && item_info(db, head).clone().is_some_and(|i| {
+            matches!(
+                i.name.as_str(),
+                "CInt" | "CUInt" | "CLong" | "CULong" | "CSize" | "CChar"
+            )
+        })
+}

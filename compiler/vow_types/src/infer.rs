@@ -1,0 +1,743 @@
+//! Checking function bodies: types (chapter 4), effects (chapter 8),
+//! mutation (3.4), contracts (chapter 9) and patterns (chapter 5).
+//!
+//! Inference is bidirectional with unification variables. A type that
+//! cannot be known is `Ty::Error`, which unifies with everything and is
+//! never reported again, so one mistake gives one diagnostic.
+
+use std::sync::Arc;
+
+use vow_db::Db;
+use vow_diag::{Diagnostic, Edit, Fix, Safety, Span};
+use vow_hir::items::Vis;
+use vow_hir::modules::{module, visible};
+use vow_hir::{Diag, ItemId, Loc};
+use vow_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode, SyntaxToken};
+
+use crate::builtins::Builtins;
+use crate::interfaces::Env;
+use crate::lower::{Bound, GenericParam, Lower, Names};
+use crate::ty::{Effects, FnTy, ParamTy, Show, Ty};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VarKind {
+    General,
+    Int,
+    Float,
+}
+
+#[derive(Clone, Debug)]
+pub struct Local {
+    pub name: String,
+    pub ty: Ty,
+    pub mutable: bool,
+    pub inout: bool,
+    pub span: Span,
+    /// How many closures deep it was declared.
+    pub depth: usize,
+    /// Definitely assigned.
+    pub init: bool,
+    /// A `uses *` function parameter, which may only be called or passed on.
+    pub star: bool,
+    /// Declared by `let` with a type the checker had to infer, for E0308.
+    pub let_span: Option<Span>,
+    /// Read at least once.
+    pub used: bool,
+    /// For a binding that is reported when never read: the text that
+    /// replaces its name to keep it on purpose (`_x`, or `x: _x` in a
+    /// struct pattern shorthand), or `None` when no edit is safe.
+    pub unused: Option<Option<String>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct LoopCx {
+    pub label: Option<String>,
+    pub break_ty: Option<Ty>,
+    pub depth: usize,
+    /// `loop` (whose value comes from `break`) rather than `for`/`while`.
+    pub is_loop: bool,
+    pub broke: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ClosureCx {
+    pub effects: Effects,
+    pub ret: Ty,
+    /// Locals of enclosing functions it uses.
+    pub captures: Vec<(String, Ty)>,
+    pub scope_depth: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Contract {
+    None,
+    Requires,
+    Ensures,
+}
+
+/// Where a body sits, which decides what it may do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BodyKind {
+    Fn,
+    Test,
+    Const,
+}
+
+pub struct Infer<'a> {
+    pub db: &'a dyn Db,
+    pub item: ItemId,
+    pub b: Arc<Builtins>,
+    pub names: Names,
+    pub lower: Lower<'a>,
+    pub vars: Vec<Option<Ty>>,
+    pub kinds: Vec<VarKind>,
+    pub scopes: Vec<Vec<Local>>,
+    pub diags: Vec<Diag>,
+    pub ret: Ty,
+    pub ret_written: bool,
+    pub effects: Effects,
+    /// The function's declared effects, before any closure.
+    pub fn_name: String,
+    pub effects_span: Option<Span>,
+    pub sig_end: u32,
+    pub loops: Vec<LoopCx>,
+    pub closures: Vec<ClosureCx>,
+    pub contract: Contract,
+    pub kind: BodyKind,
+    pub generics: Vec<GenericParam>,
+    pub preds: Vec<(Ty, Bound)>,
+    /// Effects the package may use, from manifests (8.9, 12.7).
+    pub cap: Option<(Effects, &'static str)>,
+    /// Bindings declared by `let` whose types are checked at the end.
+    pub pending_lets: Vec<(Span, Ty)>,
+    /// Expressions already reported, to avoid duplicates.
+    pub reported: Vec<Span>,
+    pub has_self: bool,
+    pub self_inout: bool,
+    /// The current statement cannot finish normally.
+    pub diverged: bool,
+    /// Bounds whose types were not known when the call was checked.
+    pub pending_bounds: Vec<(Span, Ty, ItemId, Option<String>)>,
+    /// Comparisons whose operand types were not yet known.
+    pub pending_compare: Vec<(Span, Ty, ItemId, bool)>,
+    /// Integer literals, checked against their type at the end (E0102).
+    pub int_literals: Vec<(Span, String, bool, Ty)>,
+    /// A `uses *` parameter may be named here (called or passed on).
+    pub star_ok: bool,
+    /// Constants a constant's initializer reads.
+    pub const_refs: Vec<(ItemId, Span)>,
+    /// How many conditional branches enclose the current statement.
+    pub branch_depth: usize,
+    /// Variables assigned inside the current conditional branches.
+    pub assigned_in_branch: Vec<String>,
+    pub body_root: Option<SyntaxNode>,
+    pub last_call_discardable: bool,
+    /// Bindings already reported as unused.
+    pub reported_unused: Vec<Span>,
+    pub last_call_effects: Effects,
+    pub last_captures: Vec<(String, Ty)>,
+    /// The value of the block being checked is dropped, so its tail
+    /// expression is checked like a statement.
+    pub discard_tail: bool,
+}
+
+pub fn show(db: &dyn Db, b: &Builtins, t: &Ty) -> String {
+    Show { db, ty: t, b }.to_string()
+}
+
+impl<'a> Infer<'a> {
+    pub fn new(db: &'a dyn Db, item: ItemId, kind: BodyKind) -> Infer<'a> {
+        let mut lower = Lower::new(db, item);
+        lower.report = true;
+        let names = lower.names.clone();
+        let b = lower.b.clone();
+        Infer {
+            db,
+            item,
+            b,
+            names,
+            lower,
+            vars: Vec::new(),
+            kinds: Vec::new(),
+            scopes: vec![Vec::new()],
+            diags: Vec::new(),
+            ret: Ty::unit(),
+            ret_written: false,
+            effects: Effects::NONE,
+            fn_name: String::new(),
+            effects_span: None,
+            sig_end: 0,
+            loops: Vec::new(),
+            closures: Vec::new(),
+            contract: Contract::None,
+            kind,
+            generics: Vec::new(),
+            preds: Vec::new(),
+            cap: None,
+            pending_lets: Vec::new(),
+            reported: Vec::new(),
+            has_self: false,
+            self_inout: false,
+            diverged: false,
+            pending_bounds: Vec::new(),
+            pending_compare: Vec::new(),
+            int_literals: Vec::new(),
+            star_ok: false,
+            const_refs: Vec::new(),
+            branch_depth: 0,
+            assigned_in_branch: Vec::new(),
+            body_root: None,
+            last_call_discardable: false,
+            reported_unused: Vec::new(),
+            last_call_effects: Effects::NONE,
+            last_captures: Vec::new(),
+            discard_tail: false,
+        }
+    }
+
+    pub fn loc(&self, span: Span) -> Loc {
+        Loc::in_item(self.item.file(self.db), self.item, span)
+    }
+
+    pub fn err(&mut self, d: Diag) {
+        let span = d.primary.loc.span;
+        let code = d.code;
+        if self
+            .diags
+            .iter()
+            .any(|x| x.code == code && x.primary.loc.span == span)
+        {
+            return;
+        }
+        self.diags.push(d);
+    }
+
+    pub fn show(&self, t: &Ty) -> String {
+        let t = self.resolve(t);
+        let t = self.literal_defaults(&t);
+        show(self.db, &self.b, &t)
+    }
+
+    /// `t` with unresolved literal variables shown as their default type.
+    fn literal_defaults(&self, t: &Ty) -> Ty {
+        match t {
+            Ty::Var(v) => match self.kinds[*v as usize] {
+                VarKind::Int => self
+                    .b
+                    .int
+                    .map(|i| Ty::named(i, vec![]))
+                    .unwrap_or(Ty::Error),
+                VarKind::Float => self
+                    .b
+                    .float
+                    .map(|i| Ty::named(i, vec![]))
+                    .unwrap_or(Ty::Error),
+                VarKind::General => t.clone(),
+            },
+            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| self.literal_defaults(x)).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.literal_defaults(x)).collect()),
+            Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
+                params: f
+                    .params
+                    .iter()
+                    .map(|p| ParamTy {
+                        ty: self.literal_defaults(&p.ty),
+                        inout: p.inout,
+                        label: p.label.clone(),
+                    })
+                    .collect(),
+                ret: self.literal_defaults(&f.ret),
+                effects: f.effects,
+                star: f.star,
+            })),
+            _ => t.clone(),
+        }
+    }
+
+    pub fn env(&self) -> Env<'_> {
+        Env {
+            db: self.db,
+            b: &self.b,
+            params: &self.generics,
+            preds: &self.preds,
+        }
+    }
+
+    // ----- Variables and unification -----
+
+    pub fn fresh(&mut self) -> Ty {
+        self.vars.push(None);
+        self.kinds.push(VarKind::General);
+        Ty::Var((self.vars.len() - 1) as u32)
+    }
+
+    pub fn fresh_kind(&mut self, k: VarKind) -> Ty {
+        let t = self.fresh();
+        if let Ty::Var(v) = t {
+            self.kinds[v as usize] = k;
+        }
+        t
+    }
+
+    /// Follows bound variables at the top of `t`.
+    pub fn shallow(&self, t: &Ty) -> Ty {
+        let mut t = t.clone();
+        while let Ty::Var(v) = t {
+            match &self.vars[v as usize] {
+                Some(x) => t = x.clone(),
+                None => break,
+            }
+        }
+        t
+    }
+
+    /// `t` with every bound variable replaced.
+    pub fn resolve(&self, t: &Ty) -> Ty {
+        match self.shallow(t) {
+            Ty::Named(id, a) => Ty::Named(id, a.iter().map(|x| self.resolve(x)).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.resolve(x)).collect()),
+            Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
+                params: f
+                    .params
+                    .iter()
+                    .map(|p| ParamTy {
+                        ty: self.resolve(&p.ty),
+                        inout: p.inout,
+                        label: p.label.clone(),
+                    })
+                    .collect(),
+                ret: self.resolve(&f.ret),
+                effects: f.effects,
+                star: f.star,
+            })),
+            Ty::Any(i, bs) => Ty::Any(
+                i,
+                bs.iter()
+                    .map(|(n, t)| (n.clone(), self.resolve(t)))
+                    .collect(),
+            ),
+            Ty::Assoc(t, i, n) => {
+                let base = self.resolve(&t);
+                match self.env().assoc(&base, i, &n) {
+                    Some(x) => self.resolve(&x),
+                    None => Ty::Assoc(Arc::new(base), i, n),
+                }
+            }
+            t => t,
+        }
+    }
+
+    /// Defaults unconstrained literal variables: integers to `Int`, floats to
+    /// `Float` (2.2).
+    pub fn default_literals(&mut self) {
+        for i in 0..self.vars.len() {
+            if self.vars[i].is_none() {
+                match self.kinds[i] {
+                    VarKind::Int => self.vars[i] = self.b.int.map(|x| Ty::named(x, vec![])),
+                    VarKind::Float => self.vars[i] = self.b.float.map(|x| Ty::named(x, vec![])),
+                    VarKind::General => {}
+                }
+            }
+        }
+    }
+
+    fn is_int_head(&self, id: ItemId) -> bool {
+        self.b.int_kind(id).is_some() || crate::interfaces::is_ffi_int(self.db, &self.b, id)
+    }
+
+    fn occurs(&self, v: u32, t: &Ty) -> bool {
+        let mut found = false;
+        self.resolve(t).walk(&mut |x| {
+            if *x == Ty::Var(v) {
+                found = true;
+            }
+        });
+        found
+    }
+
+    fn bind(&mut self, v: u32, t: Ty) -> bool {
+        if t == Ty::Var(v) {
+            return true;
+        }
+        let k = self.kinds[v as usize];
+        match (&t, k) {
+            (Ty::Var(w), _) => {
+                let wk = self.kinds[*w as usize];
+                let merged = match (k, wk) {
+                    (VarKind::General, x) | (x, VarKind::General) => x,
+                    (a, b) if a == b => a,
+                    _ => return false,
+                };
+                self.kinds[*w as usize] = merged;
+            }
+            (Ty::Named(id, _), VarKind::Int) if !self.is_int_head(*id) => return false,
+            (Ty::Named(id, _), VarKind::Float) if !self.b.is_float(*id) => return false,
+            (Ty::Named(id, _), _) if Some(*id) == self.b.never => return true,
+            (Ty::Error, _) => {}
+            (_, VarKind::Int | VarKind::Float) if !matches!(t, Ty::Named(..)) => return false,
+            _ => {}
+        }
+        if self.occurs(v, &t) {
+            return false;
+        }
+        self.vars[v as usize] = Some(t);
+        true
+    }
+
+    pub fn is_never(&self, t: &Ty) -> bool {
+        matches!(self.shallow(t), Ty::Named(id, _) if Some(id) == self.b.never)
+    }
+
+    /// Makes `a` and `b` the same type. False when they cannot be.
+    pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
+        let a = self.shallow(a);
+        let b = self.shallow(b);
+        match (&a, &b) {
+            (Ty::Error, _) | (_, Ty::Error) => true,
+            (Ty::Var(v), _) => self.bind(*v, b.clone()),
+            (_, Ty::Var(v)) => self.bind(*v, a.clone()),
+            (Ty::Named(x, xs), Ty::Named(y, ys)) => {
+                if x == y && xs.len() == ys.len() {
+                    let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
+                    pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+                } else {
+                    Some(*x) == self.b.never || Some(*y) == self.b.never
+                }
+            }
+            (Ty::Named(x, _), _) | (_, Ty::Named(x, _)) if Some(*x) == self.b.never => true,
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+                if xs.len() != ys.len() {
+                    return false;
+                }
+                let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
+                pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+            }
+            (Ty::Fn(f), Ty::Fn(g)) => {
+                if f.params.len() != g.params.len() {
+                    return false;
+                }
+                let mut ok = true;
+                for (p, q) in f.params.iter().zip(g.params.iter()) {
+                    ok &= self.unify(&p.ty, &q.ty);
+                }
+                ok & self.unify(&f.ret, &g.ret)
+            }
+            (Ty::Param(..), Ty::Param(..)) => a == b,
+            (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
+            (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
+                let ra = self.resolve(&a);
+                let rb = self.resolve(&b);
+                if matches!(ra, Ty::Assoc(..)) || matches!(rb, Ty::Assoc(..)) {
+                    true
+                } else {
+                    self.unify(&ra, &rb)
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Checks that a value of type `found` can be used where `want` is
+    /// expected, reporting E0301 at `span` if not. Values convert to
+    /// `any I` when they implement `I` (7.10).
+    pub fn coerce(&mut self, found: &Ty, want: &Ty, span: Span) -> bool {
+        let w = self.shallow(want);
+        let f = self.shallow(found);
+        if self.is_never(&f) {
+            return true;
+        }
+        if let Ty::Any(i, _) = &w {
+            if !matches!(f, Ty::Any(..) | Ty::Var(_) | Ty::Error) {
+                let rf = self.resolve(&f);
+                if self.env().implements(&rf, *i) {
+                    return true;
+                }
+            }
+        }
+        // `T` where `T?` is expected is not converted implicitly; but a
+        // closure's effects are checked by the caller.
+        if self.unify(&f, &w) {
+            return true;
+        }
+        self.mismatch(found, want, span);
+        false
+    }
+
+    pub fn mismatch(&mut self, found: &Ty, want: &Ty, span: Span) {
+        let fs = self.show(found);
+        let ws = self.show(want);
+        let mut d = Diagnostic::error(
+            "E0301",
+            self.loc(span),
+            format!("expected `{ws}`, found `{fs}`"),
+        )
+        .label(format!("this is `{fs}`"));
+        let rf = self.resolve(found);
+        let rw = self.resolve(want);
+        if let Ty::Named(o, args) = &rw {
+            if Some(*o) == self.b.option && args.len() == 1 && self.unify_probe(&rf, &args[0]) {
+                d = d.note("wrap the value to make an option: `Some(...)`".to_string());
+                d = d.fix(Fix {
+                    message: "wrap it in `Some(...)`".into(),
+                    safety: Safety::Suggestion,
+                    edits: vec![
+                        Edit {
+                            loc: self.loc(Span::at(span.start)),
+                            text: "Some(".into(),
+                        },
+                        Edit {
+                            loc: self.loc(Span::at(span.end)),
+                            text: ")".into(),
+                        },
+                    ],
+                });
+            }
+        }
+        if let (Ty::Named(a, _), Ty::Named(b, _)) = (&rf, &rw) {
+            let fi = self.b.int_kind(*a).is_some() || self.b.is_float(*a);
+            let wi = self.b.int_kind(*b).is_some() || self.b.is_float(*b);
+            if fi && wi {
+                let bn = self.b.display_name(self.db, *b);
+                d = d.note(format!("numbers never convert implicitly; convert explicitly, for example `{bn}.from(x)` or `x.to_{}()` (2.2)", bn.to_lowercase()));
+            }
+        }
+        self.err(d);
+    }
+
+    /// Whether `a` and `b` could unify, without binding anything.
+    pub fn unify_probe(&mut self, a: &Ty, b: &Ty) -> bool {
+        let saved = (self.vars.clone(), self.kinds.clone());
+        let ok = self.unify(a, b);
+        self.vars = saved.0;
+        self.kinds = saved.1;
+        ok
+    }
+
+    // ----- Locals -----
+
+    pub fn push_scope(&mut self) {
+        self.scopes.push(Vec::new());
+    }
+
+    pub fn pop_scope(&mut self) {
+        let Some(scope) = self.scopes.pop() else {
+            return;
+        };
+        // W0001: a binding that is never read (3.2).
+        for l in scope {
+            let Some(fix) = &l.unused else { continue };
+            if l.used || l.name.starts_with('_') || self.reported_unused.contains(&l.span) {
+                continue;
+            }
+            self.reported_unused.push(l.span);
+            let mut d = Diagnostic::error(
+                "W0001",
+                self.loc(l.span),
+                format!("`{}` is never read", l.name),
+            )
+            .label("unused variable")
+            .note(format!(
+                "remove it, or name it `_{}` to keep it on purpose (3.2)",
+                l.name
+            ));
+            if let Some(text) = fix {
+                d = d.fix_edit(
+                    Safety::Safe,
+                    format!("rename it to `_{}`", l.name),
+                    self.loc(l.span),
+                    text.clone(),
+                );
+            }
+            self.err(d);
+        }
+    }
+
+    pub fn declare(&mut self, l: Local) {
+        if let Some(s) = self.scopes.last_mut() {
+            s.push(l);
+        }
+    }
+
+    pub fn depth(&self) -> usize {
+        self.closures.len()
+    }
+
+    /// Finds a local, newest first: (scope index, index).
+    pub fn find_local(&self, name: &str) -> Option<(usize, usize)> {
+        for (si, s) in self.scopes.iter().enumerate().rev() {
+            if let Some(li) = s.iter().rposition(|l| l.name == name) {
+                return Some((si, li));
+            }
+        }
+        None
+    }
+
+    pub fn local(&self, at: (usize, usize)) -> &Local {
+        &self.scopes[at.0][at.1]
+    }
+
+    pub fn local_mut(&mut self, at: (usize, usize)) -> &mut Local {
+        &mut self.scopes[at.0][at.1]
+    }
+
+    pub fn all_local_names(&self) -> Vec<String> {
+        self.scopes
+            .iter()
+            .flatten()
+            .map(|l| l.name.clone())
+            .collect()
+    }
+
+    // ----- Effects -----
+
+    /// What the innermost function or closure may do.
+    pub fn allowed(&self) -> Option<Effects> {
+        if self.closures.is_empty() {
+            Some(self.effects)
+        } else {
+            None
+        }
+    }
+
+    /// Records that the code at `span` performs `need`, as part of calling
+    /// `what`.
+    pub fn perform(&mut self, need: Effects, span: Span, what: &str) {
+        if need.is_empty() {
+            return;
+        }
+        if self.contract != Contract::None {
+            let d = Diagnostic::error("E0406", self.loc(span), format!("a contract cannot call `{what}`, which uses {}", need.list()))
+                .label("has effects")
+                .note("contracts are checked at run time and must not change what the program does, so they may only call functions without effects (9.1)");
+            self.err(d);
+            return;
+        }
+        if self.kind == BodyKind::Const && self.closures.is_empty() {
+            let d = Diagnostic::error("E0405", self.loc(span), format!("a constant cannot call `{what}`, which uses {}", need.list()))
+                .label("has effects")
+                .note("constants are evaluated at compile time, where no effect can happen (6.11); compute the value in a function instead");
+            self.err(d);
+            return;
+        }
+        if let Some(c) = self.closures.last_mut() {
+            c.effects = c.effects.union(need);
+            return;
+        }
+        let missing = need.minus(self.effects);
+        if !missing.is_empty() {
+            self.missing_effects(missing, span, what);
+            return;
+        }
+        if let Some((cap, why)) = self.cap {
+            let over = need.minus(cap);
+            if !over.is_empty() {
+                let code = if why == "allow" { "E0801" } else { "E0808" };
+                let msg = if why == "allow" {
+                    format!(
+                        "`{what}` uses {}, which this package's `[effects] allow` does not permit",
+                        over.list()
+                    )
+                } else {
+                    format!("`{what}` uses {}, which the `[policy]` of a package depending on this one does not permit", over.list())
+                };
+                let note = if why == "allow" {
+                    "a package's `vow.toml` caps the effects its code may use (8.9); add the effect to `[effects] allow` if the package should have it"
+                } else {
+                    "the depending package's `[policy]` lists the effects this dependency may use (12.7); widen the policy there or remove the call"
+                };
+                let d = Diagnostic::error(code, self.loc(span), msg)
+                    .label("not permitted for this package")
+                    .note(note);
+                self.err(d);
+            }
+        }
+    }
+
+    fn missing_effects(&mut self, missing: Effects, span: Span, what: &str) {
+        let names = missing.names();
+        let list = missing.list();
+        let fn_name = self.fn_name.clone();
+        let mut d = Diagnostic::error(
+            "E0404",
+            self.loc(span),
+            format!("`{what}` uses {list}, which `{fn_name}` does not declare"),
+        )
+        .label(format!("needs {list}"))
+        .note(format!("a function performs only the effects in its `uses` clause (8.2); add {list} to the signature of `{fn_name}`"));
+        if self.kind == BodyKind::Fn {
+            let all = self.effects.union(missing);
+            let text = all.names().join(", ");
+            let (at, new) = match self.effects_span {
+                Some(s) => (s, format!("uses {text}")),
+                None => (Span::at(self.sig_end), format!(" uses {text}")),
+            };
+            d = d.fix_edit(
+                Safety::Suggestion,
+                format!("add `uses {}` to `{fn_name}`", names.join(", ")),
+                self.loc(at),
+                new,
+            );
+        }
+        self.err(d);
+    }
+
+    pub fn module_name(&self, m: u32) -> String {
+        module(self.db, m).name
+    }
+
+    pub fn is_visible(&self, vis: Vis, owner_module: u32) -> bool {
+        match self.names.module {
+            Some(me) => visible(self.db, vis, me, owner_module),
+            None => true,
+        }
+    }
+}
+
+/// Text of the first IDENT token directly under `n`.
+pub fn ident(n: &SyntaxNode) -> Option<SyntaxToken> {
+    n.child_tokens().find(|t| t.kind() == IDENT)
+}
+
+pub fn first_child(n: &SyntaxNode) -> Option<SyntaxNode> {
+    n.children().next()
+}
+
+pub fn is_expr(k: SyntaxKind) -> bool {
+    matches!(
+        k,
+        LITERAL
+            | STRING
+            | PATH_EXPR
+            | SELF_EXPR
+            | PAREN_EXPR
+            | TUPLE_EXPR
+            | UNIT_EXPR
+            | LIST_EXPR
+            | MAP_EXPR
+            | STRUCT_LIT
+            | CALL_EXPR
+            | INDEX_EXPR
+            | FIELD_EXPR
+            | METHOD_CALL_EXPR
+            | TRY_EXPR
+            | PREFIX_EXPR
+            | BIN_EXPR
+            | RANGE_EXPR
+            | IF_EXPR
+            | MATCH_EXPR
+            | WHILE_EXPR
+            | FOR_EXPR
+            | LOOP_EXPR
+            | BREAK_EXPR
+            | CONTINUE_EXPR
+            | RETURN_EXPR
+            | CLOSURE_EXPR
+            | SELECT_EXPR
+            | BLOCK
+            | LET_COND
+    )
+}
+
+pub fn exprs(n: &SyntaxNode) -> impl Iterator<Item = SyntaxNode> + '_ {
+    n.children().filter(|c| is_expr(c.kind()))
+}
