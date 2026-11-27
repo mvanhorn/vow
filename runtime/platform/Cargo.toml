@@ -18,11 +18,13 @@ name = "vow_platform"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-corosensei = "0.3"
 polling = "3"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 webpki-roots = "1"
+
+[target.'cfg(not(windows))'.dependencies]
+corosensei = "0.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
