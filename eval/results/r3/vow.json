@@ -1,0 +1,114 @@
+{
+ "summary": {
+  "lang": "vow",
+  "tasks_fully_solved": 11,
+  "tasks": 11,
+  "tests_passed": 66,
+  "tests_total": 66,
+  "compile_attempts": 11,
+  "failed_compiles": 0,
+  "first_compile_clean": 11,
+  "loc": 867
+ },
+ "tasks": {
+  "bigmul": {
+   "present": true,
+   "passed": 4,
+   "total": 4,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 164,
+   "builds": true
+  },
+  "dijkstra": {
+   "present": true,
+   "passed": 6,
+   "total": 6,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 93,
+   "builds": true
+  },
+  "exprcalc": {
+   "present": true,
+   "passed": 4,
+   "total": 4,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 123,
+   "builds": true
+  },
+  "intervals": {
+   "present": true,
+   "passed": 6,
+   "total": 6,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 55,
+   "builds": true
+  },
+  "jsonagg": {
+   "present": true,
+   "passed": 11,
+   "total": 11,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 94,
+   "builds": true
+  },
+  "ledger": {
+   "present": true,
+   "passed": 5,
+   "total": 5,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 75,
+   "builds": true
+  },
+  "lru": {
+   "present": true,
+   "passed": 5,
+   "total": 5,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 65,
+   "builds": true
+  },
+  "orders": {
+   "present": true,
+   "passed": 5,
+   "total": 5,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 62,
+   "builds": true
+  },
+  "rpn": {
+   "present": true,
+   "passed": 6,
+   "total": 6,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 56,
+   "builds": true
+  },
+  "toposort": {
+   "present": true,
+   "passed": 6,
+   "total": 6,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 50,
+   "builds": true
+  },
+  "wordfreq": {
+   "present": true,
+   "passed": 8,
+   "total": 8,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 30,
+   "builds": true
+  }
+ }
+}

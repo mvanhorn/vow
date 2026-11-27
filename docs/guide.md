@@ -46,6 +46,8 @@ fn main() uses io {
 
 Rules visible here:
 
+- `print` writes a value and a newline. Strings print raw (`print("hi")` prints `hi`); other values print in their literal form (`[1, 2]`, `Some("a")`, `Point { x: 1, y: 2 }`).
+
 - `let` is immutable, `var` is mutable. Assigning to a `let` is error E0601 and `vow fix` turns it into `var`.
 - The last expression of a block is its value. `return` exists for early exits.
 - Strings interpolate with `{expr}`. Write `\{` for a literal brace.
@@ -389,7 +391,7 @@ fn main() uses io {
 }
 ```
 
-Operators: `+ - * / %`, comparisons, `&& || !`. `/` on Int truncates and panics on zero. `+` concatenates strings. There is no `++`.
+`break` and `continue` work in every loop. Operators: `+ - * / %`, comparisons, `&& || !`. Comparisons work on any ordered type, including strings, lists and tuples (element by element), so `[1, 2] < [1, 3]` and `(2, "a") < (2, "b")` hold. `/` on Int truncates and panics on zero. `+` concatenates strings. There is no `++`.
 
 ## Collections
 

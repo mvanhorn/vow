@@ -50,11 +50,11 @@ Vow keeps the checking and drops the parts that cost agents the most:
 - Contracts. `requires` and `ensures` are checked at runtime by default.
 - Integer overflow, out-of-bounds indexing and division by zero stop the program with the source location, never wrap silently.
 - Diagnostics as data. Every error has a stable code, `vow check --json` emits one JSON object per line, and fixes are marked applicable or suggestion-only. `vow fix` applies only the ones that can't change meaning, so it can't silence the checks.
-- One document. `vow guide` prints the whole language (about 3,500 words). Every example in it is compiled and run in CI.
+- One document. `vow guide` prints the whole language (about 2,500 words). Every example in it is compiled and run in CI.
 
 ## Status
 
-Vow is a working compiler, not a finished ecosystem. What exists today:
+The compiler works today; the ecosystem around it is thin. What exists:
 
 | Area | State |
 | --- | --- |
@@ -77,9 +77,23 @@ Not there yet: concurrency, a package manager, incremental compilation, a debugg
 | 1: 8 tasks from scratch | Sonnet | 46 hidden tests | 46/46 | 46/46 | 46/46 |
 | 2: 3 harder tasks + 2 change requests | Haiku | 30 hidden tests | 30/30, 1 failed build | 30/30 | 30/30 |
 | 2: lines of code | | | 671 | 779 | 862 |
-| 3: 11 tasks, compile-only | Haiku | 61 hidden tests | ROUND3_VOW | ROUND3_GO | ROUND3_RUST |
+| 3: 11 tasks, compile-only (no test runs) | Haiku | 66 hidden tests | 66/66 | 66/66 | 66/66 |
+| 3: failed builds | | | 0 | 0 | 0 |
+| 3: lines of code | | | 867 | 1,138 | 1,170 |
 
-The honest reading of rounds 1 and 2: with the agent allowed to run its own tests, all three languages reach full marks on these tasks, and Vow gets there despite having no training data at all. Round 3 removes test runs, so the compiler is the only feedback.
+On these tasks all three languages reach full marks, even when the agent may not run its code, so this eval does not separate them on correctness. It does show that an agent that has never seen Vow, working from `vow guide` alone, writes correct Vow on the first build as reliably as it writes Go and Rust, in about a quarter fewer lines.
+
+The languages differ in what happens when the agent gets something wrong. `eval/hazards/` seeds ten common agent mistakes (an enum case added but not handled, an ignored error, a missing map key used as a value, a parse result used unchecked, silent overflow, a "copy" that aliases, a side effect slipped into a helper, a discarded result of `trim`, map-order dependence, and an off-by-one index as a control) into the same small program in each language, builds in release mode, and records how each one surfaces:
+
+| | Vow | Go | Rust |
+| --- | --- | --- | --- |
+| Rejected at compile time | 6 | 0 | 4 |
+| Impossible by design | 2 | 0 | 0 |
+| Fails loudly at runtime | 2 | 1 | 1 |
+| Runs silently, wrong | 0 | 9 | 5 |
+| Score (2 / 2 / 1 / 0) | 18/20 | 1/20 | 9/20 |
+
+That suite was written to probe the hazards Vow targets, so read it as a description of the design rather than a neutral benchmark. The cases and the runner are in the repo.
 
 Each round also fed fixes back into Vow (see the merged PRs): missing prelude helpers (`sort_by_key`, `Heap`, `Map.update`, string predicates), a mis-parsed `-o` flag, `vow api` hiding `json.parse`, and `if` statements whose branches had different types.
 
@@ -110,7 +124,7 @@ Measured on an M-series Mac (`bench/`, best of three runs, release builds):
 | JSON diagnostics with fixes | yes, every error | no | yes (`--error-format=json`) |
 | Whole language in one tested doc | yes | no | no |
 
-Other agent-first languages cover parts of this ground. Zero (Vercel Labs) stores programs as a semantic graph and returns JSON diagnostics with typed repairs. Mog (Voltropy) is an embedded, statically typed language with a 3,200-token spec and host-granted capabilities. MoonBit constrains model sampling with its type checker. Vera pairs contracts with an SMT solver, and Sigil checks declared effects against inferred ones. HBS (Perry Metzger) compiles but is not yet aimed at users. Vow's bet is the combination: value semantics instead of a borrow checker, effects with a project-wide policy, contracts on by default, and a compiler fast enough that the agent loop stays tight.
+Other agent-first languages cover parts of this ground. Zero (Vercel Labs) stores programs as a semantic graph and returns JSON diagnostics with typed repairs. Mog (Voltropy) is an embedded, statically typed language with a 3,200-token spec and host-granted capabilities. MoonBit constrains model sampling with its type checker. Vera pairs contracts with an SMT solver, and Sigil checks declared effects against inferred ones. HBS (Perry Metzger) compiles but is not yet aimed at users. Vow combines value semantics in place of a borrow checker, effects with a project-wide policy, and contracts on by default, with a compiler fast enough to keep the agent loop short.
 
 ## Getting started
 

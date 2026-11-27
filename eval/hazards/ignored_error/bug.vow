@@ -1,0 +1,11 @@
+fn parse_port(s: Str) -> Result[Int, Str] {
+    match s.parse_int() {
+        Some(n) => Ok(n),
+        None => Err("bad port {s}"),
+    }
+}
+
+fn main() uses io {
+    parse_port("80x")
+    print("configured")
+}

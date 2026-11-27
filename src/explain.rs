@@ -99,6 +99,7 @@ Implement it with `impl Eq for MyType { ... }`. Structs and enums get structural
     ("E0309", "`?` in the wrong function", "`?` returns early on `Err` or `None`. It only works inside a function whose return type is a `Result` (for `Result` operands) or an optional (for optional operands).
 
 In `main`, handle the error with `match` instead."),
+    ("E0310", "unused result of a pure call", "A call returns a value that is thrown away, and the call has no other effect: it performs no effects and modifies nothing. So the statement does nothing, which is almost always a bug, typically from expecting a method like `trim` or `sorted` to change its receiver.\n\nUse the result (`s = s.trim()`, `xs = xs.sorted()`, or the in-place `xs.sort()`), or discard it deliberately with `let _ = f()`."),
     ("E0311", "uninitialized variable", "Every `let` and `var` must have an initial value."),
     ("E0312", "`break` / `continue` outside a loop", "`break` and `continue` only work inside `for`, `while` and `loop`."),
     ("E0313", "not iterable", "`for` iterates over lists, sets, maps (yielding `(key, value)`), strings (yielding one-character strings), and ranges `a..b`."),

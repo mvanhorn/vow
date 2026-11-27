@@ -34,6 +34,8 @@ pub(crate) struct FnCtx {
     self_ty: Option<Ty>,
     pending_bounds: Vec<(Ty, IfaceId, Span)>,
     touched: Vec<ExprId>,
+    /// Counts effect uses and local mutations, to tell whether a statement did anything.
+    side_effects: u64,
     is_test: bool,
     /// Expressions whose value is a `uses *` parameter in an allowed position.
     star_ok: HashSet<ExprId>,
@@ -118,6 +120,7 @@ impl<'a> Checker<'a> {
             self_ty,
             pending_bounds: vec![],
             touched: vec![],
+            side_effects: 0,
             is_test: false,
             star_ok: HashSet::new(),
         }
@@ -387,6 +390,20 @@ impl<'a> Checker<'a> {
         None
     }
 
+    /// A call to a named function or method whose arguments are not closures.
+    fn is_plain_call(&self, e: &Expr) -> bool {
+        let args = match &e.kind {
+            ExprKind::Call { callee, args } => {
+                if !matches!(self.res[callee.id as usize], Some(Res::Fn(..))) && !matches!(callee.kind, ExprKind::Field { .. }) {
+                    return false;
+                }
+                args
+            }
+            _ => return false,
+        };
+        args.iter().all(|a| !matches!(a.expr.kind, ExprKind::Closure { .. }) && !matches!(self.expr_ty[a.expr.id as usize], Ty::Fn(_)))
+    }
+
     fn record(&mut self, cx: &mut FnCtx, e: &Expr, t: Ty) -> Ty {
         self.expr_ty[e.id as usize] = t.clone();
         cx.touched.push(e.id);
@@ -402,6 +419,7 @@ impl<'a> Checker<'a> {
         if eff.is_empty() {
             return;
         }
+        cx.side_effects += 1;
         if let Some(frame) = cx.closures.last_mut() {
             frame.effects = frame.effects.union(eff);
             frame.effect_sites.push((eff, span));
@@ -553,8 +571,16 @@ impl<'a> Checker<'a> {
                 (Ty::Unit, false)
             }
             StmtKind::Expr(e) => {
+                let before = cx.side_effects;
                 let t = self.check_expr(cx, e, expected);
                 let rt = self.resolve(&t);
+                if !is_last && cx.side_effects == before && self.is_plain_call(e) && !matches!(rt, Ty::Unit | Ty::Never | Ty::Error) && !matches!(&rt, Ty::Adt(id, _) if *id == self.result_adt) {
+                    let ts = self.show(&rt);
+                    self.err(
+                        Diagnostic::error("E0310", e.span, format!("the result of this call (`{ts}`) is unused, and the call has no other effect"))
+                            .help("it does not change its arguments; use the result (`s = s.trim()`) or discard it deliberately with `let _ = ...`"),
+                    );
+                }
                 if let Ty::Adt(id, _) = &rt {
                     if *id == self.result_adt && !(is_last && expected.is_some_and(|x| matches!(self.resolve(x), Ty::Adt(i, _) if i == self.result_adt))) {
                         let has_q = self.fn_returns_result(cx);
@@ -725,6 +751,7 @@ impl<'a> Checker<'a> {
     }
 
     fn require_mutable_local(&mut self, cx: &mut FnCtx, id: LocalId, span: Span, for_assign: bool) {
+        cx.side_effects += 1;
         let l = cx.locals[id as usize].clone();
         if l.mutable || l.inout {
             if cx.local_level[id as usize] < cx.level() {
