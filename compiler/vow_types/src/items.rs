@@ -630,16 +630,34 @@ impl Rules<'_> {
     /// one interface that can apply to the same type (E0232, 7.4).
     fn earlier_impls(&mut self) {
         let d = impl_def(self.db, self.id);
-        let Ty::Named(head, _) = &d.self_ty else {
-            return;
-        };
         let idx = crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
         let bi = b(self.db);
-        for &other in idx.for_head(*head) {
-            if other == self.id {
-                break;
-            }
+        // Impls that could apply to the same types: those with the same head
+        // item, and those whose self type has none (a tuple, a function or a
+        // type parameter), in program order before this one.
+        let Some(me) = idx.seq.iter().position(|x| *x == self.id) else {
+            return;
+        };
+        let mut candidates: Vec<ItemId> = match &d.self_ty {
+            Ty::Named(head, _) => idx
+                .for_head(*head)
+                .iter()
+                .chain(idx.other.iter())
+                .copied()
+                .collect(),
+            Ty::Param(..) => idx.seq.clone(),
+            _ => idx.other.clone(),
+        };
+        let rank = |x: &ItemId| idx.seq.iter().position(|y| y == x).unwrap_or(usize::MAX);
+        candidates.retain(|x| rank(x) < me);
+        candidates.sort_by_key(rank);
+        for other in candidates {
             let o = impl_def(self.db, other);
+            // Only impls of the same interface, or two inherent impls, can
+            // conflict.
+            if o.iface.as_ref().map(|i| i.0) != d.iface.as_ref().map(|i| i.0) {
+                continue;
+            }
             // The self type and the interface's arguments must all be equal
             // under one choice of both impls' type arguments.
             let whole = |t: &ImplDef| {
@@ -653,12 +671,16 @@ impl Rules<'_> {
                 (Some((a, aa)), Some((b_, ba))) => a == b_ && aa.len() == ba.len(),
                 _ => false,
             };
-            let overlaps = if same_iface_shape {
+            let unified = if same_iface_shape {
                 overlap(&whole(o.as_ref()), other, &whole(d.as_ref()), self.id)
             } else {
                 overlap(&o.self_ty, other, &d.self_ty, self.id)
             };
-            if !overlaps {
+            let Some(s) = unified else {
+                continue;
+            };
+            // Bounds a concrete type cannot meet leave the impls disjoint.
+            if !self.bounds_satisfiable(&[(other, o.as_ref()), (self.id, d.as_ref())], &s) {
                 continue;
             }
             let header = Span::new(0, d.self_span.end);
@@ -695,6 +717,35 @@ impl Rules<'_> {
                 _ => {}
             }
         }
+    }
+
+    /// Whether every interface bound of the impls in `defs` can hold under
+    /// the unifier `s`. A bound on a parameter that stays generic can; one
+    /// whose parameter became a concrete type holds only if that type
+    /// implements the interface (7.4).
+    fn bounds_satisfiable(&self, defs: &[(ItemId, &ImplDef)], s: &Bindings) -> bool {
+        let owners: Vec<ItemId> = defs.iter().map(|(id, _)| *id).collect();
+        let bi = b(self.db);
+        let env = crate::interfaces::Env {
+            db: self.db,
+            b: &bi,
+            params: &[],
+            preds: &[],
+        };
+        defs.iter().all(|(id, d)| {
+            d.generics.params.iter().enumerate().all(|(k, gp)| {
+                let t = apply(&Ty::Param(*id, k as u32, gp.name.clone()), &owners, s);
+                let mut generic = false;
+                t.walk(&mut |x| generic |= matches!(x, Ty::Param(..) | Ty::Var(_) | Ty::Error));
+                generic
+                    || gp.bounds.iter().all(|bd| match bd {
+                        crate::lower::Bound::Iface { iface, .. } => {
+                            env.missing(&t, *iface, 0).is_none()
+                        }
+                        crate::lower::Bound::Fn(_) => true,
+                    })
+            })
+        })
     }
 
     fn implementation(&mut self, n: &SyntaxNode) {
@@ -1253,9 +1304,20 @@ fn upper_snake(name: &str) -> String {
 /// with `a_id`'s parameters) and `b` (with `b_id`'s) the same type (7.4).
 /// The parameters of both are unknowns of one shared substitution, so a
 /// parameter used twice must stand for one type everywhere.
-fn overlap(a: &Ty, a_id: ItemId, b: &Ty, b_id: ItemId) -> bool {
+fn overlap(a: &Ty, a_id: ItemId, b: &Ty, b_id: ItemId) -> Option<Bindings> {
     let mut s = HashMap::new();
-    unify(a, b, &[a_id, b_id], &mut s)
+    unify(a, b, &[a_id, b_id], &mut s).then_some(s)
+}
+
+/// `t` with every bound parameter of `owners` replaced by what it stands for.
+fn apply(t: &Ty, owners: &[ItemId], s: &Bindings) -> Ty {
+    t.subst(&|o, i| {
+        if owners.contains(&o) {
+            s.get(&(o, i)).map(|x| apply(x, owners, s))
+        } else {
+            None
+        }
+    })
 }
 
 type Bindings = HashMap<(ItemId, u32), Ty>;

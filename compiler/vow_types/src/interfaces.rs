@@ -20,6 +20,8 @@ pub struct ImplIndex {
     /// Impls whose self type has no item at its head (tuples, functions,
     /// type parameters).
     pub other: Vec<ItemId>,
+    /// Every impl, in program order.
+    pub seq: Vec<ItemId>,
 }
 
 impl ImplIndex {
@@ -38,12 +40,14 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
     let mut by_head: HashMap<ItemId, Vec<ItemId>> = HashMap::new();
     let mut order: Vec<ItemId> = Vec::new();
     let mut other = Vec::new();
+    let mut seq = Vec::new();
     for i in 0..ws.modules(db).len() {
         let file = module(db, i as u32).file;
         for it in file_items(db, file).items.iter() {
             if it.kind != ItemKind::Impl {
                 continue;
             }
+            seq.push(it.id);
             match &impl_def(db, it.id).self_ty {
                 Ty::Named(h, _) => {
                     if !by_head.contains_key(h) {
@@ -59,7 +63,11 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
         .into_iter()
         .map(|h| (h, by_head.remove(&h).unwrap_or_default()))
         .collect();
-    Arc::new(ImplIndex { by_head, other })
+    Arc::new(ImplIndex {
+        by_head,
+        other,
+        seq,
+    })
 }
 
 /// Matches `pat`, written with the type parameters of `owner`, against `ty`,

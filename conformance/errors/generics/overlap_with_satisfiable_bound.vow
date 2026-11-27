@@ -1,0 +1,17 @@
+// spec: 7.4
+// `Int` implements `Marker`, so the generic impl also applies to `Box[Int]`.
+interface Marker {}
+
+interface Mark {}
+
+struct Box[T] {
+    value: T,
+}
+
+impl Marker for Int {}
+
+impl[T: Marker] Mark for Box[T] {}
+
+impl Mark for Box[Int] {} // error: E0232 @1-23
+
+fn main() {}

@@ -1,0 +1,17 @@
+// spec: 7.4
+// mode: check
+// No impl of the local `Marker` exists for `Int`, so the generic impl never
+// applies to `Box[Int]` and the two impls are disjoint.
+interface Marker {}
+
+interface Mark {}
+
+struct Box[T] {
+    value: T,
+}
+
+impl[T: Marker] Mark for Box[T] {}
+
+impl Mark for Box[Int] {}
+
+fn main() {}
