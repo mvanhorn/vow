@@ -1,6 +1,7 @@
 //! Rules about items as a whole: names, duplicates, `main`, impls against
 //! their interfaces, attributes and foreign declarations.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use vow_db::Db;
@@ -12,7 +13,7 @@ use vow_syntax::{SyntaxKind::*, SyntaxNode};
 
 use crate::infer::show;
 use crate::lower::{
-    adt_def, attributes, b, fn_sig, impl_def, info, interface_def, syntax, with_supers,
+    adt_def, attributes, b, fn_sig, impl_def, info, interface_def, syntax, with_supers, ImplDef,
 };
 use crate::ty::{Effects, Ty};
 
@@ -639,7 +640,25 @@ impl Rules<'_> {
                 break;
             }
             let o = impl_def(self.db, other);
-            if !overlap(&o.self_ty, other, &d.self_ty, self.id) {
+            // The self type and the interface's arguments must all be equal
+            // under one choice of both impls' type arguments.
+            let whole = |t: &ImplDef| {
+                let mut xs = vec![t.self_ty.clone()];
+                if let Some((_, args)) = &t.iface {
+                    xs.extend(args.iter().cloned());
+                }
+                Ty::Tuple(xs.into())
+            };
+            let same_iface_shape = match (&d.iface, &o.iface) {
+                (Some((a, aa)), Some((b_, ba))) => a == b_ && aa.len() == ba.len(),
+                _ => false,
+            };
+            let overlaps = if same_iface_shape {
+                overlap(&whole(o.as_ref()), other, &whole(d.as_ref()), self.id)
+            } else {
+                overlap(&o.self_ty, other, &d.self_ty, self.id)
+            };
+            if !overlaps {
                 continue;
             }
             let header = Span::new(0, d.self_span.end);
@@ -663,14 +682,7 @@ impl Rules<'_> {
                         self.out.push(e);
                     }
                 }
-                (Some((a, aargs)), Some((b_, bargs)))
-                    if a == b_
-                        && aargs.len() == bargs.len()
-                        && aargs
-                            .iter()
-                            .zip(bargs.iter())
-                            .all(|(x, y)| overlap(y, other, x, self.id)) =>
-                {
+                (Some((a, _)), Some(_)) if same_iface_shape => {
                     let iname = bi.display_name(self.db, *a);
                     let tname = show(self.db, &bi, &d.self_ty);
                     let e = Diagnostic::error("E0232", self.loc(header), format!("`{iname}` is already implemented for `{tname}`"))
@@ -1237,7 +1249,93 @@ fn upper_snake(name: &str) -> String {
 
 /// Whether some type matches both `a` (written with the parameters of impl
 /// `a_id`) and `b` (with those of `b_id`).
+/// Whether some choice of type arguments for both impls makes `a` (written
+/// with `a_id`'s parameters) and `b` (with `b_id`'s) the same type (7.4).
+/// The parameters of both are unknowns of one shared substitution, so a
+/// parameter used twice must stand for one type everywhere.
 fn overlap(a: &Ty, a_id: ItemId, b: &Ty, b_id: ItemId) -> bool {
-    let wild = b.subst(&|o, _| (o == b_id).then_some(Ty::Error));
-    crate::interfaces::match_ty(a, &wild, a_id, &mut Vec::new())
+    let mut s = HashMap::new();
+    unify(a, b, &[a_id, b_id], &mut s)
+}
+
+type Bindings = HashMap<(ItemId, u32), Ty>;
+
+/// Follows the bindings of a parameter of `owners` to what it stands for.
+fn walk(t: &Ty, owners: &[ItemId], s: &Bindings) -> Ty {
+    let mut t = t.clone();
+    while let Ty::Param(o, i, _) = &t {
+        match s.get(&(*o, *i)) {
+            Some(next) if owners.contains(o) => t = next.clone(),
+            _ => break,
+        }
+    }
+    t
+}
+
+/// Whether the unbound parameter `v` occurs in `t`.
+fn occurs(v: (ItemId, u32), t: &Ty, owners: &[ItemId], s: &Bindings) -> bool {
+    match walk(t, owners, s) {
+        Ty::Param(o, i, _) => (o, i) == v,
+        Ty::Named(_, xs) | Ty::Tuple(xs) => xs.iter().any(|x| occurs(v, x, owners, s)),
+        Ty::Fn(f) => {
+            f.params.iter().any(|p| occurs(v, &p.ty, owners, s)) || occurs(v, &f.ret, owners, s)
+        }
+        Ty::Any(_, bs) => bs.iter().any(|(_, x)| occurs(v, x, owners, s)),
+        Ty::Assoc(x, _, _) => occurs(v, &x, owners, s),
+        Ty::Var(_) | Ty::Error => false,
+    }
+}
+
+fn unify(a: &Ty, b: &Ty, owners: &[ItemId], s: &mut Bindings) -> bool {
+    let (a, b) = (walk(a, owners, s), walk(b, owners, s));
+    let var = |t: &Ty| match t {
+        Ty::Param(o, i, _) if owners.contains(o) => Some((*o, *i)),
+        _ => None,
+    };
+    match (var(&a), var(&b)) {
+        (Some(x), Some(y)) if x == y => return true,
+        (Some(x), _) => {
+            if occurs(x, &b, owners, s) {
+                return false;
+            }
+            s.insert(x, b);
+            return true;
+        }
+        (_, Some(y)) => {
+            if occurs(y, &a, owners, s) {
+                return false;
+            }
+            s.insert(y, a);
+            return true;
+        }
+        _ => {}
+    }
+    match (&a, &b) {
+        (Ty::Var(_) | Ty::Error, _) | (_, Ty::Var(_) | Ty::Error) => true,
+        (Ty::Named(x, xs), Ty::Named(y, ys)) => {
+            x == y
+                && xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(p, q)| unify(p, q, owners, s))
+        }
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(p, q)| unify(p, q, owners, s))
+        }
+        (Ty::Fn(f), Ty::Fn(g)) => {
+            f.params.len() == g.params.len()
+                && f.params
+                    .iter()
+                    .zip(g.params.iter())
+                    .all(|(p, q)| unify(&p.ty, &q.ty, owners, s))
+                && unify(&f.ret, &g.ret, owners, s)
+        }
+        (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
+        _ => a == b,
+    }
 }

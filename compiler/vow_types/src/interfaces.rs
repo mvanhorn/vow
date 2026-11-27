@@ -10,7 +10,7 @@ use vow_hir::modules::module;
 use vow_hir::ItemId;
 
 use crate::builtins::Builtins;
-use crate::lower::{adt_def, impl_def, interface_def, with_supers, Bound, GenericParam};
+use crate::lower::{adt_def, impl_def, interface_def, with_supers, Bound, GenericParam, ImplDef};
 use crate::ty::Ty;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
@@ -258,20 +258,25 @@ impl Env<'_> {
             if !match_ty(&d.self_ty, &ty, imp, &mut subst) {
                 continue;
             }
-            let ok = d.generics.params.iter().enumerate().all(|(k, gp)| {
-                let Some(Some(arg)) = subst.get(k) else {
-                    return true;
-                };
-                gp.bounds.iter().all(|bd| match bd {
-                    Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
-                    Bound::Fn(_) => true,
-                })
-            });
-            if ok {
+            if self.bounds_hold(d, &subst, depth) {
                 return Some((imp, subst));
             }
         }
         None
+    }
+
+    /// Whether the impl's type parameters, bound to `subst` by matching its
+    /// self type, satisfy the impl's bounds.
+    fn bounds_hold(&self, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+        d.generics.params.iter().enumerate().all(|(k, gp)| {
+            let Some(Some(arg)) = subst.get(k) else {
+                return true;
+            };
+            gp.bounds.iter().all(|bd| match bd {
+                Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
+                Bound::Fn(_) => true,
+            })
+        })
     }
 
     fn implements_direct(&self, _i: ItemId, _iface: ItemId) -> bool {
@@ -496,7 +501,12 @@ impl Env<'_> {
         let mut out = Vec::new();
         for &imp in idx.for_head(*head) {
             let d = impl_def(self.db, imp);
-            if !match_ty(&d.self_ty, ty, imp, &mut Vec::new()) {
+            let mut subst = Vec::new();
+            if !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                continue;
+            }
+            // An impl whose bounds `ty` does not meet provides nothing.
+            if d.iface.is_some() && !self.bounds_hold(d, &subst, 0) {
                 continue;
             }
             match &d.iface {

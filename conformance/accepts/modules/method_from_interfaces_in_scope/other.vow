@@ -1,0 +1,9 @@
+import shapes.{P}
+pub interface A {
+    fn m(self) -> Int
+}
+impl A for P {
+    fn m(self) -> Int {
+        1
+    }
+}

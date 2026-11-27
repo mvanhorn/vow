@@ -640,7 +640,6 @@ impl Infer<'_> {
             let _ = at;
             // `inout` arguments (3.4).
             if pinout {
-                let place = self.place_text(&e);
                 if !has_inout {
                     let text = e.text().trim().to_string();
                     let d = Diagnostic::error("E0603", self.loc(e.trimmed_span()), format!("`{pname}` is an `inout` parameter, so the argument must be marked: `inout {text}`"))
@@ -651,7 +650,6 @@ impl Infer<'_> {
                 } else {
                     self.check_mutable_place(&e, true);
                 }
-                let _ = place;
                 if let Some(p) = place_of(&e) {
                     if let Some((_, q, prev)) = inout_places.iter().find(|(_, q, _)| q.overlaps(&p))
                     {
@@ -922,7 +920,8 @@ impl Infer<'_> {
                     self.skip_args(args.as_ref());
                     return Ty::Error;
                 }
-                let ifaces = self.env().method_ifaces(&r, &name);
+                let mut ifaces = self.env().method_ifaces(&r, &name);
+                ifaces.retain(|i| self.iface_in_scope(*i));
                 if ifaces.len() > 1 {
                     self.ambiguous_method(&r, &name, &ifaces, n, &recv, args.as_ref());
                     self.skip_args(args.as_ref());
@@ -953,6 +952,25 @@ impl Infer<'_> {
                 Ty::Error
             }
         }
+    }
+
+    /// Whether interface `i` is in scope here for method lookup (4.8): it is
+    /// declared in this module, imported by name or through its module, or
+    /// part of the standard library.
+    fn iface_in_scope(&self, i: ItemId) -> bool {
+        if self.is_std_item(i) {
+            return true;
+        }
+        let home = vow_hir::modules::module_of(self.db, i.file(self.db));
+        if home.is_none() || home == self.names.module {
+            return true;
+        }
+        let scope = &self.names.scope;
+        scope
+            .imports
+            .iter()
+            .any(|b| b.target == vow_hir::modules::Def::Item(i))
+            || scope.imported_modules.iter().any(|(_, m)| Some(*m) == home)
     }
 
     /// E0222: `v.m()` where two interfaces that `v`'s type implements both
@@ -2297,14 +2315,7 @@ fn int_literal(e: &SyntaxNode) -> Option<i128> {
     if t.kind() != INT {
         return None;
     }
-    let text: String = t.text().chars().filter(|c| *c != '_').collect();
-    let (radix, digits) = match text.get(..2) {
-        Some("0x") | Some("0X") => (16, &text[2..]),
-        Some("0o") | Some("0O") => (8, &text[2..]),
-        Some("0b") | Some("0B") => (2, &text[2..]),
-        _ => (10, text.as_str()),
-    };
-    i128::from_str_radix(digits, radix).ok()
+    crate::pats::parse_int(t.text())
 }
 
 /// The place `e` names, if it is one.

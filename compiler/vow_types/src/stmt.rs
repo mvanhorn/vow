@@ -496,16 +496,6 @@ impl Infer<'_> {
         }
     }
 
-    pub fn place_text(&self, e: &SyntaxNode) -> Option<String> {
-        match e.kind() {
-            PATH_EXPR | SELF_EXPR | FIELD_EXPR | INDEX_EXPR => {
-                Some(e.text().split_whitespace().collect::<String>())
-            }
-            PAREN_EXPR => exprs(e).next().and_then(|x| self.place_text(&x)),
-            _ => None,
-        }
-    }
-
     // ----- Control flow -----
 
     /// An `if` or `while` condition, which may contain `let` patterns
