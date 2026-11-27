@@ -67,7 +67,9 @@ pub enum Utf8Error {
 }
 
 impl Utf8Error {
-    pub fn kind(self) -> ErrorKind
+    pub fn kind(self) -> ErrorKind {
+        ErrorKind.InvalidInput
+    }
 }
 
 impl Error for Utf8Error {}
@@ -136,8 +138,9 @@ pub interface Index[K] {
 pub interface Send {}
 
 pub interface Error: Show {
-    @default
-    fn message(self) -> Str
+    fn message(self) -> Str {
+        self.show()
+    }
 }
 
 pub interface Arbitrary {
@@ -159,206 +162,878 @@ pub interface Iterable {
 pub interface Iterator {
     type Item
     fn next(inout self) -> Self.Item? uses *
-    @default
-    fn map[U](self, f: fn(Self.Item) -> U uses *) -> Iter[U]
-    @default
-    fn filter(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item]
-    @default
-    fn filter_map[U](self, f: fn(Self.Item) -> U? uses *) -> Iter[U]
-    @default
-    fn flat_map[I](self, f: fn(Self.Item) -> I uses *) -> Iter[I.Item] where I: Iterable
-    @default
-    fn enumerate(self) -> Iter[(Int, Self.Item)]
-    @default
-    fn zip[I](self, other: I) -> Iter[(Self.Item, I.Item)] where I: Iterable
-    @default
-    fn chain[I](self, other: I) -> Iter[Self.Item] where I: Iterable, I.Item == Self.Item
-    @default
-    fn take(self, n: Int) -> Iter[Self.Item]
-    @default
-    fn skip(self, n: Int) -> Iter[Self.Item]
-    @default
-    fn take_while(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item]
-    @default
-    fn skip_while(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item]
-    @default
-    fn step(self, n: Int) -> Iter[Self.Item]
-    @default
-    fn peekable(self) -> Peekable[Self.Item]
-    @default
-    fn collect[C](self) -> C where C: FromIterator[Self.Item]
-    @default
-    fn fold[A](self, init: A, f: fn(A, Self.Item) -> A uses *) -> A
-    @default
-    fn sum(self) -> Self.Item where Self.Item: Add
-    @default
-    fn product(self) -> Self.Item where Self.Item: Mul
-    @default
-    fn count(self) -> Int
-    @default
-    fn min(self) -> Self.Item? where Self.Item: Ord
-    @default
-    fn max(self) -> Self.Item? where Self.Item: Ord
-    @default
-    fn min_by_key[K](self, f: fn(Self.Item) -> K uses *) -> Self.Item? where K: Ord
-    @default
-    fn max_by_key[K](self, f: fn(Self.Item) -> K uses *) -> Self.Item? where K: Ord
-    @default
-    fn any(self, f: fn(Self.Item) -> Bool uses *) -> Bool
-    @default
-    fn all(self, f: fn(Self.Item) -> Bool uses *) -> Bool
-    @default
-    fn find(self, f: fn(Self.Item) -> Bool uses *) -> Self.Item?
-    @default
-    fn position(self, f: fn(Self.Item) -> Bool uses *) -> Int?
-    @default
-    fn last(self) -> Self.Item?
-    @default
-    fn each(self, f: fn(Self.Item) uses *)
-    @default
-    fn join(self, sep: Str) -> Str where Self.Item == Str
+    fn map[U](self, f: fn(Self.Item) -> U uses *) -> Iter[U] {
+        var it = self
+        var out: [U] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, f(x))
+        }
+        __iter_of(out)
+    }
+    fn filter(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        while let Some(x) = it.next() {
+            if f(x) {
+                __list_push(inout out, x)
+            }
+        }
+        __iter_of(out)
+    }
+    fn filter_map[U](self, f: fn(Self.Item) -> U? uses *) -> Iter[U] {
+        var it = self
+        var out: [U] = []
+        while let Some(x) = it.next() {
+            if let Some(y) = f(x) {
+                __list_push(inout out, y)
+            }
+        }
+        __iter_of(out)
+    }
+    fn flat_map[I](self, f: fn(Self.Item) -> I uses *) -> Iter[I.Item] where I: Iterable {
+        var it = self
+        var out: [I.Item] = []
+        while let Some(x) = it.next() {
+            for y in f(x) {
+                __list_push(inout out, y)
+            }
+        }
+        __iter_of(out)
+    }
+    fn enumerate(self) -> Iter[(Int, Self.Item)] {
+        var it = self
+        var out: [(Int, Self.Item)] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            __list_push(inout out, (i, x))
+            i += 1
+        }
+        __iter_of(out)
+    }
+    fn zip[I](self, other: I) -> Iter[(Self.Item, I.Item)] where I: Iterable {
+        var it = self
+        var ys: [I.Item] = []
+        for y in other {
+            __list_push(inout ys, y)
+        }
+        var out: [(Self.Item, I.Item)] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            if i >= __list_len(ys) {
+                break
+            }
+            __list_push(inout out, (x, __list_get(ys, i)))
+            i += 1
+        }
+        __iter_of(out)
+    }
+    fn chain[I](self, other: I) -> Iter[Self.Item] where I: Iterable, I.Item == Self.Item {
+        var it = self
+        var out: [Self.Item] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, x)
+        }
+        for y in other {
+            __list_push(inout out, y)
+        }
+        __iter_of(out)
+    }
+    fn take(self, n: Int) -> Iter[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        var i = 0
+        while i < n {
+            match it.next() {
+                Some(x) => __list_push(inout out, x),
+                None => break,
+            }
+            i += 1
+        }
+        __iter_of(out)
+    }
+    fn skip(self, n: Int) -> Iter[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            if i >= n {
+                __list_push(inout out, x)
+            }
+            i += 1
+        }
+        __iter_of(out)
+    }
+    fn take_while(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        while let Some(x) = it.next() {
+            if !f(x) {
+                break
+            }
+            __list_push(inout out, x)
+        }
+        __iter_of(out)
+    }
+    fn skip_while(self, f: fn(Self.Item) -> Bool uses *) -> Iter[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        var skipping = true
+        while let Some(x) = it.next() {
+            if skipping && f(x) {
+                continue
+            }
+            skipping = false
+            __list_push(inout out, x)
+        }
+        __iter_of(out)
+    }
+    fn step(self, n: Int) -> Iter[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            if i % n == 0 {
+                __list_push(inout out, x)
+            }
+            i += 1
+        }
+        __iter_of(out)
+    }
+    fn peekable(self) -> Peekable[Self.Item] {
+        var it = self
+        var out: [Self.Item] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, x)
+        }
+        __peek_out(__Peekable { items: out, pos: 0 })
+    }
+    fn collect[C](self) -> C where C: FromIterator[Self.Item] {
+        C.from_iter(self)
+    }
+    fn fold[A](self, init: A, f: fn(A, Self.Item) -> A uses *) -> A {
+        var it = self
+        var acc = init
+        while let Some(x) = it.next() {
+            acc = f(acc, x)
+        }
+        acc
+    }
+    fn sum(self) -> Self.Item where Self.Item: Add {
+        var it = self
+        var acc: Self.Item = __zero()
+        while let Some(x) = it.next() {
+            acc = __add(acc, x)
+        }
+        acc
+    }
+    fn product(self) -> Self.Item where Self.Item: Mul {
+        var it = self
+        var acc: Self.Item = __one()
+        while let Some(x) = it.next() {
+            acc = __mul(acc, x)
+        }
+        acc
+    }
+    fn count(self) -> Int {
+        var it = self
+        var n = 0
+        while let Some(_) = it.next() {
+            n += 1
+        }
+        n
+    }
+    fn min(self) -> Self.Item? where Self.Item: Ord {
+        var it = self
+        var best: Self.Item? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(x, b) < 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    fn max(self) -> Self.Item? where Self.Item: Ord {
+        var it = self
+        var best: Self.Item? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(x, b) > 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    fn min_by_key[K](self, f: fn(Self.Item) -> K uses *) -> Self.Item? where K: Ord {
+        var it = self
+        var best: Self.Item? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(f(x), f(b)) < 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    fn max_by_key[K](self, f: fn(Self.Item) -> K uses *) -> Self.Item? where K: Ord {
+        var it = self
+        var best: Self.Item? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(f(x), f(b)) > 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    fn any(self, f: fn(Self.Item) -> Bool uses *) -> Bool {
+        var it = self
+        while let Some(x) = it.next() {
+            if f(x) {
+                return true
+            }
+        }
+        false
+    }
+    fn all(self, f: fn(Self.Item) -> Bool uses *) -> Bool {
+        var it = self
+        while let Some(x) = it.next() {
+            if !f(x) {
+                return false
+            }
+        }
+        true
+    }
+    fn find(self, f: fn(Self.Item) -> Bool uses *) -> Self.Item? {
+        var it = self
+        while let Some(x) = it.next() {
+            if f(x) {
+                return Some(x)
+            }
+        }
+        None
+    }
+    fn position(self, f: fn(Self.Item) -> Bool uses *) -> Int? {
+        var it = self
+        var i = 0
+        while let Some(x) = it.next() {
+            if f(x) {
+                return Some(i)
+            }
+            i += 1
+        }
+        None
+    }
+    fn last(self) -> Self.Item? {
+        var it = self
+        var last: Self.Item? = None
+        while let Some(x) = it.next() {
+            last = Some(x)
+        }
+        last
+    }
+    fn each(self, f: fn(Self.Item) uses *) {
+        var it = self
+        while let Some(x) = it.next() {
+            f(x)
+        }
+    }
+    fn join(self, sep: Str) -> Str where Self.Item == Str {
+        var it = self
+        var sb = __sb_new(16)
+        var first = true
+        while let Some(x) = it.next() {
+            if !first {
+                __sb_push_str(inout sb, sep)
+            }
+            first = false
+            __sb_push_str(inout sb, __as_str(x))
+        }
+        __sb_finish(sb)
+    }
 }
 
 impl[T] Iterator for Iter[T] {
     type Item = T
-    fn next(inout self) -> T?
+    fn next(inout self) -> T? {
+        var s = __iter_in(self)
+        if s.pos >= __list_len(s.items) {
+            return None
+        }
+        let x = __list_get(s.items, s.pos)
+        s.pos += 1
+        self = __iter_out(s)
+        Some(x)
+    }
 }
 
 // Inherent copies of the Iterator defaults, so chains on Iter[T] resolve
 // without going through the interface.
 impl[T] Iter[T] {
-    pub fn map[U](self, f: fn(T) -> U uses *) -> Iter[U]
-    pub fn filter(self, f: fn(T) -> Bool uses *) -> Iter[T]
-    pub fn filter_map[U](self, f: fn(T) -> U? uses *) -> Iter[U]
-    pub fn flat_map[I](self, f: fn(T) -> I uses *) -> Iter[I.Item] where I: Iterable
-    pub fn enumerate(self) -> Iter[(Int, T)]
-    pub fn zip[I](self, other: I) -> Iter[(T, I.Item)] where I: Iterable
-    pub fn chain[I](self, other: I) -> Iter[T] where I: Iterable, I.Item == T
-    pub fn take(self, n: Int) -> Iter[T]
-    pub fn skip(self, n: Int) -> Iter[T]
-    pub fn take_while(self, f: fn(T) -> Bool uses *) -> Iter[T]
-    pub fn skip_while(self, f: fn(T) -> Bool uses *) -> Iter[T]
-    pub fn step(self, n: Int) -> Iter[T]
-    pub fn peekable(self) -> Peekable[T]
-    pub fn collect[C](self) -> C where C: FromIterator[T]
-    pub fn fold[A](self, init: A, f: fn(A, T) -> A uses *) -> A
-    pub fn sum(self) -> T where T: Add
-    pub fn product(self) -> T where T: Mul
-    pub fn count(self) -> Int
-    pub fn min(self) -> T? where T: Ord
-    pub fn max(self) -> T? where T: Ord
-    pub fn min_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
-    pub fn max_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
-    pub fn any(self, f: fn(T) -> Bool uses *) -> Bool
-    pub fn all(self, f: fn(T) -> Bool uses *) -> Bool
-    pub fn find(self, f: fn(T) -> Bool uses *) -> T?
-    pub fn position(self, f: fn(T) -> Bool uses *) -> Int?
-    pub fn last(self) -> T?
-    pub fn each(self, f: fn(T) uses *)
-    pub fn join(self, sep: Str) -> Str where T == Str
+    pub fn map[U](self, f: fn(T) -> U uses *) -> Iter[U] {
+        var it = self
+        var out: [U] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, f(x))
+        }
+        __iter_of(out)
+    }
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> Iter[T] {
+        var it = self
+        var out: [T] = []
+        while let Some(x) = it.next() {
+            if f(x) {
+                __list_push(inout out, x)
+            }
+        }
+        __iter_of(out)
+    }
+    pub fn filter_map[U](self, f: fn(T) -> U? uses *) -> Iter[U] {
+        var it = self
+        var out: [U] = []
+        while let Some(x) = it.next() {
+            if let Some(y) = f(x) {
+                __list_push(inout out, y)
+            }
+        }
+        __iter_of(out)
+    }
+    pub fn flat_map[I](self, f: fn(T) -> I uses *) -> Iter[I.Item] where I: Iterable {
+        var it = self
+        var out: [I.Item] = []
+        while let Some(x) = it.next() {
+            for y in f(x) {
+                __list_push(inout out, y)
+            }
+        }
+        __iter_of(out)
+    }
+    pub fn enumerate(self) -> Iter[(Int, T)] {
+        var it = self
+        var out: [(Int, T)] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            __list_push(inout out, (i, x))
+            i += 1
+        }
+        __iter_of(out)
+    }
+    pub fn zip[I](self, other: I) -> Iter[(T, I.Item)] where I: Iterable {
+        var it = self
+        var ys: [I.Item] = []
+        for y in other {
+            __list_push(inout ys, y)
+        }
+        var out: [(T, I.Item)] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            if i >= __list_len(ys) {
+                break
+            }
+            __list_push(inout out, (x, __list_get(ys, i)))
+            i += 1
+        }
+        __iter_of(out)
+    }
+    pub fn chain[I](self, other: I) -> Iter[T] where I: Iterable, I.Item == T {
+        var it = self
+        var out: [T] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, x)
+        }
+        for y in other {
+            __list_push(inout out, y)
+        }
+        __iter_of(out)
+    }
+    pub fn take(self, n: Int) -> Iter[T] {
+        var it = self
+        var out: [T] = []
+        var i = 0
+        while i < n {
+            match it.next() {
+                Some(x) => __list_push(inout out, x),
+                None => break,
+            }
+            i += 1
+        }
+        __iter_of(out)
+    }
+    pub fn skip(self, n: Int) -> Iter[T] {
+        var it = self
+        var out: [T] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            if i >= n {
+                __list_push(inout out, x)
+            }
+            i += 1
+        }
+        __iter_of(out)
+    }
+    pub fn take_while(self, f: fn(T) -> Bool uses *) -> Iter[T] {
+        var it = self
+        var out: [T] = []
+        while let Some(x) = it.next() {
+            if !f(x) {
+                break
+            }
+            __list_push(inout out, x)
+        }
+        __iter_of(out)
+    }
+    pub fn skip_while(self, f: fn(T) -> Bool uses *) -> Iter[T] {
+        var it = self
+        var out: [T] = []
+        var skipping = true
+        while let Some(x) = it.next() {
+            if skipping && f(x) {
+                continue
+            }
+            skipping = false
+            __list_push(inout out, x)
+        }
+        __iter_of(out)
+    }
+    pub fn step(self, n: Int) -> Iter[T] {
+        var it = self
+        var out: [T] = []
+        var i = 0
+        while let Some(x) = it.next() {
+            if i % n == 0 {
+                __list_push(inout out, x)
+            }
+            i += 1
+        }
+        __iter_of(out)
+    }
+    pub fn peekable(self) -> Peekable[T] {
+        var it = self
+        var out: [T] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, x)
+        }
+        __peek_out(__Peekable { items: out, pos: 0 })
+    }
+    pub fn collect[C](self) -> C where C: FromIterator[T] {
+        C.from_iter(self)
+    }
+    pub fn fold[A](self, init: A, f: fn(A, T) -> A uses *) -> A {
+        var it = self
+        var acc = init
+        while let Some(x) = it.next() {
+            acc = f(acc, x)
+        }
+        acc
+    }
+    pub fn sum(self) -> T where T: Add {
+        var it = self
+        var acc: T = __zero()
+        while let Some(x) = it.next() {
+            acc = __add(acc, x)
+        }
+        acc
+    }
+    pub fn product(self) -> T where T: Mul {
+        var it = self
+        var acc: T = __one()
+        while let Some(x) = it.next() {
+            acc = __mul(acc, x)
+        }
+        acc
+    }
+    pub fn count(self) -> Int {
+        var it = self
+        var n = 0
+        while let Some(_) = it.next() {
+            n += 1
+        }
+        n
+    }
+    pub fn min(self) -> T? where T: Ord {
+        var it = self
+        var best: T? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(x, b) < 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn max(self) -> T? where T: Ord {
+        var it = self
+        var best: T? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(x, b) > 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn min_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord {
+        var it = self
+        var best: T? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(f(x), f(b)) < 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn max_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord {
+        var it = self
+        var best: T? = None
+        while let Some(x) = it.next() {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(f(x), f(b)) > 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn any(self, f: fn(T) -> Bool uses *) -> Bool {
+        var it = self
+        while let Some(x) = it.next() {
+            if f(x) {
+                return true
+            }
+        }
+        false
+    }
+    pub fn all(self, f: fn(T) -> Bool uses *) -> Bool {
+        var it = self
+        while let Some(x) = it.next() {
+            if !f(x) {
+                return false
+            }
+        }
+        true
+    }
+    pub fn find(self, f: fn(T) -> Bool uses *) -> T? {
+        var it = self
+        while let Some(x) = it.next() {
+            if f(x) {
+                return Some(x)
+            }
+        }
+        None
+    }
+    pub fn position(self, f: fn(T) -> Bool uses *) -> Int? {
+        var it = self
+        var i = 0
+        while let Some(x) = it.next() {
+            if f(x) {
+                return Some(i)
+            }
+            i += 1
+        }
+        None
+    }
+    pub fn last(self) -> T? {
+        var it = self
+        var last: T? = None
+        while let Some(x) = it.next() {
+            last = Some(x)
+        }
+        last
+    }
+    pub fn each(self, f: fn(T) uses *) {
+        var it = self
+        while let Some(x) = it.next() {
+            f(x)
+        }
+    }
+    pub fn join(self, sep: Str) -> Str where T == Str {
+        var it = self
+        var sb = __sb_new(16)
+        var first = true
+        while let Some(x) = it.next() {
+            if !first {
+                __sb_push_str(inout sb, sep)
+            }
+            first = false
+            __sb_push_str(inout sb, __as_str(x))
+        }
+        __sb_finish(sb)
+    }
 }
 
 impl[T] Iterable for Iter[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] {
+        self
+    }
 }
 
 impl[T] Iterator for Peekable[T] {
     type Item = T
-    fn next(inout self) -> T?
+    fn next(inout self) -> T? {
+        var s = __peek_in(self)
+        if s.pos >= __list_len(s.items) {
+            return None
+        }
+        let x = __list_get(s.items, s.pos)
+        s.pos += 1
+        self = __peek_out(s)
+        Some(x)
+    }
 }
 
 impl[T] Peekable[T] {
-    pub fn peek(inout self) -> T?
+    pub fn peek(inout self) -> T? {
+        let s = __peek_in(self)
+        if s.pos >= __list_len(s.items) { None } else { Some(__list_get(s.items, s.pos)) }
+    }
 }
 
 // Prelude functions (spec 6.10).
 
 pub fn print[T: Show](value: T) uses io
 pub fn eprint[T: Show](value: T) uses io
-pub fn read_all() -> Str uses io
-pub fn read_lines() -> [Str] uses io
+pub fn read_all() -> Str uses io {
+    __read_stdin()
+}
+pub fn read_lines() -> [Str] uses io {
+    __read_stdin().lines()
+}
 pub fn panic(message: Str) -> Never
 pub fn todo() -> Never
 pub fn unreachable() -> Never
 // The checker also accepts assert(cond, message: Str) (spec 10.6).
 pub fn assert(cond: Bool)
-pub fn assert_eq[T: Eq + Show](left: T, right: T)
-pub fn assert_ne[T: Eq + Show](left: T, right: T)
-pub fn compare[T: Ord](a: T, b: T) -> Int
-pub fn min[T: Ord](a: T, b: T) -> T
-pub fn max[T: Ord](a: T, b: T) -> T
+pub fn assert_eq[T: Eq + Show](left: T, right: T) {
+    if !__eq(left, right) {
+        var sb = __sb_new(64)
+        __sb_push_str(inout sb, "assertion failed: left == right\n  left: ")
+        __push(inout sb, left)
+        __sb_push_str(inout sb, "\n right: ")
+        __push(inout sb, right)
+        panic(__sb_finish(sb))
+    }
+}
+pub fn assert_ne[T: Eq + Show](left: T, right: T) {
+    if __eq(left, right) {
+        var sb = __sb_new(64)
+        __sb_push_str(inout sb, "assertion failed: left != right\n  left: ")
+        __push(inout sb, left)
+        __sb_push_str(inout sb, "\n right: ")
+        __push(inout sb, right)
+        panic(__sb_finish(sb))
+    }
+}
+pub fn compare[T: Ord](a: T, b: T) -> Int {
+    __cmp(a, b)
+}
+pub fn min[T: Ord](a: T, b: T) -> T {
+    if __cmp(b, a) < 0 { b } else { a }
+}
+pub fn max[T: Ord](a: T, b: T) -> T {
+    if __cmp(b, a) > 0 { b } else { a }
+}
 
 // Methods of every integer type; Self is the receiver's type (spec 2.2, 4.4).
 impl Int {
     pub const MIN: Self
     pub const MAX: Self
-    pub fn abs(self) -> Self
-    pub fn pow(self, exp: Int) -> Self
-    pub fn min(self, other: Self) -> Self
-    pub fn max(self, other: Self) -> Self
-    pub fn clamp(self, lo: Self, hi: Self) -> Self
-    pub fn sign(self) -> Self
-    pub fn to_str(self) -> Str
-    pub fn to_float(self) -> Float
-    pub fn to_float32(self) -> Float32
-    pub fn to_int(self) -> Int
-    pub fn try_to_int(self) -> Int?
-    pub fn wrap_to_int(self) -> Int
-    pub fn to_int8(self) -> Int8
-    pub fn try_to_int8(self) -> Int8?
-    pub fn wrap_to_int8(self) -> Int8
-    pub fn to_int16(self) -> Int16
-    pub fn try_to_int16(self) -> Int16?
-    pub fn wrap_to_int16(self) -> Int16
-    pub fn to_int32(self) -> Int32
-    pub fn try_to_int32(self) -> Int32?
-    pub fn wrap_to_int32(self) -> Int32
-    pub fn to_int64(self) -> Int64
-    pub fn try_to_int64(self) -> Int64?
-    pub fn wrap_to_int64(self) -> Int64
-    pub fn to_uint8(self) -> UInt8
-    pub fn try_to_uint8(self) -> UInt8?
-    pub fn wrap_to_uint8(self) -> UInt8
-    pub fn to_uint16(self) -> UInt16
-    pub fn try_to_uint16(self) -> UInt16?
-    pub fn wrap_to_uint16(self) -> UInt16
-    pub fn to_uint32(self) -> UInt32
-    pub fn try_to_uint32(self) -> UInt32?
-    pub fn wrap_to_uint32(self) -> UInt32
-    pub fn to_uint64(self) -> UInt64
-    pub fn try_to_uint64(self) -> UInt64?
-    pub fn wrap_to_uint64(self) -> UInt64
-    pub fn wrapping_add(self, other: Self) -> Self
-    pub fn wrapping_sub(self, other: Self) -> Self
-    pub fn wrapping_mul(self, other: Self) -> Self
-    pub fn wrapping_div(self, other: Self) -> Self
-    pub fn wrapping_rem(self, other: Self) -> Self
-    pub fn wrapping_shl(self, n: Int) -> Self
-    pub fn wrapping_shr(self, n: Int) -> Self
-    pub fn wrapping_neg(self) -> Self
-    pub fn checked_add(self, other: Self) -> Self?
-    pub fn checked_sub(self, other: Self) -> Self?
-    pub fn checked_mul(self, other: Self) -> Self?
-    pub fn checked_div(self, other: Self) -> Self?
-    pub fn checked_rem(self, other: Self) -> Self?
-    pub fn checked_shl(self, n: Int) -> Self?
-    pub fn checked_shr(self, n: Int) -> Self?
-    pub fn checked_neg(self) -> Self?
-    pub fn saturating_add(self, other: Self) -> Self
-    pub fn saturating_sub(self, other: Self) -> Self
-    pub fn saturating_mul(self, other: Self) -> Self
-    pub fn saturating_div(self, other: Self) -> Self
-    pub fn saturating_rem(self, other: Self) -> Self
-    pub fn saturating_shl(self, n: Int) -> Self
-    pub fn saturating_shr(self, n: Int) -> Self
-    pub fn saturating_neg(self) -> Self
-    pub fn count_ones(self) -> Int
-    pub fn leading_zeros(self) -> Int
-    pub fn trailing_zeros(self) -> Int
-    pub fn is_even(self) -> Bool
-    pub fn is_odd(self) -> Bool
+    pub fn abs(self) -> Self {
+        __convert(__int_m_abs(__convert(self)))
+    }
+    pub fn pow(self, exp: Int) -> Self {
+        __convert(__int_m_pow(__convert(self), exp))
+    }
+    pub fn min(self, other: Self) -> Self {
+        __convert(__int_m_min(__convert(self), __convert(other)))
+    }
+    pub fn max(self, other: Self) -> Self {
+        __convert(__int_m_max(__convert(self), __convert(other)))
+    }
+    pub fn clamp(self, lo: Self, hi: Self) -> Self {
+        __convert(__int_m_clamp(__convert(self), __convert(lo), __convert(hi)))
+    }
+    pub fn sign(self) -> Self {
+        __convert(__int_m_sign(__convert(self)))
+    }
+    pub fn to_str(self) -> Str {
+        __int_m_to_str(__convert(self))
+    }
+    pub fn to_float(self) -> Float {
+        __int_m_to_float(__convert(self))
+    }
+    pub fn to_float32(self) -> Float32 {
+        __int_m_to_float32(__convert(self))
+    }
+    pub fn to_int(self) -> Int {
+        __int_m_to_int(__convert(self))
+    }
+    pub fn try_to_int(self) -> Int? {
+        __int_m_try_to_int(__convert(self))
+    }
+    pub fn wrap_to_int(self) -> Int {
+        __int_m_wrap_to_int(__convert(self))
+    }
+    pub fn to_int8(self) -> Int8 {
+        __int_m_to_int8(__convert(self))
+    }
+    pub fn try_to_int8(self) -> Int8? {
+        __int_m_try_to_int8(__convert(self))
+    }
+    pub fn wrap_to_int8(self) -> Int8 {
+        __int_m_wrap_to_int8(__convert(self))
+    }
+    pub fn to_int16(self) -> Int16 {
+        __int_m_to_int16(__convert(self))
+    }
+    pub fn try_to_int16(self) -> Int16? {
+        __int_m_try_to_int16(__convert(self))
+    }
+    pub fn wrap_to_int16(self) -> Int16 {
+        __int_m_wrap_to_int16(__convert(self))
+    }
+    pub fn to_int32(self) -> Int32 {
+        __int_m_to_int32(__convert(self))
+    }
+    pub fn try_to_int32(self) -> Int32? {
+        __int_m_try_to_int32(__convert(self))
+    }
+    pub fn wrap_to_int32(self) -> Int32 {
+        __int_m_wrap_to_int32(__convert(self))
+    }
+    pub fn to_int64(self) -> Int64 {
+        __int_m_to_int64(__convert(self))
+    }
+    pub fn try_to_int64(self) -> Int64? {
+        __int_m_try_to_int64(__convert(self))
+    }
+    pub fn wrap_to_int64(self) -> Int64 {
+        __int_m_wrap_to_int64(__convert(self))
+    }
+    pub fn to_uint8(self) -> UInt8 {
+        __int_m_to_uint8(__convert(self))
+    }
+    pub fn try_to_uint8(self) -> UInt8? {
+        __int_m_try_to_uint8(__convert(self))
+    }
+    pub fn wrap_to_uint8(self) -> UInt8 {
+        __int_m_wrap_to_uint8(__convert(self))
+    }
+    pub fn to_uint16(self) -> UInt16 {
+        __int_m_to_uint16(__convert(self))
+    }
+    pub fn try_to_uint16(self) -> UInt16? {
+        __int_m_try_to_uint16(__convert(self))
+    }
+    pub fn wrap_to_uint16(self) -> UInt16 {
+        __int_m_wrap_to_uint16(__convert(self))
+    }
+    pub fn to_uint32(self) -> UInt32 {
+        __int_m_to_uint32(__convert(self))
+    }
+    pub fn try_to_uint32(self) -> UInt32? {
+        __int_m_try_to_uint32(__convert(self))
+    }
+    pub fn wrap_to_uint32(self) -> UInt32 {
+        __int_m_wrap_to_uint32(__convert(self))
+    }
+    pub fn to_uint64(self) -> UInt64 {
+        __int_m_to_uint64(__convert(self))
+    }
+    pub fn try_to_uint64(self) -> UInt64? {
+        __int_m_try_to_uint64(__convert(self))
+    }
+    pub fn wrap_to_uint64(self) -> UInt64 {
+        __int_m_wrap_to_uint64(__convert(self))
+    }
+    pub fn wrapping_add(self, other: Self) -> Self {
+        __convert(__int_m_wrapping_add(__convert(self), __convert(other)))
+    }
+    pub fn wrapping_sub(self, other: Self) -> Self {
+        __convert(__int_m_wrapping_sub(__convert(self), __convert(other)))
+    }
+    pub fn wrapping_mul(self, other: Self) -> Self {
+        __convert(__int_m_wrapping_mul(__convert(self), __convert(other)))
+    }
+    pub fn wrapping_div(self, other: Self) -> Self {
+        __convert(__int_m_wrapping_div(__convert(self), __convert(other)))
+    }
+    pub fn wrapping_rem(self, other: Self) -> Self {
+        __convert(__int_m_wrapping_rem(__convert(self), __convert(other)))
+    }
+    pub fn wrapping_shl(self, n: Int) -> Self {
+        __convert(__int_m_wrapping_shl(__convert(self), n))
+    }
+    pub fn wrapping_shr(self, n: Int) -> Self {
+        __convert(__int_m_wrapping_shr(__convert(self), n))
+    }
+    pub fn wrapping_neg(self) -> Self {
+        __convert(__int_m_wrapping_neg(__convert(self)))
+    }
+    pub fn checked_add(self, other: Self) -> Self? {
+        __conv_opt(__int_m_checked_add(__convert(self), __convert(other)))
+    }
+    pub fn checked_sub(self, other: Self) -> Self? {
+        __conv_opt(__int_m_checked_sub(__convert(self), __convert(other)))
+    }
+    pub fn checked_mul(self, other: Self) -> Self? {
+        __conv_opt(__int_m_checked_mul(__convert(self), __convert(other)))
+    }
+    pub fn checked_div(self, other: Self) -> Self? {
+        __conv_opt(__int_m_checked_div(__convert(self), __convert(other)))
+    }
+    pub fn checked_rem(self, other: Self) -> Self? {
+        __conv_opt(__int_m_checked_rem(__convert(self), __convert(other)))
+    }
+    pub fn checked_shl(self, n: Int) -> Self? {
+        __conv_opt(__int_m_checked_shl(__convert(self), n))
+    }
+    pub fn checked_shr(self, n: Int) -> Self? {
+        __conv_opt(__int_m_checked_shr(__convert(self), n))
+    }
+    pub fn checked_neg(self) -> Self? {
+        __conv_opt(__int_m_checked_neg(__convert(self)))
+    }
+    pub fn saturating_add(self, other: Self) -> Self {
+        __convert(__int_m_saturating_add(__convert(self), __convert(other)))
+    }
+    pub fn saturating_sub(self, other: Self) -> Self {
+        __convert(__int_m_saturating_sub(__convert(self), __convert(other)))
+    }
+    pub fn saturating_mul(self, other: Self) -> Self {
+        __convert(__int_m_saturating_mul(__convert(self), __convert(other)))
+    }
+    pub fn saturating_div(self, other: Self) -> Self {
+        __convert(__int_m_saturating_div(__convert(self), __convert(other)))
+    }
+    pub fn saturating_rem(self, other: Self) -> Self {
+        __convert(__int_m_saturating_rem(__convert(self), __convert(other)))
+    }
+    pub fn saturating_shl(self, n: Int) -> Self {
+        __convert(__int_m_saturating_shl(__convert(self), n))
+    }
+    pub fn saturating_shr(self, n: Int) -> Self {
+        __convert(__int_m_saturating_shr(__convert(self), n))
+    }
+    pub fn saturating_neg(self) -> Self {
+        __convert(__int_m_saturating_neg(__convert(self)))
+    }
+    pub fn count_ones(self) -> Int {
+        __int_m_count_ones(__convert(self))
+    }
+    pub fn leading_zeros(self) -> Int {
+        __int_m_leading_zeros(__convert(self))
+    }
+    pub fn trailing_zeros(self) -> Int {
+        __int_m_trailing_zeros(__convert(self))
+    }
+    pub fn is_even(self) -> Bool {
+        __int_m_is_even(__convert(self))
+    }
+    pub fn is_odd(self) -> Bool {
+        __int_m_is_odd(__convert(self))
+    }
 }
 
 // Methods of both float types; Self is the receiver's type (spec 2.3, 15.2).
@@ -371,101 +1046,437 @@ impl Float {
     pub const EPSILON: Self
     pub const MIN: Self
     pub const MAX: Self
-    pub fn abs(self) -> Self
-    pub fn sqrt(self) -> Self
-    pub fn exp(self) -> Self
-    pub fn ln(self) -> Self
-    pub fn log10(self) -> Self
-    pub fn log2(self) -> Self
-    pub fn sin(self) -> Self
-    pub fn cos(self) -> Self
-    pub fn tan(self) -> Self
-    pub fn asin(self) -> Self
-    pub fn acos(self) -> Self
-    pub fn atan(self) -> Self
-    pub fn floor(self) -> Self
-    pub fn ceil(self) -> Self
-    pub fn round(self) -> Self
-    pub fn trunc(self) -> Self
-    pub fn pow(self, exp: Self) -> Self
-    pub fn powi(self, exp: Int) -> Self
-    pub fn atan2(self, other: Self) -> Self
-    pub fn min(self, other: Self) -> Self
-    pub fn max(self, other: Self) -> Self
-    pub fn clamp(self, lo: Self, hi: Self) -> Self
-    pub fn is_nan(self) -> Bool
-    pub fn is_finite(self) -> Bool
-    pub fn is_infinite(self) -> Bool
-    pub fn fixed(self, digits: Int) -> Str
-    pub fn to_str(self) -> Str
-    pub fn to_int(self) -> Int
-    pub fn try_to_int(self) -> Int?
-    pub fn to_float(self) -> Float
-    pub fn to_float32(self) -> Float32
+    pub fn abs(self) -> Self {
+        __convert(__float_m_abs(__convert(self)))
+    }
+    pub fn sqrt(self) -> Self {
+        __convert(__float_m_sqrt(__convert(self)))
+    }
+    pub fn exp(self) -> Self {
+        __convert(__float_m_exp(__convert(self)))
+    }
+    pub fn ln(self) -> Self {
+        __convert(__float_m_ln(__convert(self)))
+    }
+    pub fn log10(self) -> Self {
+        __convert(__float_m_log10(__convert(self)))
+    }
+    pub fn log2(self) -> Self {
+        __convert(__float_m_log2(__convert(self)))
+    }
+    pub fn sin(self) -> Self {
+        __convert(__float_m_sin(__convert(self)))
+    }
+    pub fn cos(self) -> Self {
+        __convert(__float_m_cos(__convert(self)))
+    }
+    pub fn tan(self) -> Self {
+        __convert(__float_m_tan(__convert(self)))
+    }
+    pub fn asin(self) -> Self {
+        __convert(__float_m_asin(__convert(self)))
+    }
+    pub fn acos(self) -> Self {
+        __convert(__float_m_acos(__convert(self)))
+    }
+    pub fn atan(self) -> Self {
+        __convert(__float_m_atan(__convert(self)))
+    }
+    pub fn floor(self) -> Self {
+        __convert(__float_m_floor(__convert(self)))
+    }
+    pub fn ceil(self) -> Self {
+        __convert(__float_m_ceil(__convert(self)))
+    }
+    pub fn round(self) -> Self {
+        __convert(__float_m_round(__convert(self)))
+    }
+    pub fn trunc(self) -> Self {
+        __convert(__float_m_trunc(__convert(self)))
+    }
+    pub fn pow(self, exp: Self) -> Self {
+        __convert(__float_m_pow(__convert(self), __convert(exp)))
+    }
+    pub fn powi(self, exp: Int) -> Self {
+        __convert(__float_m_powi(__convert(self), exp))
+    }
+    pub fn atan2(self, other: Self) -> Self {
+        __convert(__float_m_atan2(__convert(self), __convert(other)))
+    }
+    pub fn min(self, other: Self) -> Self {
+        __convert(__float_m_min(__convert(self), __convert(other)))
+    }
+    pub fn max(self, other: Self) -> Self {
+        __convert(__float_m_max(__convert(self), __convert(other)))
+    }
+    pub fn clamp(self, lo: Self, hi: Self) -> Self {
+        __convert(__float_m_clamp(__convert(self), __convert(lo), __convert(hi)))
+    }
+    pub fn is_nan(self) -> Bool {
+        __float_m_is_nan(__convert(self))
+    }
+    pub fn is_finite(self) -> Bool {
+        __float_m_is_finite(__convert(self))
+    }
+    pub fn is_infinite(self) -> Bool {
+        __float_m_is_infinite(__convert(self))
+    }
+    pub fn fixed(self, digits: Int) -> Str {
+        __float_m_fixed(__convert(self), digits)
+    }
+    pub fn to_str(self) -> Str {
+        __float_m_to_str(__convert(self))
+    }
+    pub fn to_int(self) -> Int {
+        __float_m_to_int(__convert(self))
+    }
+    pub fn try_to_int(self) -> Int? {
+        __float_m_try_to_int(__convert(self))
+    }
+    pub fn to_float(self) -> Float {
+        __float_m_to_float(__convert(self))
+    }
+    pub fn to_float32(self) -> Float32 {
+        __float_m_to_float32(__convert(self))
+    }
 }
 
 impl Bool {
-    pub fn to_str(self) -> Str
+    pub fn to_str(self) -> Str {
+        if self { "true" } else { "false" }
+    }
 }
 
 impl Str {
-    pub fn from_bytes(bytes: [Byte]) -> Result[Str, Utf8Error]
-    pub fn len(self) -> Int
-    pub fn char_count(self) -> Int
-    pub fn is_empty(self) -> Bool
-    pub fn contains(self, needle: Str) -> Bool
-    pub fn starts_with(self, prefix: Str) -> Bool
-    pub fn ends_with(self, suffix: Str) -> Bool
-    pub fn find(self, needle: Str) -> Int?
-    pub fn rfind(self, needle: Str) -> Int?
-    pub fn split(self, sep: Str) -> [Str]
-    pub fn split_once(self, sep: Str) -> (Str, Str)?
-    pub fn lines(self) -> [Str]
-    pub fn words(self) -> [Str]
-    pub fn chars(self) -> [Str]
-    pub fn bytes(self) -> [Byte]
+    pub fn from_bytes(bytes: [Byte]) -> Result[Str, Utf8Error] {
+        match __utf8_error(bytes) {
+            Some(at) => Err(Utf8Error.InvalidUtf8(at)),
+            None => Ok(__str_from_bytes(bytes)),
+        }
+    }
+    pub fn len(self) -> Int {
+        __str_len(self)
+    }
+    pub fn char_count(self) -> Int {
+        var n = 0
+        var i = 0
+        let len = __str_len(self)
+        while i < len {
+            if __str_byte(self, i) & 192 != 128 {
+                n += 1
+            }
+            i += 1
+        }
+        n
+    }
+    pub fn is_empty(self) -> Bool {
+        __str_len(self) == 0
+    }
+    pub fn contains(self, needle: Str) -> Bool {
+        __str_find(self, needle, 0) >= 0
+    }
+    pub fn starts_with(self, prefix: Str) -> Bool {
+        let n = __str_len(prefix)
+        n <= __str_len(self) && __str_slice(self, 0, n) == prefix
+    }
+    pub fn ends_with(self, suffix: Str) -> Bool {
+        let n = __str_len(suffix)
+        let len = __str_len(self)
+        n <= len && __str_slice(self, len - n, len) == suffix
+    }
+    pub fn find(self, needle: Str) -> Int? {
+        let i = __str_find(self, needle, 0)
+        if i < 0 { None } else { Some(__byte_to_char(self, i)) }
+    }
+    pub fn rfind(self, needle: Str) -> Int? {
+        var last = -1
+        var from = 0
+        while true {
+            let i = __str_find(self, needle, from)
+            if i < 0 {
+                break
+            }
+            last = i
+            from = i + 1
+            if from > __str_len(self) {
+                break
+            }
+        }
+        if last < 0 { None } else { Some(__byte_to_char(self, last)) }
+    }
+    pub fn split(self, sep: Str) -> [Str] {
+        var out: [Str] = []
+        let n = __str_len(sep)
+        if n == 0 {
+            return self.chars()
+        }
+        var start = 0
+        while true {
+            let i = __str_find(self, sep, start)
+            if i < 0 {
+                break
+            }
+            out.push(__str_slice(self, start, i))
+            start = i + n
+        }
+        out.push(__str_slice(self, start, __str_len(self)))
+        out
+    }
+    pub fn split_once(self, sep: Str) -> (Str, Str)? {
+        let i = __str_find(self, sep, 0)
+        if i < 0 {
+            return None
+        }
+        Some((__str_slice(self, 0, i), __str_slice(self, i + __str_len(sep), __str_len(self))))
+    }
+    pub fn lines(self) -> [Str] {
+        var out: [Str] = []
+        let len = __str_len(self)
+        var start = 0
+        var i = 0
+        while i < len {
+            if __str_byte(self, i) == 10 {
+                var end = i
+                if end > start && __str_byte(self, end - 1) == 13 {
+                    end -= 1
+                }
+                out.push(__str_slice(self, start, end))
+                start = i + 1
+            }
+            i += 1
+        }
+        if start < len {
+            var end = len
+            if __str_byte(self, end - 1) == 13 {
+                end -= 1
+            }
+            out.push(__str_slice(self, start, end))
+        }
+        out
+    }
+    pub fn words(self) -> [Str] {
+        var out: [Str] = []
+        let len = __str_len(self)
+        var start = -1
+        var i = 0
+        while i < len {
+            let b = __str_byte(self, i)
+            let space = b == 32 || b == 9 || b == 10 || b == 13
+            if space {
+                if start >= 0 {
+                    out.push(__str_slice(self, start, i))
+                    start = -1
+                }
+            } else if start < 0 {
+                start = i
+            }
+            i += 1
+        }
+        if start >= 0 {
+            out.push(__str_slice(self, start, len))
+        }
+        out
+    }
+    pub fn chars(self) -> [Str] {
+        var out: [Str] = []
+        let len = __str_len(self)
+        var i = 0
+        while i < len {
+            let n = __char_len(__str_byte(self, i))
+            out.push(__str_slice(self, i, i + n))
+            i += n
+        }
+        out
+    }
+    pub fn bytes(self) -> [Byte] {
+        __str_bytes(self)
+    }
     // The scalar value at scalar index `index`, as a one-scalar Str.
-    pub fn char_at(self, index: Int) -> Str?
-    pub fn trim(self) -> Str
-    pub fn trim_start(self) -> Str
-    pub fn trim_end(self) -> Str
-    pub fn strip_prefix(self, prefix: Str) -> Str?
-    pub fn strip_suffix(self, suffix: Str) -> Str?
-    pub fn to_upper(self) -> Str
-    pub fn to_lower(self) -> Str
-    pub fn replace(self, from: Str, to: Str) -> Str
-    pub fn replace_first(self, from: Str, to: Str) -> Str
-    pub fn repeat(self, n: Int) -> Str
-    pub fn pad_left(self, width: Int, fill: Str) -> Str
-    pub fn pad_right(self, width: Int, fill: Str) -> Str
-    pub fn parse_int(self) -> Int?
-    pub fn parse_float(self) -> Float?
-    pub fn parse_bool(self) -> Bool?
-    pub fn to_str(self) -> Str
-    pub fn is_digit(self) -> Bool
-    pub fn is_alpha(self) -> Bool
-    pub fn is_alnum(self) -> Bool
-    pub fn is_space(self) -> Bool
-    pub fn is_upper(self) -> Bool
-    pub fn is_lower(self) -> Bool
-    pub fn compare_ignore_case(self, other: Str) -> Int
-    pub fn iter(self) -> Iter[Str]
+    pub fn char_at(self, index: Int) -> Str? {
+        if index < 0 {
+            return None
+        }
+        let len = __str_len(self)
+        var i = 0
+        var k = 0
+        while i < len {
+            let n = __char_len(__str_byte(self, i))
+            if k == index {
+                return Some(__str_slice(self, i, i + n))
+            }
+            k += 1
+            i += n
+        }
+        None
+    }
+    pub fn trim(self) -> Str {
+        self.trim_start().trim_end()
+    }
+    pub fn trim_start(self) -> Str {
+        let len = __str_len(self)
+        var i = 0
+        while i < len && __is_space_byte(__str_byte(self, i)) {
+            i += 1
+        }
+        __str_slice(self, i, len)
+    }
+    pub fn trim_end(self) -> Str {
+        var j = __str_len(self)
+        while j > 0 && __is_space_byte(__str_byte(self, j - 1)) {
+            j -= 1
+        }
+        __str_slice(self, 0, j)
+    }
+    pub fn strip_prefix(self, prefix: Str) -> Str? {
+        if self.starts_with(prefix) { Some(__str_slice(self, __str_len(prefix), __str_len(self))) } else { None }
+    }
+    pub fn strip_suffix(self, suffix: Str) -> Str? {
+        if self.ends_with(suffix) { Some(__str_slice(self, 0, __str_len(self) - __str_len(suffix))) } else { None }
+    }
+    pub fn to_upper(self) -> Str {
+        __str_case(self, true)
+    }
+    pub fn to_lower(self) -> Str {
+        __str_case(self, false)
+    }
+    pub fn replace(self, from: Str, to: Str) -> Str {
+        if __str_len(from) == 0 {
+            return self
+        }
+        var sb = __sb_new(__str_len(self))
+        var start = 0
+        while true {
+            let i = __str_find(self, from, start)
+            if i < 0 {
+                break
+            }
+            __sb_push_str(inout sb, __str_slice(self, start, i))
+            __sb_push_str(inout sb, to)
+            start = i + __str_len(from)
+        }
+        __sb_push_str(inout sb, __str_slice(self, start, __str_len(self)))
+        __sb_finish(sb)
+    }
+    pub fn replace_first(self, from: Str, to: Str) -> Str {
+        let i = __str_find(self, from, 0)
+        if i < 0 {
+            return self
+        }
+        var sb = __sb_new(__str_len(self))
+        __sb_push_str(inout sb, __str_slice(self, 0, i))
+        __sb_push_str(inout sb, to)
+        __sb_push_str(inout sb, __str_slice(self, i + __str_len(from), __str_len(self)))
+        __sb_finish(sb)
+    }
+    pub fn repeat(self, n: Int) -> Str {
+        var sb = __sb_new(__str_len(self) * (if n > 0 { n } else { 0 }))
+        var i = 0
+        while i < n {
+            __sb_push_str(inout sb, self)
+            i += 1
+        }
+        __sb_finish(sb)
+    }
+    pub fn pad_left(self, width: Int, fill: Str) -> Str {
+        let n = self.char_count()
+        if n >= width {
+            return self
+        }
+        var sb = __sb_new(width)
+        var i = n
+        while i < width {
+            __sb_push_str(inout sb, fill)
+            i += 1
+        }
+        __sb_push_str(inout sb, self)
+        __sb_finish(sb)
+    }
+    pub fn pad_right(self, width: Int, fill: Str) -> Str {
+        let n = self.char_count()
+        if n >= width {
+            return self
+        }
+        var sb = __sb_new(width)
+        __sb_push_str(inout sb, self)
+        var i = n
+        while i < width {
+            __sb_push_str(inout sb, fill)
+            i += 1
+        }
+        __sb_finish(sb)
+    }
+    pub fn parse_int(self) -> Int? {
+        __parse_int(self)
+    }
+    pub fn parse_float(self) -> Float? {
+        if __str_is_float(self) { Some(__str_to_float(self)) } else { None }
+    }
+    pub fn parse_bool(self) -> Bool? {
+        if self == "true" { Some(true) } else if self == "false" { Some(false) } else { None }
+    }
+    pub fn to_str(self) -> Str {
+        self
+    }
+    pub fn is_digit(self) -> Bool {
+        __str_class(self, 0)
+    }
+    pub fn is_alpha(self) -> Bool {
+        __str_class(self, 1)
+    }
+    pub fn is_alnum(self) -> Bool {
+        __str_class(self, 2)
+    }
+    pub fn is_space(self) -> Bool {
+        __str_class(self, 3)
+    }
+    pub fn is_upper(self) -> Bool {
+        __str_class(self, 4)
+    }
+    pub fn is_lower(self) -> Bool {
+        __str_class(self, 5)
+    }
+    pub fn compare_ignore_case(self, other: Str) -> Int {
+        __str_cmp(self.to_lower(), other.to_lower())
+    }
+    pub fn iter(self) -> Iter[Str] {
+        __iter_of(self.chars())
+    }
 }
 
 impl StrBuilder {
-    pub fn new() -> StrBuilder
-    pub fn with_capacity(bytes: Int) -> StrBuilder
+    pub fn new() -> StrBuilder {
+        __sb_new(16)
+    }
+    pub fn with_capacity(bytes: Int) -> StrBuilder {
+        __sb_new(bytes)
+    }
     // Appends the printed form of value as it appears inside another value.
-    pub fn push[T: Show](inout self, value: T)
-    pub fn push_str(inout self, s: Str)
-    pub fn len(self) -> Int
-    pub fn finish(self) -> Str
+    pub fn push[T: Show](inout self, value: T) {
+        __push(inout self, value)
+    }
+    pub fn push_str(inout self, s: Str) {
+        __sb_push_str(inout self, s)
+    }
+    pub fn len(self) -> Int {
+        __sb_len(self)
+    }
+    pub fn finish(self) -> Str {
+        __sb_finish(self)
+    }
 }
 
 impl Hasher {
-    pub fn write[T: Hash](inout self, value: T)
-    pub fn write_bytes(inout self, bytes: [Byte])
-    pub fn finish(self) -> UInt64
+    pub fn write[T: Hash](inout self, value: T) {
+        self.__mix(__hash(value))
+    }
+    pub fn write_bytes(inout self, bytes: [Byte]) {
+        for b in bytes {
+            self.__mix(__convert(b))
+        }
+    }
+    pub fn finish(self) -> UInt64 {
+        __wrap(__hasher_in(self).state)
+    }
 }
 
 impl Gen {
@@ -479,187 +1490,895 @@ impl Gen {
 }
 
 impl[T] List[T] {
-    pub fn repeat(value: T, n: Int) -> [T]
-    pub fn len(self) -> Int
-    pub fn is_empty(self) -> Bool
-    pub fn push(inout self, value: T)
-    pub fn pop(inout self) -> T?
-    pub fn insert(inout self, index: Int, value: T)
-    pub fn remove_at(inout self, index: Int) -> T
-    pub fn clear(inout self)
-    pub fn truncate(inout self, len: Int)
-    pub fn append(inout self, other: [T])
-    pub fn extend[I](inout self, items: I) where I: Iterable, I.Item == T
-    pub fn reverse(inout self)
-    pub fn reversed(self) -> [T]
-    pub fn get(self, index: Int) -> T?
-    pub fn first(self) -> T?
-    pub fn last(self) -> T?
-    pub fn contains(self, value: T) -> Bool where T: Eq
-    pub fn index_of(self, value: T) -> Int? where T: Eq
-    pub fn map[U](self, f: fn(T) -> U uses *) -> [U]
-    pub fn filter(self, f: fn(T) -> Bool uses *) -> [T]
-    pub fn filter_map[U](self, f: fn(T) -> U? uses *) -> [U]
-    pub fn flat_map[U](self, f: fn(T) -> [U] uses *) -> [U]
-    pub fn fold[A](self, init: A, f: fn(A, T) -> A uses *) -> A
-    pub fn each(self, f: fn(T) uses *)
-    pub fn any(self, f: fn(T) -> Bool uses *) -> Bool
-    pub fn all(self, f: fn(T) -> Bool uses *) -> Bool
-    pub fn find(self, f: fn(T) -> Bool uses *) -> T?
-    pub fn position(self, f: fn(T) -> Bool uses *) -> Int?
-    pub fn count(self, f: fn(T) -> Bool uses *) -> Int
-    pub fn enumerate(self) -> [(Int, T)]
-    pub fn zip[U](self, other: [U]) -> [(T, U)]
-    pub fn take(self, n: Int) -> [T]
-    pub fn skip(self, n: Int) -> [T]
-    pub fn windows(self, size: Int) -> [[T]]
-    pub fn chunks(self, size: Int) -> [[T]]
-    pub fn group_by[K](self, f: fn(T) -> K uses *) -> Map[K, [T]] where K: Eq + Hash
-    pub fn partition(self, f: fn(T) -> Bool uses *) -> ([T], [T])
+    pub fn repeat(value: T, n: Int) -> [T] {
+        var out: [T] = __list_new(n)
+        var i = 0
+        while i < n {
+            __list_push(inout out, value)
+            i += 1
+        }
+        out
+    }
+    pub fn len(self) -> Int {
+        __list_len(self)
+    }
+    pub fn is_empty(self) -> Bool {
+        __list_len(self) == 0
+    }
+    pub fn push(inout self, value: T) {
+        __list_push(inout self, value)
+    }
+    pub fn pop(inout self) -> T? {
+        if __list_len(self) == 0 { None } else { Some(__list_pop(inout self)) }
+    }
+    pub fn insert(inout self, index: Int, value: T) {
+        __list_insert(inout self, index, value)
+    }
+    pub fn remove_at(inout self, index: Int) -> T {
+        __list_remove(inout self, index)
+    }
+    pub fn clear(inout self) {
+        __list_truncate(inout self, 0)
+    }
+    pub fn truncate(inout self, len: Int) {
+        __list_truncate(inout self, len)
+    }
+    pub fn append(inout self, other: [T]) {
+        for x in other {
+            __list_push(inout self, x)
+        }
+    }
+    pub fn extend[I](inout self, items: I) where I: Iterable, I.Item == T {
+        for x in items {
+            __list_push(inout self, x)
+        }
+    }
+    pub fn reverse(inout self) {
+        var i = 0
+        var j = __list_len(self) - 1
+        while i < j {
+            __list_swap(inout self, i, j)
+            i += 1
+            j -= 1
+        }
+    }
+    pub fn reversed(self) -> [T] {
+        var out: [T] = __list_new(__list_len(self))
+        var i = __list_len(self) - 1
+        while i >= 0 {
+            __list_push(inout out, __list_get(self, i))
+            i -= 1
+        }
+        out
+    }
+    pub fn get(self, index: Int) -> T? {
+        if index >= 0 && index < __list_len(self) { Some(__list_get(self, index)) } else { None }
+    }
+    pub fn first(self) -> T? {
+        if __list_len(self) > 0 { Some(__list_get(self, 0)) } else { None }
+    }
+    pub fn last(self) -> T? {
+        let n = __list_len(self)
+        if n > 0 { Some(__list_get(self, n - 1)) } else { None }
+    }
+    pub fn contains(self, value: T) -> Bool where T: Eq {
+        for x in self {
+            if __eq(x, value) {
+                return true
+            }
+        }
+        false
+    }
+    pub fn index_of(self, value: T) -> Int? where T: Eq {
+        var i = 0
+        for x in self {
+            if __eq(x, value) {
+                return Some(i)
+            }
+            i += 1
+        }
+        None
+    }
+    pub fn map[U](self, f: fn(T) -> U uses *) -> [U] {
+        var out: [U] = __list_new(__list_len(self))
+        for x in self {
+            __list_push(inout out, f(x))
+        }
+        out
+    }
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> [T] {
+        var out: [T] = []
+        for x in self {
+            if f(x) {
+                __list_push(inout out, x)
+            }
+        }
+        out
+    }
+    pub fn filter_map[U](self, f: fn(T) -> U? uses *) -> [U] {
+        var out: [U] = []
+        for x in self {
+            if let Some(y) = f(x) {
+                __list_push(inout out, y)
+            }
+        }
+        out
+    }
+    pub fn flat_map[U](self, f: fn(T) -> [U] uses *) -> [U] {
+        var out: [U] = []
+        for x in self {
+            for y in f(x) {
+                __list_push(inout out, y)
+            }
+        }
+        out
+    }
+    pub fn fold[A](self, init: A, f: fn(A, T) -> A uses *) -> A {
+        var acc = init
+        for x in self {
+            acc = f(acc, x)
+        }
+        acc
+    }
+    pub fn each(self, f: fn(T) uses *) {
+        for x in self {
+            f(x)
+        }
+    }
+    pub fn any(self, f: fn(T) -> Bool uses *) -> Bool {
+        for x in self {
+            if f(x) {
+                return true
+            }
+        }
+        false
+    }
+    pub fn all(self, f: fn(T) -> Bool uses *) -> Bool {
+        for x in self {
+            if !f(x) {
+                return false
+            }
+        }
+        true
+    }
+    pub fn find(self, f: fn(T) -> Bool uses *) -> T? {
+        for x in self {
+            if f(x) {
+                return Some(x)
+            }
+        }
+        None
+    }
+    pub fn position(self, f: fn(T) -> Bool uses *) -> Int? {
+        var i = 0
+        for x in self {
+            if f(x) {
+                return Some(i)
+            }
+            i += 1
+        }
+        None
+    }
+    pub fn count(self, f: fn(T) -> Bool uses *) -> Int {
+        var n = 0
+        for x in self {
+            if f(x) {
+                n += 1
+            }
+        }
+        n
+    }
+    pub fn enumerate(self) -> [(Int, T)] {
+        var out: [(Int, T)] = __list_new(__list_len(self))
+        var i = 0
+        for x in self {
+            __list_push(inout out, (i, x))
+            i += 1
+        }
+        out
+    }
+    pub fn zip[U](self, other: [U]) -> [(T, U)] {
+        var out: [(T, U)] = []
+        let n = if __list_len(self) < __list_len(other) { __list_len(self) } else { __list_len(other) }
+        var i = 0
+        while i < n {
+            __list_push(inout out, (__list_get(self, i), __list_get(other, i)))
+            i += 1
+        }
+        out
+    }
+    pub fn take(self, n: Int) -> [T] {
+        let len = __list_len(self)
+        __list_slice(self, 0, if n < 0 { 0 } else if n > len { len } else { n })
+    }
+    pub fn skip(self, n: Int) -> [T] {
+        let len = __list_len(self)
+        __list_slice(self, if n < 0 { 0 } else if n > len { len } else { n }, len)
+    }
+    pub fn windows(self, size: Int) -> [[T]] {
+        var out: [[T]] = []
+        var i = 0
+        while i + size <= __list_len(self) {
+            __list_push(inout out, __list_slice(self, i, i + size))
+            i += 1
+        }
+        out
+    }
+    pub fn chunks(self, size: Int) -> [[T]] {
+        var out: [[T]] = []
+        let len = __list_len(self)
+        var i = 0
+        while i < len {
+            let end = if i + size > len { len } else { i + size }
+            __list_push(inout out, __list_slice(self, i, end))
+            i += size
+        }
+        out
+    }
+    pub fn group_by[K](self, f: fn(T) -> K uses *) -> Map[K, [T]] where K: Eq + Hash {
+        var m: Map[K, [T]] = Map.default()
+        for x in self {
+            let k = f(x)
+            var g = m.get_or(k, [])
+            g.push(x)
+            m.insert(k, g)
+        }
+        m
+    }
+    pub fn partition(self, f: fn(T) -> Bool uses *) -> ([T], [T]) {
+        var yes: [T] = []
+        var no: [T] = []
+        for x in self {
+            if f(x) {
+                __list_push(inout yes, x)
+            } else {
+                __list_push(inout no, x)
+            }
+        }
+        (yes, no)
+    }
     // Removes consecutive equal elements.
-    pub fn dedup(self) -> [T] where T: Eq
-    pub fn sort(inout self) where T: Ord
-    pub fn sorted(self) -> [T] where T: Ord
-    pub fn sort_by(inout self, f: fn(T, T) -> Int uses *)
-    pub fn sorted_by(self, f: fn(T, T) -> Int uses *) -> [T]
-    pub fn sort_by_key[K](inout self, f: fn(T) -> K uses *) where K: Ord
-    pub fn sorted_by_key[K](self, f: fn(T) -> K uses *) -> [T] where K: Ord
-    pub fn min(self) -> T? where T: Ord
-    pub fn max(self) -> T? where T: Ord
-    pub fn min_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
-    pub fn max_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord
-    pub fn sum(self) -> T where T: Add
-    pub fn product(self) -> T where T: Mul
-    pub fn join(self, sep: Str) -> Str where T == Str
-    pub fn to_set(self) -> Set[T] where T: Eq + Hash
-    pub fn iter(self) -> Iter[T]
+    pub fn dedup(self) -> [T] where T: Eq {
+        var out: [T] = []
+        for x in self {
+            let n = __list_len(out)
+            if n == 0 || !__eq(__list_get(out, n - 1), x) {
+                __list_push(inout out, x)
+            }
+        }
+        out
+    }
+    pub fn sort(inout self) where T: Ord {
+        self = __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+    }
+    pub fn sorted(self) -> [T] where T: Ord {
+        __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+    }
+    pub fn sort_by(inout self, f: fn(T, T) -> Int uses *) {
+        self = __merge_sort(self, f)
+    }
+    pub fn sorted_by(self, f: fn(T, T) -> Int uses *) -> [T] {
+        __merge_sort(self, f)
+    }
+    pub fn sort_by_key[K](inout self, f: fn(T) -> K uses *) where K: Ord {
+        self = __merge_sort(self, fn(a: T, b: T) => __cmp(f(a), f(b)))
+    }
+    pub fn sorted_by_key[K](self, f: fn(T) -> K uses *) -> [T] where K: Ord {
+        __merge_sort(self, fn(a: T, b: T) => __cmp(f(a), f(b)))
+    }
+    pub fn min(self) -> T? where T: Ord {
+        var best: T? = None
+        for x in self {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(x, b) < 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn max(self) -> T? where T: Ord {
+        var best: T? = None
+        for x in self {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(x, b) > 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn min_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord {
+        var best: T? = None
+        for x in self {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(f(x), f(b)) < 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn max_by_key[K](self, f: fn(T) -> K uses *) -> T? where K: Ord {
+        var best: T? = None
+        for x in self {
+            best = match best {
+                None => Some(x),
+                Some(b) => if __cmp(f(x), f(b)) > 0 { Some(x) } else { Some(b) },
+            }
+        }
+        best
+    }
+    pub fn sum(self) -> T where T: Add {
+        var acc: T = __zero()
+        for x in self {
+            acc = __add(acc, x)
+        }
+        acc
+    }
+    pub fn product(self) -> T where T: Mul {
+        var acc: T = __one()
+        for x in self {
+            acc = __mul(acc, x)
+        }
+        acc
+    }
+    pub fn join(self, sep: Str) -> Str where T == Str {
+        var sb = __sb_new(16)
+        var first = true
+        for x in self {
+            if !first {
+                __sb_push_str(inout sb, sep)
+            }
+            first = false
+            __sb_push_str(inout sb, __as_str(x))
+        }
+        __sb_finish(sb)
+    }
+    pub fn to_set(self) -> Set[T] where T: Eq + Hash {
+        var s: Set[T] = Set.default()
+        for x in self {
+            s.add(x)
+        }
+        s
+    }
+    pub fn iter(self) -> Iter[T] {
+        __iter_of(self)
+    }
     // The index of value in a sorted list, or None.
-    pub fn binary_search(self, value: T) -> Int? where T: Ord
-    pub fn swap(inout self, i: Int, j: Int)
-    pub fn fill(inout self, value: T)
+    pub fn binary_search(self, value: T) -> Int? where T: Ord {
+        var lo = 0
+        var hi = __list_len(self)
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            let c = __cmp(__list_get(self, mid), value)
+            if c == 0 {
+                return Some(mid)
+            }
+            if c < 0 {
+                lo = mid + 1
+            } else {
+                hi = mid
+            }
+        }
+        None
+    }
+    pub fn swap(inout self, i: Int, j: Int) {
+        __list_swap(inout self, i, j)
+    }
+    pub fn fill(inout self, value: T) {
+        var i = 0
+        while i < __list_len(self) {
+            __list_set(inout self, i, value)
+            i += 1
+        }
+    }
 }
 
 impl[K, V] Map[K, V] {
-    pub fn len(self) -> Int
-    pub fn is_empty(self) -> Bool
-    pub fn get(self, key: K) -> V?
-    pub fn get_or(self, key: K, default: V) -> V
-    pub fn get_or_default(self, key: K) -> V where V: Default
-    pub fn contains(self, key: K) -> Bool
-    pub fn insert(inout self, key: K, value: V)
-    pub fn remove(inout self, key: K) -> V?
+    pub fn len(self) -> Int {
+        __list_len(__map_in(self).keys)
+    }
+    pub fn is_empty(self) -> Bool {
+        __list_len(__map_in(self).keys) == 0
+    }
+    pub fn get(self, key: K) -> V? {
+        let m = __map_in(self)
+        let i = __map_find(m, key)
+        if i < 0 { None } else { Some(__list_get(m.vals, i)) }
+    }
+    pub fn get_or(self, key: K, default: V) -> V {
+        let m = __map_in(self)
+        let i = __map_find(m, key)
+        if i < 0 { default } else { __list_get(m.vals, i) }
+    }
+    pub fn get_or_default(self, key: K) -> V where V: Default {
+        let m = __map_in(self)
+        let i = __map_find(m, key)
+        if i < 0 { __default() } else { __list_get(m.vals, i) }
+    }
+    pub fn contains(self, key: K) -> Bool {
+        __map_find(__map_in(self), key) >= 0
+    }
+    pub fn insert(inout self, key: K, value: V) {
+        var m = __map_in(self)
+        __map_insert(inout m, key, value)
+        self = __map_out(m)
+    }
+    pub fn remove(inout self, key: K) -> V? {
+        var m = __map_in(self)
+        let i = __map_find(m, key)
+        if i < 0 {
+            return None
+        }
+        let v = __list_get(m.vals, i)
+        __list_remove(inout m.keys, i)
+        __list_remove(inout m.vals, i)
+        __map_reindex(inout m)
+        self = __map_out(m)
+        Some(v)
+    }
     // Sets key to f of its current value, or of default when it is missing.
-    pub fn update(inout self, key: K, default: V, f: fn(V) -> V uses *)
-    pub fn keys(self) -> [K]
-    pub fn values(self) -> [V]
-    pub fn entries(self) -> [(K, V)]
-    pub fn clear(inout self)
-    pub fn map_values[U](self, f: fn(V) -> U uses *) -> Map[K, U]
-    pub fn filter(self, f: fn(K, V) -> Bool uses *) -> Map[K, V]
-    pub fn merge(self, other: Map[K, V]) -> Map[K, V]
-    pub fn iter(self) -> Iter[(K, V)]
+    pub fn update(inout self, key: K, default: V, f: fn(V) -> V uses *) {
+        var m = __map_in(self)
+        let i = __map_find(m, key)
+        if i < 0 {
+            __map_insert(inout m, key, f(default))
+        } else {
+            __list_set(inout m.vals, i, f(__list_get(m.vals, i)))
+        }
+        self = __map_out(m)
+    }
+    pub fn keys(self) -> [K] {
+        __map_in(self).keys
+    }
+    pub fn values(self) -> [V] {
+        __map_in(self).vals
+    }
+    pub fn entries(self) -> [(K, V)] {
+        let m = __map_in(self)
+        var out: [(K, V)] = __list_new(__list_len(m.keys))
+        var i = 0
+        while i < __list_len(m.keys) {
+            __list_push(inout out, (__list_get(m.keys, i), __list_get(m.vals, i)))
+            i += 1
+        }
+        out
+    }
+    pub fn clear(inout self) {
+        self = __map_out(__map_empty())
+    }
+    pub fn map_values[U](self, f: fn(V) -> U uses *) -> Map[K, U] {
+        let m = __map_in(self)
+        var vals: [U] = __list_new(__list_len(m.vals))
+        for v in m.vals {
+            __list_push(inout vals, f(v))
+        }
+        __map_out(__Map { keys: m.keys, vals: vals, index: m.index })
+    }
+    pub fn filter(self, f: fn(K, V) -> Bool uses *) -> Map[K, V] {
+        let m = __map_in(self)
+        var out: __Map[K, V] = __map_empty()
+        var i = 0
+        while i < __list_len(m.keys) {
+            let k = __list_get(m.keys, i)
+            let v = __list_get(m.vals, i)
+            if f(k, v) {
+                __map_insert(inout out, k, v)
+            }
+            i += 1
+        }
+        __map_out(out)
+    }
+    pub fn merge(self, other: Map[K, V]) -> Map[K, V] {
+        var m = __map_in(self)
+        let o = __map_in(other)
+        var i = 0
+        while i < __list_len(o.keys) {
+            __map_insert(inout m, __list_get(o.keys, i), __list_get(o.vals, i))
+            i += 1
+        }
+        __map_out(m)
+    }
+    pub fn iter(self) -> Iter[(K, V)] {
+        __iter_of(self.entries())
+    }
 }
 
 impl[T] Set[T] {
-    pub fn new() -> Set[T]
-    pub fn of(items: [T]) -> Set[T]
-    pub fn len(self) -> Int
-    pub fn is_empty(self) -> Bool
-    pub fn add(inout self, value: T)
-    pub fn remove(inout self, value: T) -> Bool
-    pub fn contains(self, value: T) -> Bool
-    pub fn union(self, other: Set[T]) -> Set[T]
-    pub fn intersection(self, other: Set[T]) -> Set[T]
-    pub fn difference(self, other: Set[T]) -> Set[T]
-    pub fn symmetric_difference(self, other: Set[T]) -> Set[T]
-    pub fn is_subset(self, other: Set[T]) -> Bool
-    pub fn is_superset(self, other: Set[T]) -> Bool
-    pub fn filter(self, f: fn(T) -> Bool uses *) -> Set[T]
-    pub fn map[U](self, f: fn(T) -> U uses *) -> Set[U] where U: Eq + Hash
-    pub fn sorted(self) -> [T] where T: Ord
-    pub fn to_list(self) -> [T]
-    pub fn iter(self) -> Iter[T]
+    pub fn new() -> Set[T] {
+        __set_out(__map_empty())
+    }
+    pub fn of(items: [T]) -> Set[T] {
+        var m: __Map[T, ()] = __map_empty()
+        for x in items {
+            __map_insert(inout m, x, ())
+        }
+        __set_out(m)
+    }
+    pub fn len(self) -> Int {
+        __list_len(__set_in(self).keys)
+    }
+    pub fn is_empty(self) -> Bool {
+        __list_len(__set_in(self).keys) == 0
+    }
+    pub fn add(inout self, value: T) {
+        var m = __set_in(self)
+        __map_insert(inout m, value, ())
+        self = __set_out(m)
+    }
+    pub fn remove(inout self, value: T) -> Bool {
+        var m = __set_in(self)
+        let i = __map_find(m, value)
+        if i < 0 {
+            return false
+        }
+        __list_remove(inout m.keys, i)
+        __list_remove(inout m.vals, i)
+        __map_reindex(inout m)
+        self = __set_out(m)
+        true
+    }
+    pub fn contains(self, value: T) -> Bool {
+        __map_find(__set_in(self), value) >= 0
+    }
+    pub fn union(self, other: Set[T]) -> Set[T] {
+        var m = __set_in(self)
+        for x in __set_in(other).keys {
+            __map_insert(inout m, x, ())
+        }
+        __set_out(m)
+    }
+    pub fn intersection(self, other: Set[T]) -> Set[T] {
+        var m: __Map[T, ()] = __map_empty()
+        let o = __set_in(other)
+        for x in __set_in(self).keys {
+            if __map_find(o, x) >= 0 {
+                __map_insert(inout m, x, ())
+            }
+        }
+        __set_out(m)
+    }
+    pub fn difference(self, other: Set[T]) -> Set[T] {
+        var m: __Map[T, ()] = __map_empty()
+        let o = __set_in(other)
+        for x in __set_in(self).keys {
+            if __map_find(o, x) < 0 {
+                __map_insert(inout m, x, ())
+            }
+        }
+        __set_out(m)
+    }
+    pub fn symmetric_difference(self, other: Set[T]) -> Set[T] {
+        var m: __Map[T, ()] = __map_empty()
+        let a = __set_in(self)
+        let o = __set_in(other)
+        for x in a.keys {
+            if __map_find(o, x) < 0 {
+                __map_insert(inout m, x, ())
+            }
+        }
+        for x in o.keys {
+            if __map_find(a, x) < 0 {
+                __map_insert(inout m, x, ())
+            }
+        }
+        __set_out(m)
+    }
+    pub fn is_subset(self, other: Set[T]) -> Bool {
+        let o = __set_in(other)
+        for x in __set_in(self).keys {
+            if __map_find(o, x) < 0 {
+                return false
+            }
+        }
+        true
+    }
+    pub fn is_superset(self, other: Set[T]) -> Bool {
+        other.is_subset(self)
+    }
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> Set[T] {
+        var m: __Map[T, ()] = __map_empty()
+        for x in __set_in(self).keys {
+            if f(x) {
+                __map_insert(inout m, x, ())
+            }
+        }
+        __set_out(m)
+    }
+    pub fn map[U](self, f: fn(T) -> U uses *) -> Set[U] where U: Eq + Hash {
+        var m: __Map[U, ()] = __map_empty()
+        for x in __set_in(self).keys {
+            __map_insert(inout m, f(x), ())
+        }
+        __set_out(m)
+    }
+    pub fn sorted(self) -> [T] where T: Ord {
+        __merge_sort(__set_in(self).keys, fn(a: T, b: T) => __cmp(a, b))
+    }
+    pub fn to_list(self) -> [T] {
+        __set_in(self).keys
+    }
+    pub fn iter(self) -> Iter[T] {
+        __iter_of(__set_in(self).keys)
+    }
 }
 
 impl[T] Range[T] {
-    pub fn start(self) -> T
-    pub fn end(self) -> T
-    pub fn is_inclusive(self) -> Bool
-    pub fn len(self) -> Int
-    pub fn is_empty(self) -> Bool
-    pub fn contains(self, value: T) -> Bool
-    pub fn step(self, n: Int) -> Iter[T]
-    pub fn rev(self) -> Iter[T]
-    pub fn iter(self) -> Iter[T]
+    pub fn start(self) -> T {
+        __range_in(self).start
+    }
+    pub fn end(self) -> T {
+        __range_in(self).end
+    }
+    pub fn is_inclusive(self) -> Bool {
+        __range_in(self).inclusive
+    }
+    pub fn len(self) -> Int {
+        let r = __range_in(self)
+        let n: Int = __convert(r.end) - __convert(r.start) + (if r.inclusive { 1 } else { 0 })
+        if n < 0 { 0 } else { n }
+    }
+    pub fn is_empty(self) -> Bool {
+        self.len() == 0
+    }
+    pub fn contains(self, value: T) -> Bool {
+        let r = __range_in(self)
+        __cmp(value, r.start) >= 0 && (if r.inclusive { __cmp(value, r.end) <= 0 } else { __cmp(value, r.end) < 0 })
+    }
+    pub fn step(self, n: Int) -> Iter[T] {
+        if n <= 0 {
+            panic("step must be positive")
+        }
+        let r = __range_in(self)
+        var out: [T] = []
+        var i: Int = __convert(r.start)
+        let end: Int = __convert(r.end)
+        while i < end || (r.inclusive && i == end) {
+            __list_push(inout out, __convert(i))
+            i += n
+        }
+        __iter_of(out)
+    }
+    pub fn rev(self) -> Iter[T] {
+        __iter_of(__range_list(self).reversed())
+    }
+    pub fn iter(self) -> Iter[T] {
+        __iter_of(__range_list(self))
+    }
 }
 
 impl[T] Option[T] {
-    pub fn is_some(self) -> Bool
-    pub fn is_none(self) -> Bool
-    pub fn unwrap(self) -> T
-    pub fn expect(self, message: Str) -> T
-    pub fn or(self, default: T) -> T
-    pub fn or_else(self, f: fn() -> T uses *) -> T
-    pub fn map[U](self, f: fn(T) -> U uses *) -> U?
-    pub fn and_then[U](self, f: fn(T) -> U? uses *) -> U?
-    pub fn filter(self, f: fn(T) -> Bool uses *) -> T?
-    pub fn ok_or[E](self, err: E) -> Result[T, E]
-    pub fn ok_or_else[E](self, f: fn() -> E uses *) -> Result[T, E]
-    pub fn zip[U](self, other: U?) -> (T, U)?
-    pub fn take(inout self) -> T?
+    pub fn is_some(self) -> Bool {
+        match self {
+            Some(_) => true,
+            None => false,
+        }
+    }
+    pub fn is_none(self) -> Bool {
+        match self {
+            Some(_) => false,
+            None => true,
+        }
+    }
+    pub fn unwrap(self) -> T {
+        match self {
+            Some(x) => x,
+            None => panic("unwrap on None"),
+        }
+    }
+    pub fn expect(self, message: Str) -> T {
+        match self {
+            Some(x) => x,
+            None => panic(message),
+        }
+    }
+    pub fn or(self, default: T) -> T {
+        match self {
+            Some(x) => x,
+            None => default,
+        }
+    }
+    pub fn or_else(self, f: fn() -> T uses *) -> T {
+        match self {
+            Some(x) => x,
+            None => f(),
+        }
+    }
+    pub fn map[U](self, f: fn(T) -> U uses *) -> U? {
+        match self {
+            Some(x) => Some(f(x)),
+            None => None,
+        }
+    }
+    pub fn and_then[U](self, f: fn(T) -> U? uses *) -> U? {
+        match self {
+            Some(x) => f(x),
+            None => None,
+        }
+    }
+    pub fn filter(self, f: fn(T) -> Bool uses *) -> T? {
+        match self {
+            Some(x) => if f(x) { Some(x) } else { None },
+            None => None,
+        }
+    }
+    pub fn ok_or[E](self, err: E) -> Result[T, E] {
+        match self {
+            Some(x) => Ok(x),
+            None => Err(err),
+        }
+    }
+    pub fn ok_or_else[E](self, f: fn() -> E uses *) -> Result[T, E] {
+        match self {
+            Some(x) => Ok(x),
+            None => Err(f()),
+        }
+    }
+    pub fn zip[U](self, other: U?) -> (T, U)? {
+        match self {
+            Some(x) => match other {
+                Some(y) => Some((x, y)),
+                None => None,
+            },
+            None => None,
+        }
+    }
+    pub fn take(inout self) -> T? {
+        let v = self
+        self = None
+        v
+    }
 }
 
 impl[T, E] Result[T, E] {
-    pub fn is_ok(self) -> Bool
-    pub fn is_err(self) -> Bool
-    pub fn ok(self) -> T?
-    pub fn err(self) -> E?
-    pub fn unwrap(self) -> T
-    pub fn unwrap_err(self) -> E
-    pub fn expect(self, message: Str) -> T
-    pub fn or(self, default: T) -> T
-    pub fn or_else(self, f: fn(E) -> T uses *) -> T
-    pub fn map[U](self, f: fn(T) -> U uses *) -> Result[U, E]
-    pub fn map_err[F](self, f: fn(E) -> F uses *) -> Result[T, F]
-    pub fn and_then[U](self, f: fn(T) -> Result[U, E] uses *) -> Result[U, E]
+    pub fn is_ok(self) -> Bool {
+        match self {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+    }
+    pub fn is_err(self) -> Bool {
+        match self {
+            Ok(_) => false,
+            Err(_) => true,
+        }
+    }
+    pub fn ok(self) -> T? {
+        match self {
+            Ok(x) => Some(x),
+            Err(_) => None,
+        }
+    }
+    pub fn err(self) -> E? {
+        match self {
+            Ok(_) => None,
+            Err(e) => Some(e),
+        }
+    }
+    pub fn unwrap(self) -> T {
+        match self {
+            Ok(x) => x,
+            Err(e) => {
+                var sb = __sb_new(16)
+                __sb_push_str(inout sb, "unwrap on Err: ")
+                __push(inout sb, e)
+                panic(__sb_finish(sb))
+            }
+        }
+    }
+    pub fn unwrap_err(self) -> E {
+        match self {
+            Ok(x) => {
+                var sb = __sb_new(16)
+                __sb_push_str(inout sb, "unwrap_err on Ok: ")
+                __push(inout sb, x)
+                panic(__sb_finish(sb))
+            }
+            Err(e) => e,
+        }
+    }
+    pub fn expect(self, message: Str) -> T {
+        match self {
+            Ok(x) => x,
+            Err(_) => panic(message),
+        }
+    }
+    pub fn or(self, default: T) -> T {
+        match self {
+            Ok(x) => x,
+            Err(_) => default,
+        }
+    }
+    pub fn or_else(self, f: fn(E) -> T uses *) -> T {
+        match self {
+            Ok(x) => x,
+            Err(e) => f(e),
+        }
+    }
+    pub fn map[U](self, f: fn(T) -> U uses *) -> Result[U, E] {
+        match self {
+            Ok(x) => Ok(f(x)),
+            Err(e) => Err(e),
+        }
+    }
+    pub fn map_err[F](self, f: fn(E) -> F uses *) -> Result[T, F] {
+        match self {
+            Ok(x) => Ok(x),
+            Err(e) => Err(f(e)),
+        }
+    }
+    pub fn and_then[U](self, f: fn(T) -> Result[U, E] uses *) -> Result[U, E] {
+        match self {
+            Ok(x) => f(x),
+            Err(e) => Err(e),
+        }
+    }
 }
 
 // Interface implementations of the built-in types (spec 7.7, 7.8). Tuples,
 // (), Option and Result get theirs from structural derivation.
 
 impl Eq for Int {
-    fn eq(self, other: Int) -> Bool
+    fn eq(self, other: Int) -> Bool {
+        self == other
+    }
 }
 impl Ord for Int {
-    fn cmp(self, other: Int) -> Int
+    fn cmp(self, other: Int) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Int {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for Int {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for Int {
-    fn default() -> Int
+    fn default() -> Int {
+        0
+    }
 }
 impl Add for Int {
-    fn add(self, other: Int) -> Int
+    fn add(self, other: Int) -> Int {
+        self + other
+    }
 }
 impl Sub for Int {
-    fn sub(self, other: Int) -> Int
+    fn sub(self, other: Int) -> Int {
+        self - other
+    }
 }
 impl Mul for Int {
-    fn mul(self, other: Int) -> Int
+    fn mul(self, other: Int) -> Int {
+        self * other
+    }
 }
 impl Div for Int {
-    fn div(self, other: Int) -> Int
+    fn div(self, other: Int) -> Int {
+        self / other
+    }
 }
 impl Rem for Int {
-    fn rem(self, other: Int) -> Int
+    fn rem(self, other: Int) -> Int {
+        self % other
+    }
 }
 impl Neg for Int {
-    fn neg(self) -> Int
+    fn neg(self) -> Int {
+        -self
+    }
 }
 impl Send for Int {}
 impl Arbitrary for Int {
@@ -668,38 +2387,68 @@ impl Arbitrary for Int {
 }
 
 impl Eq for Int8 {
-    fn eq(self, other: Int8) -> Bool
+    fn eq(self, other: Int8) -> Bool {
+        self == other
+    }
 }
 impl Ord for Int8 {
-    fn cmp(self, other: Int8) -> Int
+    fn cmp(self, other: Int8) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Int8 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for Int8 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for Int8 {
-    fn default() -> Int8
+    fn default() -> Int8 {
+        0
+    }
 }
 impl Add for Int8 {
-    fn add(self, other: Int8) -> Int8
+    fn add(self, other: Int8) -> Int8 {
+        self + other
+    }
 }
 impl Sub for Int8 {
-    fn sub(self, other: Int8) -> Int8
+    fn sub(self, other: Int8) -> Int8 {
+        self - other
+    }
 }
 impl Mul for Int8 {
-    fn mul(self, other: Int8) -> Int8
+    fn mul(self, other: Int8) -> Int8 {
+        self * other
+    }
 }
 impl Div for Int8 {
-    fn div(self, other: Int8) -> Int8
+    fn div(self, other: Int8) -> Int8 {
+        self / other
+    }
 }
 impl Rem for Int8 {
-    fn rem(self, other: Int8) -> Int8
+    fn rem(self, other: Int8) -> Int8 {
+        self % other
+    }
 }
 impl Neg for Int8 {
-    fn neg(self) -> Int8
+    fn neg(self) -> Int8 {
+        -self
+    }
 }
 impl Send for Int8 {}
 impl Arbitrary for Int8 {
@@ -708,38 +2457,68 @@ impl Arbitrary for Int8 {
 }
 
 impl Eq for Int16 {
-    fn eq(self, other: Int16) -> Bool
+    fn eq(self, other: Int16) -> Bool {
+        self == other
+    }
 }
 impl Ord for Int16 {
-    fn cmp(self, other: Int16) -> Int
+    fn cmp(self, other: Int16) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Int16 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for Int16 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for Int16 {
-    fn default() -> Int16
+    fn default() -> Int16 {
+        0
+    }
 }
 impl Add for Int16 {
-    fn add(self, other: Int16) -> Int16
+    fn add(self, other: Int16) -> Int16 {
+        self + other
+    }
 }
 impl Sub for Int16 {
-    fn sub(self, other: Int16) -> Int16
+    fn sub(self, other: Int16) -> Int16 {
+        self - other
+    }
 }
 impl Mul for Int16 {
-    fn mul(self, other: Int16) -> Int16
+    fn mul(self, other: Int16) -> Int16 {
+        self * other
+    }
 }
 impl Div for Int16 {
-    fn div(self, other: Int16) -> Int16
+    fn div(self, other: Int16) -> Int16 {
+        self / other
+    }
 }
 impl Rem for Int16 {
-    fn rem(self, other: Int16) -> Int16
+    fn rem(self, other: Int16) -> Int16 {
+        self % other
+    }
 }
 impl Neg for Int16 {
-    fn neg(self) -> Int16
+    fn neg(self) -> Int16 {
+        -self
+    }
 }
 impl Send for Int16 {}
 impl Arbitrary for Int16 {
@@ -748,38 +2527,68 @@ impl Arbitrary for Int16 {
 }
 
 impl Eq for Int32 {
-    fn eq(self, other: Int32) -> Bool
+    fn eq(self, other: Int32) -> Bool {
+        self == other
+    }
 }
 impl Ord for Int32 {
-    fn cmp(self, other: Int32) -> Int
+    fn cmp(self, other: Int32) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Int32 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for Int32 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for Int32 {
-    fn default() -> Int32
+    fn default() -> Int32 {
+        0
+    }
 }
 impl Add for Int32 {
-    fn add(self, other: Int32) -> Int32
+    fn add(self, other: Int32) -> Int32 {
+        self + other
+    }
 }
 impl Sub for Int32 {
-    fn sub(self, other: Int32) -> Int32
+    fn sub(self, other: Int32) -> Int32 {
+        self - other
+    }
 }
 impl Mul for Int32 {
-    fn mul(self, other: Int32) -> Int32
+    fn mul(self, other: Int32) -> Int32 {
+        self * other
+    }
 }
 impl Div for Int32 {
-    fn div(self, other: Int32) -> Int32
+    fn div(self, other: Int32) -> Int32 {
+        self / other
+    }
 }
 impl Rem for Int32 {
-    fn rem(self, other: Int32) -> Int32
+    fn rem(self, other: Int32) -> Int32 {
+        self % other
+    }
 }
 impl Neg for Int32 {
-    fn neg(self) -> Int32
+    fn neg(self) -> Int32 {
+        -self
+    }
 }
 impl Send for Int32 {}
 impl Arbitrary for Int32 {
@@ -788,35 +2597,63 @@ impl Arbitrary for Int32 {
 }
 
 impl Eq for UInt8 {
-    fn eq(self, other: UInt8) -> Bool
+    fn eq(self, other: UInt8) -> Bool {
+        self == other
+    }
 }
 impl Ord for UInt8 {
-    fn cmp(self, other: UInt8) -> Int
+    fn cmp(self, other: UInt8) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for UInt8 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for UInt8 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for UInt8 {
-    fn default() -> UInt8
+    fn default() -> UInt8 {
+        0
+    }
 }
 impl Add for UInt8 {
-    fn add(self, other: UInt8) -> UInt8
+    fn add(self, other: UInt8) -> UInt8 {
+        self + other
+    }
 }
 impl Sub for UInt8 {
-    fn sub(self, other: UInt8) -> UInt8
+    fn sub(self, other: UInt8) -> UInt8 {
+        self - other
+    }
 }
 impl Mul for UInt8 {
-    fn mul(self, other: UInt8) -> UInt8
+    fn mul(self, other: UInt8) -> UInt8 {
+        self * other
+    }
 }
 impl Div for UInt8 {
-    fn div(self, other: UInt8) -> UInt8
+    fn div(self, other: UInt8) -> UInt8 {
+        self / other
+    }
 }
 impl Rem for UInt8 {
-    fn rem(self, other: UInt8) -> UInt8
+    fn rem(self, other: UInt8) -> UInt8 {
+        self % other
+    }
 }
 impl Send for UInt8 {}
 impl Arbitrary for UInt8 {
@@ -825,35 +2662,63 @@ impl Arbitrary for UInt8 {
 }
 
 impl Eq for UInt16 {
-    fn eq(self, other: UInt16) -> Bool
+    fn eq(self, other: UInt16) -> Bool {
+        self == other
+    }
 }
 impl Ord for UInt16 {
-    fn cmp(self, other: UInt16) -> Int
+    fn cmp(self, other: UInt16) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for UInt16 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for UInt16 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for UInt16 {
-    fn default() -> UInt16
+    fn default() -> UInt16 {
+        0
+    }
 }
 impl Add for UInt16 {
-    fn add(self, other: UInt16) -> UInt16
+    fn add(self, other: UInt16) -> UInt16 {
+        self + other
+    }
 }
 impl Sub for UInt16 {
-    fn sub(self, other: UInt16) -> UInt16
+    fn sub(self, other: UInt16) -> UInt16 {
+        self - other
+    }
 }
 impl Mul for UInt16 {
-    fn mul(self, other: UInt16) -> UInt16
+    fn mul(self, other: UInt16) -> UInt16 {
+        self * other
+    }
 }
 impl Div for UInt16 {
-    fn div(self, other: UInt16) -> UInt16
+    fn div(self, other: UInt16) -> UInt16 {
+        self / other
+    }
 }
 impl Rem for UInt16 {
-    fn rem(self, other: UInt16) -> UInt16
+    fn rem(self, other: UInt16) -> UInt16 {
+        self % other
+    }
 }
 impl Send for UInt16 {}
 impl Arbitrary for UInt16 {
@@ -862,35 +2727,63 @@ impl Arbitrary for UInt16 {
 }
 
 impl Eq for UInt32 {
-    fn eq(self, other: UInt32) -> Bool
+    fn eq(self, other: UInt32) -> Bool {
+        self == other
+    }
 }
 impl Ord for UInt32 {
-    fn cmp(self, other: UInt32) -> Int
+    fn cmp(self, other: UInt32) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for UInt32 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for UInt32 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), false)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+    }
 }
 impl Default for UInt32 {
-    fn default() -> UInt32
+    fn default() -> UInt32 {
+        0
+    }
 }
 impl Add for UInt32 {
-    fn add(self, other: UInt32) -> UInt32
+    fn add(self, other: UInt32) -> UInt32 {
+        self + other
+    }
 }
 impl Sub for UInt32 {
-    fn sub(self, other: UInt32) -> UInt32
+    fn sub(self, other: UInt32) -> UInt32 {
+        self - other
+    }
 }
 impl Mul for UInt32 {
-    fn mul(self, other: UInt32) -> UInt32
+    fn mul(self, other: UInt32) -> UInt32 {
+        self * other
+    }
 }
 impl Div for UInt32 {
-    fn div(self, other: UInt32) -> UInt32
+    fn div(self, other: UInt32) -> UInt32 {
+        self / other
+    }
 }
 impl Rem for UInt32 {
-    fn rem(self, other: UInt32) -> UInt32
+    fn rem(self, other: UInt32) -> UInt32 {
+        self % other
+    }
 }
 impl Send for UInt32 {}
 impl Arbitrary for UInt32 {
@@ -899,35 +2792,63 @@ impl Arbitrary for UInt32 {
 }
 
 impl Eq for UInt64 {
-    fn eq(self, other: UInt64) -> Bool
+    fn eq(self, other: UInt64) -> Bool {
+        self == other
+    }
 }
 impl Ord for UInt64 {
-    fn cmp(self, other: UInt64) -> Int
+    fn cmp(self, other: UInt64) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for UInt64 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__wrap(self))
+    }
 }
 impl Show for UInt64 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __int_to_str(__wrap(self), true)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __int_to_str(__wrap(self), true))
+    }
 }
 impl Default for UInt64 {
-    fn default() -> UInt64
+    fn default() -> UInt64 {
+        0
+    }
 }
 impl Add for UInt64 {
-    fn add(self, other: UInt64) -> UInt64
+    fn add(self, other: UInt64) -> UInt64 {
+        self + other
+    }
 }
 impl Sub for UInt64 {
-    fn sub(self, other: UInt64) -> UInt64
+    fn sub(self, other: UInt64) -> UInt64 {
+        self - other
+    }
 }
 impl Mul for UInt64 {
-    fn mul(self, other: UInt64) -> UInt64
+    fn mul(self, other: UInt64) -> UInt64 {
+        self * other
+    }
 }
 impl Div for UInt64 {
-    fn div(self, other: UInt64) -> UInt64
+    fn div(self, other: UInt64) -> UInt64 {
+        self / other
+    }
 }
 impl Rem for UInt64 {
-    fn rem(self, other: UInt64) -> UInt64
+    fn rem(self, other: UInt64) -> UInt64 {
+        self % other
+    }
 }
 impl Send for UInt64 {}
 impl Arbitrary for UInt64 {
@@ -936,38 +2857,68 @@ impl Arbitrary for UInt64 {
 }
 
 impl Eq for Float {
-    fn eq(self, other: Float) -> Bool
+    fn eq(self, other: Float) -> Bool {
+        self == other
+    }
 }
 impl Ord for Float {
-    fn cmp(self, other: Float) -> Int
+    fn cmp(self, other: Float) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Float {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix_str(__float_to_str(self))
+    }
 }
 impl Show for Float {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __float_to_str(self)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __float_to_str(self))
+    }
 }
 impl Default for Float {
-    fn default() -> Float
+    fn default() -> Float {
+        0.0
+    }
 }
 impl Add for Float {
-    fn add(self, other: Float) -> Float
+    fn add(self, other: Float) -> Float {
+        self + other
+    }
 }
 impl Sub for Float {
-    fn sub(self, other: Float) -> Float
+    fn sub(self, other: Float) -> Float {
+        self - other
+    }
 }
 impl Mul for Float {
-    fn mul(self, other: Float) -> Float
+    fn mul(self, other: Float) -> Float {
+        self * other
+    }
 }
 impl Div for Float {
-    fn div(self, other: Float) -> Float
+    fn div(self, other: Float) -> Float {
+        self / other
+    }
 }
 impl Rem for Float {
-    fn rem(self, other: Float) -> Float
+    fn rem(self, other: Float) -> Float {
+        self % other
+    }
 }
 impl Neg for Float {
-    fn neg(self) -> Float
+    fn neg(self) -> Float {
+        -self
+    }
 }
 impl Send for Float {}
 impl Arbitrary for Float {
@@ -976,38 +2927,68 @@ impl Arbitrary for Float {
 }
 
 impl Eq for Float32 {
-    fn eq(self, other: Float32) -> Bool
+    fn eq(self, other: Float32) -> Bool {
+        self == other
+    }
 }
 impl Ord for Float32 {
-    fn cmp(self, other: Float32) -> Int
+    fn cmp(self, other: Float32) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Float32 {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix_str(__float_to_str(self))
+    }
 }
 impl Show for Float32 {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        __float_to_str(self)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, __float_to_str(self))
+    }
 }
 impl Default for Float32 {
-    fn default() -> Float32
+    fn default() -> Float32 {
+        0.0
+    }
 }
 impl Add for Float32 {
-    fn add(self, other: Float32) -> Float32
+    fn add(self, other: Float32) -> Float32 {
+        self + other
+    }
 }
 impl Sub for Float32 {
-    fn sub(self, other: Float32) -> Float32
+    fn sub(self, other: Float32) -> Float32 {
+        self - other
+    }
 }
 impl Mul for Float32 {
-    fn mul(self, other: Float32) -> Float32
+    fn mul(self, other: Float32) -> Float32 {
+        self * other
+    }
 }
 impl Div for Float32 {
-    fn div(self, other: Float32) -> Float32
+    fn div(self, other: Float32) -> Float32 {
+        self / other
+    }
 }
 impl Rem for Float32 {
-    fn rem(self, other: Float32) -> Float32
+    fn rem(self, other: Float32) -> Float32 {
+        self % other
+    }
 }
 impl Neg for Float32 {
-    fn neg(self) -> Float32
+    fn neg(self) -> Float32 {
+        -self
+    }
 }
 impl Send for Float32 {}
 impl Arbitrary for Float32 {
@@ -1016,20 +2997,38 @@ impl Arbitrary for Float32 {
 }
 
 impl Eq for Bool {
-    fn eq(self, other: Bool) -> Bool
+    fn eq(self, other: Bool) -> Bool {
+        self == other
+    }
 }
 impl Ord for Bool {
-    fn cmp(self, other: Bool) -> Int
+    fn cmp(self, other: Bool) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Bool {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(if self { 1 } else { 0 })
+    }
 }
 impl Show for Bool {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        if self { "true" } else { "false" }
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, if self { "true" } else { "false" })
+    }
 }
 impl Default for Bool {
-    fn default() -> Bool
+    fn default() -> Bool {
+        false
+    }
 }
 impl Send for Bool {}
 impl Arbitrary for Bool {
@@ -1038,23 +3037,48 @@ impl Arbitrary for Bool {
 }
 
 impl Eq for Str {
-    fn eq(self, other: Str) -> Bool
+    fn eq(self, other: Str) -> Bool {
+        self == other
+    }
 }
 impl Ord for Str {
-    fn cmp(self, other: Str) -> Int
+    fn cmp(self, other: Str) -> Int {
+        if self < other {
+            -1
+        } else if self > other {
+            1
+        } else {
+            0
+        }
+    }
 }
 impl Hash for Str {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix_str(self)
+    }
 }
 impl Show for Str {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var sb = __sb_new(self.len() + 2)
+        __write_quoted(self, inout sb)
+        __sb_finish(sb)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __write_quoted(self, inout out)
+    }
 }
 impl Default for Str {
-    fn default() -> Str
+    fn default() -> Str {
+        ""
+    }
 }
 impl Add for Str {
-    fn add(self, other: Str) -> Str
+    fn add(self, other: Str) -> Str {
+        var sb = __sb_new(self.len() + other.len())
+        __sb_push_str(inout sb, self)
+        __sb_push_str(inout sb, other)
+        __sb_finish(sb)
+    }
 }
 impl Send for Str {}
 impl Arbitrary for Str {
@@ -1064,35 +3088,103 @@ impl Arbitrary for Str {
 
 impl Index[Range[Int]] for Str {
     type Output = Str
-    fn index(self, key: Range[Int]) -> Str
+    fn index(self, key: Range[Int]) -> Str {
+        let r = __range_in(key)
+        __str_slice(self, r.start, if r.inclusive { r.end + 1 } else { r.end })
+    }
 }
 impl Iterable for Str {
     type Item = Str
     type Iter = Iter[Str]
-    fn iter(self) -> Iter[Str]
+    fn iter(self) -> Iter[Str] {
+        __iter_of(self.chars())
+    }
 }
 impl FromIterator[Str] for Str {
-    fn from_iter[I](items: I) -> Str where I: Iterator, I.Item == Str
+    fn from_iter[I](items: I) -> Str where I: Iterator, I.Item == Str {
+        var it = items
+        var sb = __sb_new(16)
+        while let Some(x) = it.next() {
+            __sb_push_str(inout sb, x)
+        }
+        __sb_finish(sb)
+    }
 }
 
 impl[T: Eq] Eq for List[T] {
-    fn eq(self, other: [T]) -> Bool
+    fn eq(self, other: [T]) -> Bool {
+        let n = __list_len(self)
+        if n != __list_len(other) {
+            return false
+        }
+        var i = 0
+        while i < n {
+            if !__eq(__list_get(self, i), __list_get(other, i)) {
+                return false
+            }
+            i += 1
+        }
+        true
+    }
 }
 impl[T: Ord] Ord for List[T] {
-    fn cmp(self, other: [T]) -> Int
+    fn cmp(self, other: [T]) -> Int {
+        let n = __list_len(self)
+        let m = __list_len(other)
+        var i = 0
+        while i < n && i < m {
+            let c = __cmp(__list_get(self, i), __list_get(other, i))
+            if c != 0 {
+                return c
+            }
+            i += 1
+        }
+        if n < m { -1 } else if n > m { 1 } else { 0 }
+    }
 }
 impl[T: Hash] Hash for List[T] {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        h.__mix(__list_len(self))
+        for x in self {
+            h.__mix(__hash(x))
+        }
+    }
 }
 impl[T: Show] Show for List[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var sb = __sb_new(16)
+        self.write_to(inout sb)
+        __sb_finish(sb)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, "[")
+        var first = true
+        for x in self {
+            if !first {
+                __sb_push_str(inout out, ", ")
+            }
+            first = false
+            __push(inout out, x)
+        }
+        __sb_push_str(inout out, "]")
+    }
 }
 impl[T] Default for List[T] {
-    fn default() -> [T]
+    fn default() -> [T] {
+        __list_new(0)
+    }
 }
 impl[T] Add for List[T] {
-    fn add(self, other: [T]) -> [T]
+    fn add(self, other: [T]) -> [T] {
+        var out: [T] = __list_new(__list_len(self) + __list_len(other))
+        for x in self {
+            __list_push(inout out, x)
+        }
+        for x in other {
+            __list_push(inout out, x)
+        }
+        out
+    }
 }
 impl[T: Send] Send for List[T] {}
 impl[T: Arbitrary] Arbitrary for List[T] {
@@ -1101,33 +3193,91 @@ impl[T: Arbitrary] Arbitrary for List[T] {
 }
 impl[T] Index[Int] for List[T] {
     type Output = T
-    fn index(self, key: Int) -> T
+    fn index(self, key: Int) -> T {
+        __list_get(self, key)
+    }
 }
 impl[T] Index[Range[Int]] for List[T] {
     type Output = [T]
-    fn index(self, key: Range[Int]) -> [T]
+    fn index(self, key: Range[Int]) -> [T] {
+        let r = __range_in(key)
+        __list_slice(self, r.start, if r.inclusive { r.end + 1 } else { r.end })
+    }
 }
 impl[T] Iterable for List[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] {
+        __iter_of(self)
+    }
 }
 impl[T] FromIterator[T] for List[T] {
-    fn from_iter[I](items: I) -> [T] where I: Iterator, I.Item == T
+    fn from_iter[I](items: I) -> [T] where I: Iterator, I.Item == T {
+        var it = items
+        var out: [T] = []
+        while let Some(x) = it.next() {
+            __list_push(inout out, x)
+        }
+        out
+    }
 }
 
 impl[K: Eq + Hash, V: Eq] Eq for Map[K, V] {
-    fn eq(self, other: Map[K, V]) -> Bool
+    fn eq(self, other: Map[K, V]) -> Bool {
+        let a = __map_in(self)
+        let b = __map_in(other)
+        if __list_len(a.keys) != __list_len(b.keys) {
+            return false
+        }
+        var i = 0
+        while i < __list_len(a.keys) {
+            let j = __map_find(b, __list_get(a.keys, i))
+            if j < 0 || !__eq(__list_get(a.vals, i), __list_get(b.vals, j)) {
+                return false
+            }
+            i += 1
+        }
+        true
+    }
 }
 impl[K: Hash, V: Hash] Hash for Map[K, V] {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        let m = __map_in(self)
+        var acc = 0
+        var i = 0
+        while i < __list_len(m.keys) {
+            acc = __wrapping_add(acc, __wrapping_add(__hash(__list_get(m.keys, i)), __wrapping_mul(31, __hash(__list_get(m.vals, i)))))
+            i += 1
+        }
+        h.__mix(acc)
+    }
 }
 impl[K: Show, V: Show] Show for Map[K, V] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var sb = __sb_new(16)
+        self.write_to(inout sb)
+        __sb_finish(sb)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        let m = __map_in(self)
+        __sb_push_str(inout out, "\{")
+        var i = 0
+        while i < __list_len(m.keys) {
+            if i > 0 {
+                __sb_push_str(inout out, ", ")
+            }
+            __push(inout out, __list_get(m.keys, i))
+            __sb_push_str(inout out, ": ")
+            __push(inout out, __list_get(m.vals, i))
+            i += 1
+        }
+        __sb_push_str(inout out, "\}")
+    }
 }
 impl[K, V] Default for Map[K, V] {
-    fn default() -> Map[K, V]
+    fn default() -> Map[K, V] {
+        __map_out(__map_empty())
+    }
 }
 impl[K: Send, V: Send] Send for Map[K, V] {}
 impl[K: Arbitrary + Eq + Hash, V: Arbitrary] Arbitrary for Map[K, V] {
@@ -1136,32 +3286,88 @@ impl[K: Arbitrary + Eq + Hash, V: Arbitrary] Arbitrary for Map[K, V] {
 }
 impl[K, V] Index[K] for Map[K, V] {
     type Output = V
-    fn index(self, key: K) -> V
+    fn index(self, key: K) -> V {
+        let m = __map_in(self)
+        let i = __map_find(m, key)
+        if i < 0 {
+            var sb = __sb_new(16)
+            __sb_push_str(inout sb, "key not found: ")
+            __push(inout sb, key)
+            panic(__sb_finish(sb))
+        }
+        __list_get(m.vals, i)
+    }
 }
 impl[K, V] Iterable for Map[K, V] {
     type Item = (K, V)
     type Iter = Iter[(K, V)]
-    fn iter(self) -> Iter[(K, V)]
+    fn iter(self) -> Iter[(K, V)] {
+        __iter_of(self.entries())
+    }
 }
 impl[K: Eq + Hash, V] FromIterator[(K, V)] for Map[K, V] {
-    fn from_iter[I](items: I) -> Map[K, V] where I: Iterator, I.Item == (K, V)
+    fn from_iter[I](items: I) -> Map[K, V] where I: Iterator, I.Item == (K, V) {
+        var it = items
+        var m: __Map[K, V] = __map_empty()
+        while let Some((k, v)) = it.next() {
+            __map_insert(inout m, k, v)
+        }
+        __map_out(m)
+    }
 }
 
 impl[T: Eq + Hash] Eq for Set[T] {
-    fn eq(self, other: Set[T]) -> Bool
+    fn eq(self, other: Set[T]) -> Bool {
+        let a = __set_in(self)
+        let b = __set_in(other)
+        if __list_len(a.keys) != __list_len(b.keys) {
+            return false
+        }
+        for x in a.keys {
+            if __map_find(b, x) < 0 {
+                return false
+            }
+        }
+        true
+    }
 }
 impl[T: Ord + Hash] Ord for Set[T] {
-    fn cmp(self, other: Set[T]) -> Int
+    fn cmp(self, other: Set[T]) -> Int {
+        __cmp(self.sorted(), other.sorted())
+    }
 }
 impl[T: Hash] Hash for Set[T] {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        var acc = 0
+        for x in __set_in(self).keys {
+            acc = __wrapping_add(acc, __hash(x))
+        }
+        h.__mix(acc)
+    }
 }
 impl[T: Show] Show for Set[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var sb = __sb_new(16)
+        self.write_to(inout sb)
+        __sb_finish(sb)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, "Set\{")
+        var first = true
+        for x in __set_in(self).keys {
+            if !first {
+                __sb_push_str(inout out, ", ")
+            }
+            first = false
+            __push(inout out, x)
+        }
+        __sb_push_str(inout out, "\}")
+    }
 }
 impl[T] Default for Set[T] {
-    fn default() -> Set[T]
+    fn default() -> Set[T] {
+        __set_out(__map_empty())
+    }
 }
 impl[T: Send] Send for Set[T] {}
 impl[T: Arbitrary + Eq + Hash] Arbitrary for Set[T] {
@@ -1171,32 +3377,1043 @@ impl[T: Arbitrary + Eq + Hash] Arbitrary for Set[T] {
 impl[T] Iterable for Set[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] {
+        __iter_of(__set_in(self).keys)
+    }
 }
 impl[T: Eq + Hash] FromIterator[T] for Set[T] {
-    fn from_iter[I](items: I) -> Set[T] where I: Iterator, I.Item == T
+    fn from_iter[I](items: I) -> Set[T] where I: Iterator, I.Item == T {
+        var it = items
+        var m: __Map[T, ()] = __map_empty()
+        while let Some(x) = it.next() {
+            __map_insert(inout m, x, ())
+        }
+        __set_out(m)
+    }
 }
 
 impl[T: Eq] Eq for Range[T] {
-    fn eq(self, other: Range[T]) -> Bool
+    fn eq(self, other: Range[T]) -> Bool {
+        let a = __range_in(self)
+        let b = __range_in(other)
+        __eq(a.start, b.start) && __eq(a.end, b.end) && a.inclusive == b.inclusive
+    }
 }
 impl[T: Hash] Hash for Range[T] {
-    fn hash(self, inout h: Hasher)
+    fn hash(self, inout h: Hasher) {
+        let r = __range_in(self)
+        h.__mix(__hash(r.start))
+        h.__mix(__hash(r.end))
+    }
 }
 impl[T: Show] Show for Range[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var sb = __sb_new(16)
+        self.write_to(inout sb)
+        __sb_finish(sb)
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        let r = __range_in(self)
+        __push(inout out, r.start)
+        __sb_push_str(inout out, if r.inclusive { "..=" } else { ".." })
+        __push(inout out, r.end)
+    }
 }
 impl[T: Send] Send for Range[T] {}
 impl[T] Iterable for Range[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] {
+        __iter_of(__range_list(self))
+    }
 }
 
 impl Show for StrBuilder {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        "<StrBuilder>"
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        __sb_push_str(inout out, "<StrBuilder>")
+    }
 }
 impl Send for StrBuilder {}
 impl[T: Send] Send for Iter[T] {}
+
+// ---- std/core internals (U11) ----------------------------------------
+// Private functions named `__...` without a body are intrinsics: the
+// compiler implements them directly. The structs are the representations
+// of the opaque built-in types above; `__x_in` and `__x_out` convert between
+// a built-in type and its representation without changing any bits.
+
+struct __Map[K, V] {
+    keys: [K],
+    vals: [V],
+    index: [Int],
+}
+
+struct __Range[T] {
+    start: T,
+    end: T,
+    inclusive: Bool,
+}
+
+struct __Hasher {
+    state: Int,
+}
+
+struct __Iter[T] {
+    items: [T],
+    pos: Int,
+}
+
+struct __Peekable[T] {
+    items: [T],
+    pos: Int,
+}
+
+struct __Gen {
+    seed: Int,
+    size: Int,
+}
+
+fn __map_in[K, V](m: Map[K, V]) -> __Map[K, V]
+fn __map_out[K, V](m: __Map[K, V]) -> Map[K, V]
+fn __set_in[T](s: Set[T]) -> __Map[T, ()]
+fn __set_out[T](m: __Map[T, ()]) -> Set[T]
+fn __range_in[T](r: Range[T]) -> __Range[T]
+fn __hasher_in(h: Hasher) -> __Hasher
+fn __hasher_out(h: __Hasher) -> Hasher
+fn __iter_in[T](it: Iter[T]) -> __Iter[T]
+fn __iter_out[T](it: __Iter[T]) -> Iter[T]
+fn __peek_in[T](it: Peekable[T]) -> __Peekable[T]
+fn __peek_out[T](it: __Peekable[T]) -> Peekable[T]
+
+fn __convert[A, B](x: A) -> B
+fn __wrap[A, B](x: A) -> B
+fn __eq[T](a: T, b: T) -> Bool
+fn __cmp[T](a: T, b: T) -> Int
+fn __hash[T](x: T) -> Int
+fn __push[T](inout sb: StrBuilder, x: T)
+fn __default[T]() -> T
+fn __zero[T]() -> T
+fn __one[T]() -> T
+fn __add[T](a: T, b: T) -> T
+fn __mul[T](a: T, b: T) -> T
+fn __as_str[T](x: T) -> Str
+fn __wrapping_add[T](a: T, b: T) -> T
+fn __wrapping_sub[T](a: T, b: T) -> T
+fn __wrapping_mul[T](a: T, b: T) -> T
+fn __wrapping_shl[T](a: T, n: Int) -> T
+fn __try_convert[A, B](x: A) -> B?
+
+fn __str_len(s: Str) -> Int
+fn __str_byte(s: Str, i: Int) -> UInt8
+fn __str_slice(s: Str, start: Int, end: Int) -> Str
+fn __str_cmp(a: Str, b: Str) -> Int
+fn __str_from_bytes(b: [UInt8]) -> Str
+fn __str_bytes(s: Str) -> [UInt8]
+fn __str_case(s: Str, upper: Bool) -> Str
+fn __str_class(s: Str, class: Int) -> Bool
+fn __sb_new(cap: Int) -> StrBuilder
+fn __sb_push_str(inout sb: StrBuilder, s: Str)
+fn __sb_push_byte(inout sb: StrBuilder, b: UInt8)
+fn __sb_len(sb: StrBuilder) -> Int
+fn __sb_finish(sb: StrBuilder) -> Str
+fn __list_new[T](cap: Int) -> [T]
+fn __list_len[T](xs: [T]) -> Int
+fn __list_get[T](xs: [T], i: Int) -> T
+fn __list_set[T](inout xs: [T], i: Int, v: T)
+fn __list_push[T](inout xs: [T], v: T)
+fn __list_pop[T](inout xs: [T]) -> T
+fn __list_slice[T](xs: [T], start: Int, end: Int) -> [T]
+fn __list_insert[T](inout xs: [T], i: Int, v: T)
+fn __list_remove[T](inout xs: [T], i: Int) -> T
+fn __list_truncate[T](inout xs: [T], n: Int)
+fn __list_swap[T](inout xs: [T], i: Int, j: Int)
+fn __float_to_str[F](x: F) -> Str
+fn __float_fixed(x: Float, digits: Int) -> Str
+fn __str_to_float(s: Str) -> Float
+fn __str_is_float(s: Str) -> Bool
+fn __read_stdin() -> Str
+fn __fabs(x: Float) -> Float
+fn __sqrt(x: Float) -> Float
+fn __exp(x: Float) -> Float
+fn __ln(x: Float) -> Float
+fn __log10(x: Float) -> Float
+fn __log2(x: Float) -> Float
+fn __sin(x: Float) -> Float
+fn __cos(x: Float) -> Float
+fn __tan(x: Float) -> Float
+fn __asin(x: Float) -> Float
+fn __acos(x: Float) -> Float
+fn __atan(x: Float) -> Float
+fn __floor(x: Float) -> Float
+fn __ceil(x: Float) -> Float
+fn __round(x: Float) -> Float
+fn __trunc(x: Float) -> Float
+fn __pow(x: Float, y: Float) -> Float
+fn __atan2(x: Float, y: Float) -> Float
+
+impl Hasher {
+    fn __mix(inout self, x: Int) {
+        var s = __hasher_in(self)
+        s.state = __wrapping_mul(s.state ^ x, 1099511628211)
+        self = __hasher_out(s)
+    }
+    fn __mix_str(inout self, s: Str) {
+        let n = __str_len(s)
+        var i = 0
+        while i < n {
+            self.__mix(__convert(__str_byte(s, i)))
+            i += 1
+        }
+        self.__mix(n)
+    }
+}
+
+fn __checked_add(a: Int, b: Int) -> Int? {
+    let r = __wrapping_add(a, b)
+    if ((a ^ r) & (b ^ r)) < 0 { None } else { Some(r) }
+}
+
+fn __checked_sub(a: Int, b: Int) -> Int? {
+    let r = __wrapping_sub(a, b)
+    if ((a ^ b) & (a ^ r)) < 0 { None } else { Some(r) }
+}
+
+fn __checked_mul(a: Int, b: Int) -> Int? {
+    if a == 0 || b == 0 {
+        return Some(0)
+    }
+    if (a == -1 && b == Int.MIN) || (b == -1 && a == Int.MIN) {
+        return None
+    }
+    let r = __wrapping_mul(a, b)
+    if r / b != a { None } else { Some(r) }
+}
+
+fn __saturating_add(a: Int, b: Int) -> Int {
+    match __checked_add(a, b) {
+        Some(r) => r,
+        None => if b > 0 { Int.MAX } else { Int.MIN },
+    }
+}
+
+fn __saturating_sub(a: Int, b: Int) -> Int {
+    match __checked_sub(a, b) {
+        Some(r) => r,
+        None => if b < 0 { Int.MAX } else { Int.MIN },
+    }
+}
+
+fn __saturating_mul(a: Int, b: Int) -> Int {
+    match __checked_mul(a, b) {
+        Some(r) => r,
+        None => if (a < 0) == (b < 0) { Int.MAX } else { Int.MIN },
+    }
+}
+
+fn __str_find(s: Str, needle: Str, from: Int) -> Int {
+    let n = __str_len(s)
+    let m = __str_len(needle)
+    var i = from
+    while i + m <= n {
+        var j = 0
+        while j < m && __str_byte(s, i + j) == __str_byte(needle, j) {
+            j += 1
+        }
+        if j == m {
+            return i
+        }
+        i += 1
+    }
+    -1
+}
+
+fn __utf8_error(b: [UInt8]) -> Int? {
+    let n = __list_len(b)
+    var i = 0
+    while i < n {
+        let c: Int = __convert(__list_get(b, i))
+        let len = if c < 128 {
+            1
+        } else if c >= 194 && c < 224 {
+            2
+        } else if c >= 224 && c < 240 {
+            3
+        } else if c >= 240 && c < 245 {
+            4
+        } else {
+            return Some(i)
+        }
+        if i + len > n {
+            return Some(i)
+        }
+        var k = 1
+        while k < len {
+            let d: Int = __convert(__list_get(b, i + k))
+            if d < 128 || d >= 192 {
+                return Some(i)
+            }
+            k += 1
+        }
+        if len == 3 {
+            let d: Int = __convert(__list_get(b, i + 1))
+            if (c == 224 && d < 160) || (c == 237 && d >= 160) {
+                return Some(i)
+            }
+        }
+        if len == 4 {
+            let d: Int = __convert(__list_get(b, i + 1))
+            if (c == 240 && d < 144) || (c == 244 && d >= 144) {
+                return Some(i)
+            }
+        }
+        i += len
+    }
+    None
+}
+
+fn __conv_opt[A, B](x: A?) -> B? {
+    match x {
+        Some(v) => Some(__convert(v)),
+        None => None,
+    }
+}
+
+fn __list_index_range[T](xs: [T], r: Range[Int]) -> [T] {
+    let x = __range_in(r)
+    __list_slice(xs, x.start, if x.inclusive { x.end + 1 } else { x.end })
+}
+
+fn __str_index_range(s: Str, r: Range[Int]) -> Str {
+    let x = __range_in(r)
+    __str_slice(s, x.start, if x.inclusive { x.end + 1 } else { x.end })
+}
+
+// The element writeback of `m[k] op= v` and `m[k].f = v`.
+impl[K, V] Map[K, V] {
+    fn __take(inout self, key: K) -> V {
+        self[key]
+    }
+    fn __put(inout self, key: K, value: V) {
+        self.insert(key, value)
+    }
+}
+
+fn __new_hasher() -> Hasher {
+    __hasher_out(__Hasher { state: 2166136261 })
+}
+
+fn __int_to_str(x: Int, unsigned: Bool) -> Str {
+    if x == 0 {
+        return "0"
+    }
+    if unsigned && x < 0 {
+        // A UInt64 above Int.MAX: print the high part and the last digit.
+        let half = (x >> 1) & 9223372036854775807
+        let q = half / 5
+        let r = x - q * 10
+        return "{__int_to_str(q, false)}{__int_to_str(r, false)}"
+    }
+    var digits: [UInt8] = __list_new(20)
+    var n = x
+    while n != 0 {
+        let d = n % 10
+        let dd = if d < 0 { -d } else { d }
+        __list_push(inout digits, __wrap(dd + 48))
+        n = n / 10
+    }
+    var sb = __sb_new(21)
+    if x < 0 {
+        __sb_push_byte(inout sb, 45)
+    }
+    var i = __list_len(digits) - 1
+    while i >= 0 {
+        __sb_push_byte(inout sb, __list_get(digits, i))
+        i -= 1
+    }
+    __sb_finish(sb)
+}
+
+fn __parse_int(s: Str) -> Int? {
+    let n = __str_len(s)
+    if n == 0 {
+        return None
+    }
+    var i = 0
+    var neg = false
+    if __str_byte(s, 0) == 45 {
+        neg = true
+        i = 1
+    }
+    if i >= n {
+        return None
+    }
+    var base = 10
+    if i + 1 < n && __str_byte(s, i) == 48 {
+        let p = __str_byte(s, i + 1)
+        if p == 120 {
+            base = 16
+            i += 2
+        } else if p == 98 {
+            base = 2
+            i += 2
+        } else if p == 111 {
+            base = 8
+            i += 2
+        }
+    }
+    if i >= n {
+        return None
+    }
+    var v = 0
+    var seen = false
+    while i < n {
+        let b: Int = __convert(__str_byte(s, i))
+        i += 1
+        if b == 95 && seen {
+            continue
+        }
+        let d = if b >= 48 && b <= 57 {
+            b - 48
+        } else if b >= 97 && b <= 102 {
+            b - 87
+        } else if b >= 65 && b <= 70 {
+            b - 55
+        } else {
+            return None
+        }
+        if d >= base {
+            return None
+        }
+        seen = true
+        // Accumulate negatively so that Int.MIN parses.
+        let Some(m) = __checked_mul(v, base) else {
+            return None
+        }
+        let Some(x) = __checked_sub(m, d) else {
+            return None
+        }
+        v = x
+    }
+    if !seen {
+        return None
+    }
+    if neg {
+        Some(v)
+    } else {
+        __checked_sub(0, v)
+    }
+}
+
+fn __char_len(b: UInt8) -> Int {
+    if b < 128 {
+        1
+    } else if b >= 240 {
+        4
+    } else if b >= 224 {
+        3
+    } else if b >= 192 {
+        2
+    } else {
+        1
+    }
+}
+
+fn __byte_to_char(s: Str, at: Int) -> Int {
+    var n = 0
+    var i = 0
+    while i < at {
+        if __str_byte(s, i) & 192 != 128 {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+fn __is_space_byte(b: UInt8) -> Bool {
+    b == 32 || b == 9 || b == 10 || b == 13 || b == 11 || b == 12
+}
+
+fn __write_quoted(s: Str, inout out: StrBuilder) {
+    __sb_push_byte(inout out, 34)
+    let n = __str_len(s)
+    var i = 0
+    while i < n {
+        let b = __str_byte(s, i)
+        if b == 34 {
+            __sb_push_str(inout out, "\\\"")
+        } else if b == 92 {
+            __sb_push_str(inout out, "\\\\")
+        } else if b == 10 {
+            __sb_push_str(inout out, "\\n")
+        } else if b == 9 {
+            __sb_push_str(inout out, "\\t")
+        } else if b == 13 {
+            __sb_push_str(inout out, "\\r")
+        } else if b == 0 {
+            __sb_push_str(inout out, "\\0")
+        } else {
+            __sb_push_byte(inout out, b)
+        }
+        i += 1
+    }
+    __sb_push_byte(inout out, 34)
+}
+
+fn __iter_of[T](items: [T]) -> Iter[T] {
+    __iter_out(__Iter { items: items, pos: 0 })
+}
+
+fn __range_list[T](r: Range[T]) -> [T] {
+    let x = __range_in(r)
+    var out: [T] = []
+    var i: Int = __convert(x.start)
+    let end: Int = __convert(x.end)
+    if x.inclusive {
+        while i <= end {
+            __list_push(inout out, __convert(i))
+            if i == end {
+                break
+            }
+            i += 1
+        }
+    } else {
+        while i < end {
+            __list_push(inout out, __convert(i))
+            i += 1
+        }
+    }
+    out
+}
+
+fn __merge_sort[T](xs: [T], cmp: fn(T, T) -> Int uses *) -> [T] {
+    let n = __list_len(xs)
+    if n <= 1 {
+        return xs
+    }
+    var src = xs
+    var width = 1
+    while width < n {
+        var dst: [T] = __list_new(n)
+        var lo = 0
+        while lo < n {
+            let mid = if lo + width < n { lo + width } else { n }
+            let hi = if lo + 2 * width < n { lo + 2 * width } else { n }
+            var i = lo
+            var j = mid
+            while i < mid || j < hi {
+                if j >= hi || (i < mid && cmp(__list_get(src, i), __list_get(src, j)) <= 0) {
+                    __list_push(inout dst, __list_get(src, i))
+                    i += 1
+                } else {
+                    __list_push(inout dst, __list_get(src, j))
+                    j += 1
+                }
+            }
+            lo = hi
+        }
+        src = dst
+        width = width * 2
+    }
+    src
+}
+
+fn __map_empty[K, V]() -> __Map[K, V] {
+    __Map { keys: [], vals: [], index: [] }
+}
+
+fn __map_find[K, V](m: __Map[K, V], key: K) -> Int {
+    let cap = __list_len(m.index)
+    if cap == 0 {
+        return -1
+    }
+    var slot = __hash(key) & (cap - 1)
+    while true {
+        let e = __list_get(m.index, slot)
+        if e == 0 {
+            return -1
+        }
+        if __eq(__list_get(m.keys, e - 1), key) {
+            return e - 1
+        }
+        slot = (slot + 1) & (cap - 1)
+    }
+    -1
+}
+
+fn __map_reindex[K, V](inout m: __Map[K, V]) {
+    let n = __list_len(m.keys)
+    var cap = 8
+    while cap < n * 2 {
+        cap = cap * 2
+    }
+    var index: [Int] = __list_new(cap)
+    var i = 0
+    while i < cap {
+        __list_push(inout index, 0)
+        i += 1
+    }
+    var k = 0
+    while k < n {
+        var slot = __hash(__list_get(m.keys, k)) & (cap - 1)
+        while __list_get(index, slot) != 0 {
+            slot = (slot + 1) & (cap - 1)
+        }
+        __list_set(inout index, slot, k + 1)
+        k += 1
+    }
+    m.index = index
+}
+
+fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
+    let i = __map_find(m, key)
+    if i >= 0 {
+        __list_set(inout m.vals, i, value)
+        return
+    }
+    __list_push(inout m.keys, key)
+    __list_push(inout m.vals, value)
+    let n = __list_len(m.keys)
+    let cap = __list_len(m.index)
+    if n * 2 > cap {
+        __map_reindex(inout m)
+        return
+    }
+    var slot = __hash(key) & (cap - 1)
+    while __list_get(m.index, slot) != 0 {
+        slot = (slot + 1) & (cap - 1)
+    }
+    __list_set(inout m.index, slot, n)
+}
+
+fn __int_m_abs(x: Int) -> Int {
+    if x < 0 { -x } else { x }
+}
+
+fn __int_m_pow(x: Int, exp: Int) -> Int {
+    if exp < 0 {
+        panic("negative exponent")
+    }
+    var r: Int = 1
+    var b = x
+    var e = exp
+    while e > 0 {
+        if e % 2 == 1 {
+            r = r * b
+        }
+        e = e / 2
+        if e > 0 {
+            b = b * b
+        }
+    }
+    r
+}
+
+fn __int_m_min(x: Int, other: Int) -> Int {
+    if other < x { other } else { x }
+}
+
+fn __int_m_max(x: Int, other: Int) -> Int {
+    if other > x { other } else { x }
+}
+
+fn __int_m_clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn __int_m_sign(x: Int) -> Int {
+    if x > 0 { 1 } else if x < 0 { -1 } else { 0 }
+}
+
+fn __int_m_to_str(x: Int) -> Str {
+    __int_to_str(x, false)
+}
+
+fn __int_m_to_float(x: Int) -> Float {
+    __convert(x)
+}
+
+fn __int_m_to_float32(x: Int) -> Float32 {
+    __convert(x)
+}
+
+fn __int_m_to_int(x: Int) -> Int {
+    __convert(x)
+}
+
+fn __int_m_try_to_int(x: Int) -> Int? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_int(x: Int) -> Int {
+    __wrap(x)
+}
+
+fn __int_m_to_int8(x: Int) -> Int8 {
+    __convert(x)
+}
+
+fn __int_m_try_to_int8(x: Int) -> Int8? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_int8(x: Int) -> Int8 {
+    __wrap(x)
+}
+
+fn __int_m_to_int16(x: Int) -> Int16 {
+    __convert(x)
+}
+
+fn __int_m_try_to_int16(x: Int) -> Int16? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_int16(x: Int) -> Int16 {
+    __wrap(x)
+}
+
+fn __int_m_to_int32(x: Int) -> Int32 {
+    __convert(x)
+}
+
+fn __int_m_try_to_int32(x: Int) -> Int32? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_int32(x: Int) -> Int32 {
+    __wrap(x)
+}
+
+fn __int_m_to_int64(x: Int) -> Int64 {
+    __convert(x)
+}
+
+fn __int_m_try_to_int64(x: Int) -> Int64? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_int64(x: Int) -> Int64 {
+    __wrap(x)
+}
+
+fn __int_m_to_uint8(x: Int) -> UInt8 {
+    __convert(x)
+}
+
+fn __int_m_try_to_uint8(x: Int) -> UInt8? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_uint8(x: Int) -> UInt8 {
+    __wrap(x)
+}
+
+fn __int_m_to_uint16(x: Int) -> UInt16 {
+    __convert(x)
+}
+
+fn __int_m_try_to_uint16(x: Int) -> UInt16? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_uint16(x: Int) -> UInt16 {
+    __wrap(x)
+}
+
+fn __int_m_to_uint32(x: Int) -> UInt32 {
+    __convert(x)
+}
+
+fn __int_m_try_to_uint32(x: Int) -> UInt32? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_uint32(x: Int) -> UInt32 {
+    __wrap(x)
+}
+
+fn __int_m_to_uint64(x: Int) -> UInt64 {
+    __convert(x)
+}
+
+fn __int_m_try_to_uint64(x: Int) -> UInt64? {
+    __try_convert(x)
+}
+
+fn __int_m_wrap_to_uint64(x: Int) -> UInt64 {
+    __wrap(x)
+}
+
+fn __int_m_wrapping_add(x: Int, other: Int) -> Int {
+    __wrapping_add(x, other)
+}
+
+fn __int_m_wrapping_sub(x: Int, other: Int) -> Int {
+    __wrapping_sub(x, other)
+}
+
+fn __int_m_wrapping_mul(x: Int, other: Int) -> Int {
+    __wrapping_mul(x, other)
+}
+
+fn __int_m_wrapping_div(x: Int, other: Int) -> Int {
+    if x == Int.MIN && other == -1 { x } else { x / other }
+}
+
+fn __int_m_wrapping_rem(x: Int, other: Int) -> Int {
+    if other == -1 { 0 } else { x % other }
+}
+
+fn __int_m_wrapping_shl(x: Int, n: Int) -> Int {
+    __wrapping_shl(x, n)
+}
+
+fn __int_m_wrapping_shr(x: Int, n: Int) -> Int {
+    x >> (n % 64)
+}
+
+fn __int_m_wrapping_neg(x: Int) -> Int {
+    __wrapping_sub(0, x)
+}
+
+fn __int_m_checked_add(x: Int, other: Int) -> Int? {
+    __checked_add(x, other)
+}
+
+fn __int_m_checked_sub(x: Int, other: Int) -> Int? {
+    __checked_sub(x, other)
+}
+
+fn __int_m_checked_mul(x: Int, other: Int) -> Int? {
+    __checked_mul(x, other)
+}
+
+fn __int_m_checked_div(x: Int, other: Int) -> Int? {
+    if other == 0 || (x == Int.MIN && other == -1) { None } else { Some(x / other) }
+}
+
+fn __int_m_checked_rem(x: Int, other: Int) -> Int? {
+    if other == 0 || other == -1 { if other == 0 { None } else { Some(0) } } else { Some(x % other) }
+}
+
+fn __int_m_checked_shl(x: Int, n: Int) -> Int? {
+    if n < 0 || n >= 64 { None } else { Some(__wrapping_shl(x, n)) }
+}
+
+fn __int_m_checked_shr(x: Int, n: Int) -> Int? {
+    if n < 0 || n >= 64 { None } else { Some(x >> n) }
+}
+
+fn __int_m_checked_neg(x: Int) -> Int? {
+    __checked_sub(0, x)
+}
+
+fn __int_m_saturating_add(x: Int, other: Int) -> Int {
+    __saturating_add(x, other)
+}
+
+fn __int_m_saturating_sub(x: Int, other: Int) -> Int {
+    __saturating_sub(x, other)
+}
+
+fn __int_m_saturating_mul(x: Int, other: Int) -> Int {
+    __saturating_mul(x, other)
+}
+
+fn __int_m_saturating_div(x: Int, other: Int) -> Int {
+    if x == Int.MIN && other == -1 { Int.MAX } else { x / other }
+}
+
+fn __int_m_saturating_rem(x: Int, other: Int) -> Int {
+    if other == -1 { 0 } else { x % other }
+}
+
+fn __int_m_saturating_shl(x: Int, n: Int) -> Int {
+    if n >= 64 { 0 } else { __wrapping_shl(x, n) }
+}
+
+fn __int_m_saturating_shr(x: Int, n: Int) -> Int {
+    if n >= 64 { if x < 0 { -1 } else { 0 } } else { x >> n }
+}
+
+fn __int_m_saturating_neg(x: Int) -> Int {
+    __saturating_sub(0, x)
+}
+
+fn __int_m_count_ones(x: Int) -> Int {
+    var n = 0
+    var x: Int = __wrap(x)
+    var i = 0
+    while i < 64 {
+        if (x >> i) & 1 == 1 {
+            n += 1
+        }
+        i += 1
+    }
+    n
+}
+
+fn __int_m_leading_zeros(x: Int) -> Int {
+    var x: Int = __wrap(x)
+    if x < 0 {
+        return 0
+    }
+    var n = 1
+    var i = 62
+    while i >= 0 {
+        if (x >> i) & 1 == 1 {
+            return n - 1 + 0
+        }
+        n += 1
+        i -= 1
+    }
+    64
+}
+
+fn __int_m_trailing_zeros(x: Int) -> Int {
+    var x: Int = __wrap(x)
+    if x == 0 {
+        return 64
+    }
+    var n = 0
+    while (x >> n) & 1 == 0 {
+        n += 1
+    }
+    n
+}
+
+fn __int_m_is_even(x: Int) -> Bool {
+    x % 2 == 0
+}
+
+fn __int_m_is_odd(x: Int) -> Bool {
+    x % 2 != 0
+}
+
+fn __float_m_abs(x: Float) -> Float {
+    __fabs(x)
+}
+
+fn __float_m_sqrt(x: Float) -> Float {
+    __sqrt(x)
+}
+
+fn __float_m_exp(x: Float) -> Float {
+    __exp(x)
+}
+
+fn __float_m_ln(x: Float) -> Float {
+    __ln(x)
+}
+
+fn __float_m_log10(x: Float) -> Float {
+    __log10(x)
+}
+
+fn __float_m_log2(x: Float) -> Float {
+    __log2(x)
+}
+
+fn __float_m_sin(x: Float) -> Float {
+    __sin(x)
+}
+
+fn __float_m_cos(x: Float) -> Float {
+    __cos(x)
+}
+
+fn __float_m_tan(x: Float) -> Float {
+    __tan(x)
+}
+
+fn __float_m_asin(x: Float) -> Float {
+    __asin(x)
+}
+
+fn __float_m_acos(x: Float) -> Float {
+    __acos(x)
+}
+
+fn __float_m_atan(x: Float) -> Float {
+    __atan(x)
+}
+
+fn __float_m_floor(x: Float) -> Float {
+    __floor(x)
+}
+
+fn __float_m_ceil(x: Float) -> Float {
+    __ceil(x)
+}
+
+fn __float_m_round(x: Float) -> Float {
+    __round(x)
+}
+
+fn __float_m_trunc(x: Float) -> Float {
+    __trunc(x)
+}
+
+fn __float_m_pow(x: Float, exp: Float) -> Float {
+    __pow(x, exp)
+}
+
+fn __float_m_powi(x: Float, exp: Int) -> Float {
+    __pow(x, __convert(exp))
+}
+
+fn __float_m_atan2(x: Float, other: Float) -> Float {
+    __atan2(x, other)
+}
+
+fn __float_m_min(x: Float, other: Float) -> Float {
+    if x.is_nan() { other } else if other < x { other } else { x }
+}
+
+fn __float_m_max(x: Float, other: Float) -> Float {
+    if x.is_nan() { other } else if other > x { other } else { x }
+}
+
+fn __float_m_clamp(x: Float, lo: Float, hi: Float) -> Float {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn __float_m_is_nan(x: Float) -> Bool {
+    x != x
+}
+
+fn __float_m_is_finite(x: Float) -> Bool {
+    !x.is_nan() && !x.is_infinite()
+}
+
+fn __float_m_is_infinite(x: Float) -> Bool {
+    x == Float.INFINITY || x == Float.NEG_INFINITY
+}
+
+fn __float_m_fixed(x: Float, digits: Int) -> Str {
+    __float_fixed(x, digits)
+}
+
+fn __float_m_to_str(x: Float) -> Str {
+    __float_to_str(x)
+}
+
+fn __float_m_to_int(x: Float) -> Int {
+    __convert(x)
+}
+
+fn __float_m_try_to_int(x: Float) -> Int? {
+    if x.is_nan() || x >= 9223372036854775807.0 || x < -9223372036854775808.0 { None } else { Some(__convert(x)) }
+}
+
+fn __float_m_to_float(x: Float) -> Float {
+    __convert(x)
+}
+
+fn __float_m_to_float32(x: Float) -> Float32 {
+    __convert(x)
+}
