@@ -1,0 +1,117 @@
+# 3. Values and ownership
+
+## 3.1 Value semantics
+
+Every Vow value behaves as an independent value. Assigning a value to a variable, passing it to a function, storing it in a collection, capturing it in a closure and sending it to another task all give the receiver its own value. A later change through one name is never visible through another.
+
+```vow
+fn main() uses io {
+    var a = [1, 2, 3]
+    let b = a
+    a.push(4)
+    print(a)
+    print(b)
+}
+// prints:
+// [1, 2, 3, 4]
+// [1, 2, 3]
+```
+
+There are no references, pointers, lifetimes, borrow annotations or garbage-collector pauses. The only exception to value semantics is handles (3.7), which stand for resources outside the program.
+
+The compiler is free to share storage between values and to copy lazily (3.10), as long as no program can observe sharing except through timing and memory use.
+
+## 3.2 Variables
+
+`let name = expr` declares an immutable variable and `var name = expr` a mutable one. Either may carry a type annotation: `var total: Float = 0`. A `let` or `var` may also bind a pattern (5.8): `let (a, b) = pair`.
+
+A variable is in scope from the statement after its declaration to the end of the enclosing block. A later declaration with the same name in the same or an inner block shadows the earlier one; shadowing is allowed and is not a warning.
+
+A `var` may be declared without an initializer only when it has a type annotation and every path assigns it before any read: `var label: Str` followed by an `if` that assigns both branches. A read that some path reaches before an assignment is rejected (E0311).
+
+There are no global variables. Top-level `let` and `var` are rejected (E0111); use a constant (6.7) or pass the value as a parameter.
+
+## 3.3 Assignment and places
+
+A place is a variable, a field of a place (`p.x`), an element of a list place (`xs[i]`), or a value in a map place (`m[k]`). Assignment `place = expr` and compound assignment `place += expr` and so on require the root variable of the place to be a `var` (E0601, with a safe fix that changes the declaration to `var`). Any other assignment target, such as a call result or a literal, is rejected (E0602).
+
+Assigning to a list element whose index is out of range panics (4.7). Assigning to `m[k]` inserts the key when it is missing. Assigning to a deeper place, `m[k].x = 1` or `m[k][0] = 1`, requires the key to exist and panics when it does not.
+
+Nested places update in place: `grid[r][c] = 1` changes one element of one row of `grid` and nothing else.
+
+Assignment is a statement, not an expression; `if x = 1` is rejected (E0110).
+
+## 3.4 inout parameters
+
+A parameter declared `inout` lets the callee change a variable of the caller:
+
+```vow
+fn add_bonus(inout scores: [Int], bonus: Int) {
+    for i in 0..scores.len() {
+        scores[i] += bonus
+    }
+}
+
+fn main() uses io {
+    var s = [10, 20]
+    add_bonus(inout s, 5)
+    print(s)
+}
+// prints: [15, 25]
+```
+
+The argument for an `inout` parameter must be written `inout place` at the call site (E0603, with a safe fix) and the place must be rooted in a `var` (E0606). Writing `inout` before an argument whose parameter is not `inout` is rejected (E0603).
+
+The semantics are copy-in, copy-out: the callee works on the value, and when the call returns, normally or through `?`, the final value is written back to the place. The compiler may pass the place directly when no program can tell the difference, which the exclusivity rule (3.5) guarantees.
+
+A method declared with `inout self` (6.5) changes its receiver. Calling it requires the receiver to be a place rooted in a `var` (E0607): `xs.push(1)` on a `let xs` is rejected with a safe fix that changes the declaration to `var`.
+
+## 3.5 Exclusivity
+
+During a call, a place passed `inout` may not be accessed through any other argument of the same call. Two places overlap when one is the other or is a part of the other: `x` and `x.a`, `xs` and `xs[0]`, and `xs[i]` and `xs[j]` unless `i` and `j` are distinct integer literals. A call that passes overlapping places when at least one is `inout` is rejected (E0605):
+
+```vow
+swap(inout x, inout x)          // E0605
+update(inout p, p.x)            // E0605
+swap(inout xs[0], inout xs[1])  // allowed: distinct literal indexes
+```
+
+Note: because values have no identity, exclusivity is the only aliasing rule in Vow, and it is checked entirely at compile time.
+
+## 3.6 Closures and capture
+
+A closure (6.6) captures the variables it uses by value at the moment it is created. Later changes to a captured `var` in the enclosing function are not seen by the closure, and the closure cannot assign to a captured variable (E0604); return the new value instead, or pass the variable `inout`. An `inout` parameter may be captured; the closure receives a copy of its value at creation.
+
+## 3.7 Handles
+
+A handle is a value that stands for a resource outside the program's memory: an open file, a socket, a channel endpoint, a process, a resource owned by C code. Handles are declared by the standard library and by C bindings (18.6); programs cannot declare handle types directly.
+
+Copying a handle copies the reference to the resource, not the resource: all copies refer to the same open file. A handle's resource is released exactly once, after the last copy is gone (3.9). Handles may provide an explicit `close()`; operations on a closed handle return an error value, never undefined behavior.
+
+Handles have no structural equality or ordering. They print as `<TypeName>` (2.17).
+
+## 3.8 Sendable values
+
+A value is sendable when it may move to another task (chapter 13). Every value is sendable except:
+
+- a handle whose type is not declared sendable (C handles default to not sendable, 18.6; standard library handles are sendable),
+- a closure that captures a value that is not sendable,
+- a struct, enum, tuple or collection that contains a value that is not sendable.
+
+The built-in interface `Send` (7.7) is implemented exactly by the sendable types. The compiler checks it wherever a value crosses tasks (13.8).
+
+## 3.9 Lifetime and release
+
+A value lives as long as some variable, collection, closure or task can still reach it. Values cannot form cycles, because there are no references; release therefore never needs a collector.
+
+When a handle's last copy becomes unreachable, its release function runs exactly once. It runs no earlier than the last use of the handle and no later than the end of the block in which the last copy's owner goes out of scope, or the end of the expression statement that produced a temporary copy. Programs that need a resource released at a precise point call its `close()`.
+
+When the program exits normally, every remaining handle is released. When it exits by a panic (10.5) or by `proc.exit` (15.11), handles are not released; the operating system reclaims them.
+
+## 3.10 Implementation model (non-normative)
+
+The reference implementation represents compound values as pointers to reference-counted heap cells, following Perceus and Lean 4. The compiler inserts reference count operations, infers when a parameter can be borrowed without counting, and reuses a cell in place when its count is one. A write to a shared cell copies it first (copy on write), so `a.push(4)` above copies `a`'s storage once and later pushes do not copy again.
+
+Reference counts are non-atomic while a value is reachable from one task. When a value is sent to another task without being copied, its cells are marked shared and use atomic counts from then on.
+
+These choices are invisible to programs except through time and memory use. A conforming implementation may use any strategy that preserves the semantics of this chapter.
