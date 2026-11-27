@@ -2046,8 +2046,11 @@ impl<'a> Checker<'a> {
                 let ts = self.show(&rt);
                 let mut d = Diagnostic::error("E0316", name.span, format!("`{ts}` has no method `{}`", name.name));
                 let cands = self.method_names(&rt);
-                let alias = method_alias(&rt, &name.name);
-                if let Some(a) = alias {
+                let alias = method_alias(&rt, &name.name).filter(|a| cands.iter().any(|c| c == a));
+                let iterish = matches!(name.name.as_str(), "iter" | "into_iter" | "collect" | "to_vec" | "iter_mut" | "cloned");
+                if iterish && matches!(self.resolve(&rt), Ty::List(_) | Ty::Set(_) | Ty::Map(..) | Ty::Str) {
+                    d = d.help("Vow has no iterators: call `map`, `filter`, `fold`, `enumerate` and friends directly on the list, and they return lists");
+                } else if let Some(a) = alias {
                     d = d.fix(format!("use `{a}`"), name.span, a);
                 } else if let Some(s) = best_match(&name.name, &cands) {
                     d = d.fix(format!("did you mean `{s}`?"), name.span, s);
@@ -2597,6 +2600,24 @@ fn method_alias(t: &Ty, name: &str) -> Option<&'static str> {
         (Ty::Map(..), "contains_key" | "has_key" | "containsKey" | "has") => "contains",
         (Ty::Map(..), "remove_key" | "delete") => "remove",
         (_, "toString" | "to_string" | "string") => "to_str",
+        (Ty::Adt(..), "unwrap_or" | "unwrap_or_default" | "or_else" | "getOrElse") => "or",
+        (Ty::Adt(..), "flat_map" | "flatMap") => "and_then",
+        (Ty::Str, "substring" | "substr") => "slice",
+        (Ty::Str, "split_whitespace") => "words",
+        (Ty::Str, "is_numeric" | "isdigit") => "is_digit",
+        (Ty::Str, "isalpha" | "is_alphabetic") => "is_alpha",
+        (Ty::Str, "parse" | "to_int") => "parse_int",
+        (Ty::List(_), "sort_unstable") => "sort",
+        (Ty::List(_), "extend" | "concat") => "append",
+        (Ty::List(_), "remove") => "remove_at",
+        (Ty::List(_), "indexOf" | "find_index") => "index_of",
+        (Ty::List(_), "some") => "any",
+        (Ty::List(_), "every") => "all",
+        (Ty::List(_), "reduce") => "fold",
+        (Ty::List(_), "forEach" | "for_each") => "each",
+        (Ty::Set(_), "insert" | "push") => "add",
+        (Ty::Map(..), "set" | "put") => "insert",
+        (Ty::Map(..), "items" | "iter") => "entries",
         (_, "clone" | "copy") => return None,
         _ => return None,
     })

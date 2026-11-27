@@ -105,11 +105,11 @@ fn error_tests() {
     }
 }
 
-/// Every ```vow block in docs/guide.md must compile and run cleanly.
+/// Every ```vow block in docs/guide.md and README.md must compile and run cleanly.
 #[test]
 fn guide_examples() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let guide = fs::read_to_string(root.join("docs/guide.md")).unwrap();
+    let guide = fs::read_to_string(root.join("docs/guide.md")).unwrap() + &fs::read_to_string(root.join("README.md")).unwrap();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("guide");
     fs::create_dir_all(&dir).unwrap();
     let mut failures = Vec::new();

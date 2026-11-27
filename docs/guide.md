@@ -488,5 +488,10 @@ Fixes marked `"applicable": true` are safe to apply mechanically, and `vow fix` 
 | `try`/`catch`, `throw` | `Result` and `?` |
 | `'c'` | `"c"` |
 | `x as f64` | `x.to_float()` |
+| `opt.unwrap_or(d)` | `opt.or(d)` |
+| `xs.iter().map(f).collect()` | `xs.map(f)` (no iterators) |
+| `format!("{:.2}", x)` | `"{x.fixed(2)}"` |
+| `HashSet`, `set()` | `Set[T].new()`, `xs.to_set()` |
+| `BinaryHeap`, `heapq` | `Heap[T].new()` (min-heap) |
 | `println!`, `console.log` | `print` |
 | `a < b < c` | `a < b && b < c` |
