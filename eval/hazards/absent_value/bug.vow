@@ -1,5 +1,0 @@
-fn main() uses io {
-    let users: Map[Str, Int] = {"ann": 30}
-    let age = users.get("bob")
-    print(age + 1)
-}

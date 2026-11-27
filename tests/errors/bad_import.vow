@@ -1,5 +1,0 @@
-import jsn // error: E0803
-
-fn main() uses io {
-    print(1)
-}

@@ -1,15 +1,21 @@
-[package]
-name = "vow"
+[workspace]
+resolver = "2"
+members = ["compiler/*"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
-description = "Vow: a statically checked, fast-compiling programming language for AI agents"
 license = "MIT"
+repository = "https://github.com/mvanhorn/vow"
+rust-version = "1.85"
 
-[dependencies]
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
 
-[profile.release]
-debug = false
-opt-level = 3
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [profile.dev]
 opt-level = 1

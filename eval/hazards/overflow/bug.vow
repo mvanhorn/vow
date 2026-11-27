@@ -1,7 +1,0 @@
-fn main() uses io {
-    var total = 9223372036854775000
-    for i in 0..1000 {
-        total += 1
-    }
-    print(total)
-}

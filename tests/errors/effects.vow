@@ -1,7 +1,0 @@
-fn log(msg: Str) { // error: E0404
-    print(msg)
-}
-
-fn main() uses io {
-    log("hi")
-}

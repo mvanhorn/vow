@@ -1,3 +1,0 @@
-fn main() uses io {
-    print("Hello, world!")
-}
