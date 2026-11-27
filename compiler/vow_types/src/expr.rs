@@ -6,7 +6,7 @@ use vow_diag::{close_matches, Diagnostic, Safety, Span};
 use vow_hir::items::{item_info, ItemKind, Vis};
 use vow_hir::modules::{module_of, Def};
 use vow_hir::ItemId;
-use vow_syntax::{SyntaxKind::*, SyntaxNode, SyntaxToken};
+use vow_syntax::{SyntaxKind::*, SyntaxNode};
 
 use crate::infer::{exprs, ident, BodyKind, Contract, Infer, VarKind};
 use crate::lower::{adt_def, info, module_member};
@@ -1122,8 +1122,4 @@ pub fn variant_index(db: &dyn vow_db::Db, e: ItemId, name: &str) -> Option<u32> 
         .iter()
         .position(|v| v.name == name)
         .map(|i| i as u32)
-}
-
-pub fn token_after(n: &SyntaxNode, kind: vow_syntax::SyntaxKind) -> Option<SyntaxToken> {
-    n.child_tokens().find(|t| t.kind() == kind)
 }

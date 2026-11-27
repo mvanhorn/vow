@@ -34,10 +34,6 @@ fn sub_patterns(n: &SyntaxNode) -> Vec<SyntaxNode> {
     n.children().filter(|c| is_pattern(c.kind())).collect()
 }
 
-fn path_names(n: &SyntaxNode) -> Vec<(String, Span)> {
-    crate::lower::segments(n)
-}
-
 /// What a path in a pattern names.
 enum PatPath {
     Variant(ItemId, u32),
@@ -48,7 +44,7 @@ enum PatPath {
 
 impl Infer<'_> {
     fn pat_path(&mut self, n: &SyntaxNode, t: &Ty) -> PatPath {
-        let segs = path_names(n);
+        let segs = crate::lower::segments(n);
         let Some((last, lspan)) = segs.last().cloned() else {
             return PatPath::Unknown;
         };

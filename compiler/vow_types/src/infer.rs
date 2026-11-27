@@ -94,7 +94,6 @@ pub struct Infer<'a> {
     pub scopes: Vec<Vec<Local>>,
     pub diags: Vec<Diag>,
     pub ret: Ty,
-    pub ret_written: bool,
     pub effects: Effects,
     /// The function's declared effects, before any closure.
     pub fn_name: String,
@@ -112,8 +111,6 @@ pub struct Infer<'a> {
     pub pending_lets: Vec<(Span, Ty)>,
     /// Expressions already reported, to avoid duplicates.
     pub reported: Vec<Span>,
-    pub has_self: bool,
-    pub self_inout: bool,
     /// The current statement cannot finish normally.
     pub diverged: bool,
     /// Bounds whose types were not known when the call was checked.
@@ -162,7 +159,6 @@ impl<'a> Infer<'a> {
             scopes: vec![Vec::new()],
             diags: Vec::new(),
             ret: Ty::unit(),
-            ret_written: false,
             effects: Effects::NONE,
             fn_name: String::new(),
             effects_span: None,
@@ -176,8 +172,6 @@ impl<'a> Infer<'a> {
             cap: None,
             pending_lets: Vec::new(),
             reported: Vec::new(),
-            has_self: false,
-            self_inout: false,
             diverged: false,
             pending_bounds: Vec::new(),
             pending_compare: Vec::new(),
@@ -696,10 +690,6 @@ impl<'a> Infer<'a> {
 /// Text of the first IDENT token directly under `n`.
 pub fn ident(n: &SyntaxNode) -> Option<SyntaxToken> {
     n.child_tokens().find(|t| t.kind() == IDENT)
-}
-
-pub fn first_child(n: &SyntaxNode) -> Option<SyntaxNode> {
-    n.children().next()
 }
 
 pub fn is_expr(k: SyntaxKind) -> bool {

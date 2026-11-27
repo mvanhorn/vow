@@ -29,9 +29,10 @@ fn every_spec_code_has_exactly_one_entry() {
     assert!(table.len() > 100);
     let entries = catalog::entries();
     let codes: Vec<&str> = entries.iter().map(|e| e.code.as_str()).collect();
-    let mut dedup = codes.clone();
-    dedup.dedup();
-    assert_eq!(codes, dedup, "duplicate catalog entries");
+    let mut seen = std::collections::HashSet::new();
+    for c in &codes {
+        assert!(seen.insert(*c), "duplicate catalog entry {c}");
+    }
     for (code, title, fix) in &table {
         let e = catalog::lookup(code).unwrap_or_else(|| panic!("{code} has no catalog entry"));
         assert_eq!(&e.title, title, "{code} title differs from the spec");

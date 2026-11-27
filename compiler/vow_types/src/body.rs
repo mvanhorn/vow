@@ -77,11 +77,6 @@ fn check_fn(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, kind: BodyKind)
     let owner = sig.owner;
     if let Some(o) = owner {
         owner_context(db, o, &mut cx.lower);
-        if let Some(st) = cx.lower.self_ty.clone() {
-            if let Ty::Param(i, u32::MAX, _) = &st {
-                let _ = i;
-            }
-        }
     }
     // The type parameters in scope: the owner's and the function's.
     let mut generics = cx.lower.params.clone();
@@ -96,7 +91,6 @@ fn check_fn(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, kind: BodyKind)
     }
     cx.lower.params = generics;
     cx.ret = sig.ret.clone();
-    cx.ret_written = sig.ret_written;
     // Tests may use every effect (14.1).
     cx.effects = if kind == BodyKind::Test {
         Effects::ALL

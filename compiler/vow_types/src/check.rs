@@ -83,6 +83,9 @@ pub fn file_diagnostics(db: &dyn Db, file: SourceFile) -> Vec<Diag> {
 fn unused_imports(db: &dyn Db, file: SourceFile, root: &vow_syntax::SyntaxNode) -> Vec<Diag> {
     use vow_syntax::SyntaxKind::{IDENT, IMPORT};
     let scope = module_scope(db, file);
+    if scope.imports.is_empty() {
+        return Vec::new();
+    }
     let mut used = std::collections::HashSet::new();
     for c in root.children().filter(|c| c.kind() != IMPORT) {
         for t in c.tokens().filter(|t| t.kind() == IDENT) {

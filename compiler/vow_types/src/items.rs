@@ -610,7 +610,7 @@ impl Rules<'_> {
         }
     }
 
-    fn implementation(&mut self, _n: &SyntaxNode) {
+    fn implementation(&mut self, n: &SyntaxNode) {
         let d = impl_def(self.db, self.id);
         let Some((iface, _)) = d.iface.clone() else {
             return;
@@ -651,7 +651,7 @@ impl Rules<'_> {
                 let e = Diagnostic::error("E0234", self.loc(header), format!("the implementation of `{iname}` for `{tname}` does not define `type {a}`"))
                     .label(format!("missing `type {a}`"))
                     .note(format!("`{iname}` declares the associated type `{a}`, which each implementation fixes (7.6)"));
-                let e = match _n.child(ITEM_LIST).and_then(|l| l.token(L_BRACE)) {
+                let e = match n.child(ITEM_LIST).and_then(|l| l.token(L_BRACE)) {
                     Some(lb) => e.fix_edit(
                         Safety::Suggestion,
                         format!("add `type {a} = ...`"),
@@ -698,7 +698,7 @@ impl Rules<'_> {
             )
             .label("missing methods")
             .note(format!("`{iname}` requires: {}", sigs.join("; ")));
-            if let Some(rb) = _n.child(ITEM_LIST).and_then(|l| l.token(R_BRACE)) {
+            if let Some(rb) = n.child(ITEM_LIST).and_then(|l| l.token(R_BRACE)) {
                 let text: String = sigs
                     .iter()
                     .map(|s| format!("    {s} {{\n        todo()\n    }}\n"))

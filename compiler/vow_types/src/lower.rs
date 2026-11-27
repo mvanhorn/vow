@@ -887,7 +887,6 @@ pub fn with_supers(db: &dyn Db, iface: ItemId) -> Vec<ItemId> {
     out
 }
 
-/// The attribute names on an item node.
 /// The attributes of an item: name and string argument, if any. A query of
 /// its own so that a body edit, which changes the item's syntax but not its
 /// attributes, does not make users of the item check again.
@@ -975,23 +974,6 @@ impl FnSig {
             })
             .map(|(i, _)| i)
             .collect()
-    }
-
-    pub fn fn_ty(&self) -> FnTy {
-        FnTy {
-            params: self
-                .params
-                .iter()
-                .map(|p| ParamTy {
-                    ty: p.ty.clone(),
-                    inout: p.inout,
-                    label: Some(Arc::from(p.name.as_str())),
-                })
-                .collect(),
-            ret: self.ret.clone(),
-            effects: self.effects,
-            star: false,
-        }
     }
 }
 
