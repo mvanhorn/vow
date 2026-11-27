@@ -1,0 +1,8 @@
+// spec: 11.4
+// pub(pkg) hides an item from every other package.
+import kit
+
+fn main() uses io {
+    print(kit.answer())
+    print(kit.internal()) // error: E0807
+}

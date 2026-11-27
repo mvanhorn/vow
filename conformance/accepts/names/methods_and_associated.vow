@@ -1,0 +1,29 @@
+// spec: 6.5
+// mode: check
+// The twin of errors/names/method_* and associated_on_value: several impl
+// blocks, methods on values, associated functions on the type, Self inside.
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn new() -> Self {
+        Self { count: 0 }
+    }
+
+    fn get(self) -> Int {
+        self.count
+    }
+}
+
+impl Counter {
+    fn bump(inout self, by: Int) {
+        self.count += by
+    }
+}
+
+fn main() uses io {
+    var c = Counter.new()
+    c.bump(by: 2)
+    print(c.get())
+}

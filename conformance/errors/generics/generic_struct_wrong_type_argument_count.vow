@@ -1,0 +1,10 @@
+// spec: 7.1
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+fn main() uses io {
+    let p: Pair[Int] = Pair { first: 1, second: 2 } // error: E0228
+    print(p.first)
+}

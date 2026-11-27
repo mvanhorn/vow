@@ -1,0 +1,15 @@
+// spec: 8.4
+// The call to `each` has the effects of the closure passed for `f`.
+fn each(xs: [Int], f: fn(Int) uses *) {
+    for x in xs {
+        f(x)
+    }
+}
+
+fn quiet() {
+    each([1, 2], fn(x) => print(x)) // error: E0404
+}
+
+fn main() uses io {
+    quiet()
+}

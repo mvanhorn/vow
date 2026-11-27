@@ -1,0 +1,9 @@
+// spec: 7.8, 7.2
+fn largest[T: Ord](xs: [T]) -> T? {
+    xs.first()
+}
+
+fn main() uses io {
+    let m: Map[Str, Int] = {}
+    print(largest([m])) // error: E0307
+}

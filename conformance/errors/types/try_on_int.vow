@@ -1,0 +1,8 @@
+// spec: 10.3
+// `?` applies only to a Result or an option.
+fn f(n: Int) -> Result[Int, Str] {
+    let m = n? // error: E0309
+    Ok(m)
+}
+
+fn main() {}

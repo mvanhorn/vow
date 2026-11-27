@@ -1,0 +1,8 @@
+// spec: 11.3
+// Two item imports that introduce the same name.
+import alpha.{name}
+import beta.{name} // error: E0236
+
+fn main() uses io {
+    print(name())
+}

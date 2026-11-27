@@ -1,0 +1,5 @@
+// spec: 11.3
+// The entry module imports itself.
+import main // error: E0804
+
+fn main() {}

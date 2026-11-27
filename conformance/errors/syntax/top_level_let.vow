@@ -1,0 +1,6 @@
+// spec: 6.1
+let limit = 10 // error: E0111
+
+fn main() uses io {
+    print(limit)
+}

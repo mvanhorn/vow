@@ -1,0 +1,7 @@
+pub(pkg) fn internal() -> Int {
+    1
+}
+
+pub fn answer() -> Int {
+    internal() + 41
+}

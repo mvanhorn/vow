@@ -1,0 +1,10 @@
+// spec: 11.3
+// mode: check
+// An alias keeps the two imports apart.
+import text
+import util.text as utext
+
+fn main() uses io {
+    print(text.name())
+    print(utext.name())
+}

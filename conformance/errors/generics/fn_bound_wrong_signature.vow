@@ -1,0 +1,9 @@
+// spec: 7.2
+// `F: fn(Int) -> Int` rejects a closure taking `Str`.
+fn apply[F: fn(Int) -> Int](f: F) -> Int {
+    f(1)
+}
+
+fn main() uses io {
+    print(apply(fn(s: Str) => s.len())) // error: E0301
+}

@@ -1,0 +1,6 @@
+// spec: 7.1, 1.4
+fn first[t](xs: [t]) -> t? { // error: E0201
+    xs.first()
+}
+
+fn main() {}

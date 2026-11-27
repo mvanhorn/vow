@@ -1,0 +1,15 @@
+// spec: 4.1, 6.8
+// mode: check
+// The twin of errors/types/discard_pure_call: @discardable exempts a pure
+// function, and pop() changes its receiver through inout self.
+@discardable
+fn double(x: Int) -> Int {
+    x * 2
+}
+
+fn main() uses io {
+    double(4)
+    var xs = [1, 2]
+    xs.pop()
+    print(xs)
+}

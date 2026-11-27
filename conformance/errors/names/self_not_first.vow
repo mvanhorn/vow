@@ -1,0 +1,12 @@
+// spec: 6.5
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn add(by: Int, self) -> Int { // error: E0112
+        self.count + by
+    }
+}
+
+fn main() {}

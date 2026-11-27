@@ -1,0 +1,5 @@
+import helpers // error: E0804
+
+pub fn one() -> Int {
+    1
+}

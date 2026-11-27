@@ -1,0 +1,9 @@
+// spec: 7.2, 7.8
+// `T: Eq + Hash` needs both; a function type implements neither.
+fn key_of[T: Eq + Hash](x: T) -> Int {
+    1
+}
+
+fn main() uses io {
+    print(key_of(fn() => 1)) // error: E0307
+}

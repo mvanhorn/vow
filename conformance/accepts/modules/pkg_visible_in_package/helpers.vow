@@ -1,0 +1,3 @@
+pub(pkg) fn shared() -> Int {
+    3
+}

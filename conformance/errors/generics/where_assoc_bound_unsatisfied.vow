@@ -1,0 +1,9 @@
+// spec: 7.6, 7.2
+fn count_keys[I](it: I) -> Int where I: Iterator, I.Item: Hash {
+    0
+}
+
+fn main() uses io {
+    let fs = [fn() => 1]
+    print(count_keys(fs.iter())) // error: E0307
+}

@@ -1,0 +1,7 @@
+// spec: 6.9
+// mode: check
+// The twin of errors/types/bad_main_return: main may return Result[(), E]
+// with E implementing Show.
+fn main() -> Result[(), Str] {
+    Ok(())
+}

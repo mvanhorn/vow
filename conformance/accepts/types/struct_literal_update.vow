@@ -1,0 +1,15 @@
+// spec: 4.2
+// mode: check
+// The twin of errors/types/missing_struct_fields: `..base` supplies the
+// fields the literal leaves out.
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    let p = P { x: 1, y: 2 }
+    let x = 7
+    print(P { x: 5, ..p })
+    print(P { x, y: 0, })
+}

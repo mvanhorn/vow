@@ -1,0 +1,14 @@
+// spec: 8.5, 7.9
+// Consuming a lazy adapter has the effects of the closure it holds.
+fn shout(x: Int) -> Int uses io {
+    print(x)
+    x
+}
+
+fn quiet(xs: [Int]) -> Int {
+    xs.iter().map(shout).sum() // error: E0404
+}
+
+fn main() uses io {
+    print(quiet([1, 2]))
+}

@@ -1,0 +1,11 @@
+// spec: 9.1
+// Clauses come after the effects, not before them.
+fn f(n: Int) -> Int
+    requires n > 0
+    uses io // error: E0110
+{
+    print(n)
+    n
+}
+
+fn main() {}

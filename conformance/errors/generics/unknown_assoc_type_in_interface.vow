@@ -1,0 +1,7 @@
+// spec: 7.6
+interface Container {
+    type Item
+    fn items(self) -> [Self.Element] // error: E0235
+}
+
+fn main() {}

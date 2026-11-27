@@ -1,0 +1,14 @@
+// spec: 7.10
+// `Sq` does not implement `Shape`, so it does not convert to `any Shape`.
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+fn main() uses io {
+    let s: any Shape = Sq { side: 1.0 } // error: E0301
+    print(s.area())
+}

@@ -1,0 +1,13 @@
+// spec: 4.11
+// mode: check
+// The twin of errors/types/break_value_in_while: `loop` takes a break value.
+fn main() uses io {
+    var i = 0
+    let found = loop {
+        i += 1
+        if i == 3 {
+            break i
+        }
+    }
+    print(found)
+}

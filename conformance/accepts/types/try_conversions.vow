@@ -1,0 +1,42 @@
+// spec: 10.3
+// mode: check
+enum AppError {
+    Parse(Str),
+}
+
+impl From[Str] for AppError {
+    fn from(value: Str) -> AppError {
+        AppError.Parse(value)
+    }
+}
+
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn checked(s: Str) -> Result[Int, AppError] {
+    let n = parse(s)?
+    Ok(n)
+}
+
+fn first_len(words: [Str]) -> Result[Int, Str] {
+    let w = words.first().ok_or("empty")?
+    Ok(w.len())
+}
+
+fn doubled(s: Str) -> Int? {
+    let n = parse(s).ok()?
+    Some(n * 2)
+}
+
+fn total(xs: [Str]) -> Result[Int, Str] {
+    let ns = xs.map(fn(s) => parse(s))
+    Ok(ns.len())
+}
+
+fn main() {
+    let _ = checked("1")
+    let _ = first_len(["a"])
+    let _ = doubled("2")
+    let _ = total(["3"])
+}

@@ -1,0 +1,14 @@
+// spec: 4.7
+// mode: check
+// The twin of errors/types/index_str: strings slice by range, lists and
+// maps index by element and key.
+fn main() uses io {
+    let s = "hello"
+    print(s[0..1])
+    print(s.char_at(0))
+    let xs = [1, 2, 3]
+    print(xs[0])
+    print(xs[1..=2])
+    let m = {"a": 1}
+    print(m["a"])
+}

@@ -1,0 +1,11 @@
+// spec: 7.10, 7.6
+// `any Source` leaves the associated type `Item` unfixed.
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+fn main() uses io {
+    let xs: [any Source] = [] // error: E0233
+    print(xs.len())
+}

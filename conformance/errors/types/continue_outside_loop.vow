@@ -1,0 +1,4 @@
+// spec: 4.11
+fn main() {
+    continue // error: E0312
+}

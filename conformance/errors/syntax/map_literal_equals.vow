@@ -1,0 +1,5 @@
+// spec: 4.2
+fn main() uses io {
+    let m = {"a" = 1} // error: E0124
+    print(m)
+}

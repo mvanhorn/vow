@@ -1,0 +1,20 @@
+// spec: 8.6, 7.10
+// A call through `any I` has the interface method's declared effects, even
+// when the implementation is pure.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+struct Silent {}
+
+impl Logger for Silent {
+    fn log(self, msg: Str) {}
+}
+
+fn quiet(l: any Logger) {
+    l.log("x") // error: E0404
+}
+
+fn main() uses io {
+    quiet(Silent {})
+}

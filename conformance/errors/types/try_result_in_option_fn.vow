@@ -1,0 +1,12 @@
+// spec: 10.3
+// `?` on a result needs the enclosing function to return a result.
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn doubled(s: Str) -> Int? {
+    let n = parse(s)? // error: E0309
+    Some(n * 2)
+}
+
+fn main() {}

@@ -1,0 +1,14 @@
+// spec: 7.8
+// `Job` has a function field, so it does not implement `Eq`.
+struct Job {
+    run: fn() -> Int,
+}
+
+fn same[T: Eq](a: T, b: T) -> Bool {
+    a == b
+}
+
+fn main() uses io {
+    let j = Job { run: fn() => 1 }
+    print(same(j, j)) // error: E0307
+}

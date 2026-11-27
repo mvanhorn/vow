@@ -1,0 +1,8 @@
+// spec: 4.8
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn main() uses io {
+    print(twice("2")) // error: E0301
+}

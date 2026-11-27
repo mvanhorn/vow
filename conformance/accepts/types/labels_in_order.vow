@@ -1,0 +1,12 @@
+// spec: 4.8
+// mode: check
+// The twin of errors/types/labels_reorder: labels in parameter order, or
+// some labels left off.
+fn clamp(x: Int, lo: Int, hi: Int) -> Int {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn main() uses io {
+    print(clamp(5, lo: 0, hi: 9))
+    print(clamp(x: 5, 0, hi: 9))
+}

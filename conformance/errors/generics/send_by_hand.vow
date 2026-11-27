@@ -1,0 +1,8 @@
+// spec: 7.7, 3.8
+struct Job {
+    id: Int,
+}
+
+impl Send for Job {} // error: E0232
+
+fn main() {}

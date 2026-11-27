@@ -1,0 +1,10 @@
+// spec: 9.2
+// old(...) is allowed only in an ensures clause, not in the body.
+fn f(n: Int) -> Int
+    ensures result >= n
+{
+    let m = old(n) // error: E0702
+    m
+}
+
+fn main() {}

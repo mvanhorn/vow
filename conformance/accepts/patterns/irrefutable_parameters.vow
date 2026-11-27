@@ -1,0 +1,30 @@
+// spec: 5.8, 6.3, 4.11
+// mode: check
+// The twin of errors/patterns/refutable_*: tuple, struct and single-variant
+// patterns are irrefutable.
+struct P {
+    x: Int,
+    y: Int,
+}
+
+enum Wrap {
+    W(Int),
+}
+
+fn dist((x, y): (Int, Int)) -> Int {
+    x + y
+}
+
+fn sum(P { x, y }: P) -> Int {
+    x + y
+}
+
+fn main() uses io {
+    let f = fn((a, b): (Int, Int)) => a * b
+    for (i, s) in [(1, "a"), (2, "b")] {
+        print("{i}{s}")
+    }
+    var W(n) = Wrap.W(3)
+    n += 1
+    print(dist((1, 2)) + sum(P { x: 1, y: 2 }) + f((2, 3)) + n)
+}

@@ -1,0 +1,7 @@
+// spec: 10.2
+// mode: check
+import fs
+
+fn main() uses fs {
+    let _ = fs.write("out.txt", "x")
+}

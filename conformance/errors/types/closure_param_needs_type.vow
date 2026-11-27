@@ -1,0 +1,5 @@
+// spec: 6.6, 2.15
+// Nothing supplies an expected type for `x`.
+fn main() {
+    let f = fn(x) => x // error: E0308
+}

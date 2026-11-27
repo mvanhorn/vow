@@ -1,0 +1,20 @@
+// spec: 5.9
+// mode: check
+// Bool is exhausted by true and false, Int8 by ranges covering -128..=127.
+fn sign(b: Bool) -> Int {
+    match b {
+        true => 1,
+        false => 0,
+    }
+}
+
+fn half(n: Int8) -> Int {
+    match n {
+        0..=127 => 1,
+        -128..=-1 => 0,
+    }
+}
+
+fn main() uses io {
+    print(sign(true) + half(3))
+}
