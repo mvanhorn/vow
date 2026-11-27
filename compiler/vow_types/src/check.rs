@@ -123,6 +123,13 @@ fn unused_imports(db: &dyn Db, file: SourceFile, root: &vow_syntax::SyntaxNode) 
                 // Only trailing spaces or a comment may share the line.
                 if rest[..line_end].trim().is_empty() {
                     end += line_end;
+                    // An import alone in its group at the top of the file
+                    // or after a blank line takes the blank line after it.
+                    let before = &text[..(span.start as usize).min(text.len())];
+                    let alone = before.trim().is_empty() || before.ends_with("\n\n");
+                    if alone && text[end.min(text.len())..].starts_with('\n') {
+                        end += 1;
+                    }
                 }
                 d = d.fix_edit(
                     vow_diag::Safety::Safe,

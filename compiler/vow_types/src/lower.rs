@@ -320,7 +320,18 @@ impl<'a> Lower<'a> {
                         assoc.push((Arc::from(name.as_str()), ty));
                     }
                 }
-                if let Some(why) = not_object_safe(self.db, id) {
+                // Every associated type must be fixed: `any Source[Item = Int]`.
+                let unfixed = with_supers(self.db, id).into_iter().find_map(|i| {
+                    interface_assoc_names(self.db, i)
+                        .into_iter()
+                        .find(|a| !assoc.iter().any(|(n, _)| &**n == a.as_str()))
+                });
+                let why = not_object_safe(self.db, id).or_else(|| {
+                    unfixed.map(|a| {
+                        format!("its associated type `{a}` is not fixed; write `[{a} = ...]`")
+                    })
+                });
+                if let Some(why) = why {
                     let name = info(self.db, id).map(|i| i.name).unwrap_or_default();
                     let d = Diagnostic::error("E0233", self.loc(span), format!("`{name}` cannot be used with `any`: {why}"))
                         .label("not usable as `any`")
@@ -1524,35 +1535,64 @@ pub fn const_ty(db: &dyn Db, id: ItemId) -> Ty {
 }
 
 /// Why an interface cannot be used as `any I` (7.10), naming the method.
+/// Read from the methods' syntax, not their lowered signatures: a method
+/// may mention `any I` of its own interface, and lowering that signature
+/// asks this question.
 pub fn not_object_safe(db: &dyn Db, iface: ItemId) -> Option<String> {
     for i in with_supers(db, iface) {
-        for (name, m) in interface_def(db, i).methods.iter() {
-            let sig = &fn_sig(db, *m).sig;
-            if sig.default {
+        for c in item_children(db, i).iter() {
+            let Some(it) = info(db, *c) else { continue };
+            if it.kind != ItemKind::Method {
                 continue;
             }
-            let mentions_self = |t: &Ty| {
-                let mut found = false;
-                t.walk(&mut |x| {
-                    if matches!(x, Ty::Param(_, u32::MAX, _)) {
-                        found = true;
-                    }
-                });
-                found
-            };
-            if sig.star || !sig.star_params().is_empty() {
-                return Some(format!("its method `{name}` declares `uses *`"));
-            }
-            if sig.self_param.is_none() {
-                return Some(format!("its method `{name}` does not take `self`"));
-            }
-            if !sig.generics.params.is_empty() {
-                return Some(format!("its method `{name}` has type parameters"));
-            }
-            if sig.params.iter().any(|p| mentions_self(&p.ty)) || mentions_self(&sig.ret) {
-                return Some(format!("its method `{name}` mentions `Self`"));
+            let Some(m) = syntax(db, *c) else { continue };
+            if let Some(why) = method_not_object_safe(&m) {
+                return Some(format!("its method `{}` {why}", it.name));
             }
         }
+    }
+    None
+}
+
+fn method_not_object_safe(m: &SyntaxNode) -> Option<&'static str> {
+    // A default method is not part of what an implementation provides.
+    if m.child(BLOCK).is_some() {
+        return None;
+    }
+    let star = |n: &SyntaxNode| {
+        n.descendants()
+            .filter(|d| d.kind() == EFFECTS)
+            .any(|e| e.token(STAR).is_some())
+    };
+    let params = m.child(PARAM_LIST);
+    let ret = m.child(RET_TYPE);
+    if m.child(EFFECTS).is_some_and(|e| e.token(STAR).is_some())
+        || params.as_ref().is_some_and(star)
+    {
+        return Some("declares `uses *`");
+    }
+    if params.as_ref().and_then(|p| p.child(SELF_PARAM)).is_none() {
+        return Some("does not take `self`");
+    }
+    if m.child(GENERIC_PARAMS)
+        .is_some_and(|g| g.children_of(GENERIC_PARAM).next().is_some())
+    {
+        return Some("has type parameters");
+    }
+    // `Self` other than `Self.Item`, whose associated type `any` fixes.
+    let mentions_self = |n: &SyntaxNode| {
+        let toks: Vec<_> = n.tokens().filter(|t| !t.kind().is_trivia()).collect();
+        toks.iter().enumerate().any(|(k, t)| {
+            t.kind() == SELF_TYPE_KW && toks.get(k + 1).is_none_or(|nx| nx.kind() != DOT)
+        })
+    };
+    let in_params = params.as_ref().is_some_and(|p| {
+        p.children()
+            .filter(|c| c.kind() != SELF_PARAM)
+            .any(|c| mentions_self(&c))
+    });
+    if in_params || ret.as_ref().is_some_and(mentions_self) {
+        return Some("mentions `Self`");
     }
     None
 }
