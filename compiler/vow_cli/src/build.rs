@@ -197,15 +197,58 @@ pub fn test(o: BuildOpts) -> ExitCode {
         Err(c) => return c,
     };
     let leak_check = std::env::var_os("VOW_LEAK_CHECK").is_some();
+    // A native build runs one executable per test: `--vow-test N` picks it.
+    let native = if o.backend == "interp" {
+        None
+    } else {
+        match build_native(&p, &o) {
+            Ok(x) => Some(x),
+            Err(c) => return c,
+        }
+    };
     let mut failures = Vec::new();
     let mut passed = 0;
-    for (name, f) in &p.tests {
-        let it = vow_ir::interp::Interp::new(&p);
-        let out = match it.run_entry(*f) {
-            Ok(out) => out,
-            Err(e) => {
-                eprintln!("internal compiler error: {e}");
-                return ExitCode::from(EXIT_BUG);
+    for (ti, (name, f)) in p.tests.iter().enumerate() {
+        let out = match &native {
+            None => {
+                let it = vow_ir::interp::Interp::new(&p);
+                match it.run_entry(*f) {
+                    Ok(out) => TestOut {
+                        code: out.code,
+                        stdout: out.stdout,
+                        stderr: out.stderr,
+                        live_cells: out.live_cells,
+                    },
+                    Err(e) => {
+                        eprintln!("internal compiler error: {e}");
+                        return ExitCode::from(EXIT_BUG);
+                    }
+                }
+            }
+            Some((_, exe)) => {
+                let r = std::process::Command::new(exe)
+                    .arg("--vow-test")
+                    .arg(ti.to_string())
+                    .stdin(std::process::Stdio::null())
+                    .output();
+                match r {
+                    Ok(r) => {
+                        let code = exit_code(&r.status);
+                        // The runtime's leak check fails with EXIT_BUG.
+                        let leaked =
+                            code == i32::from(EXIT_BUG) && r.stderr.starts_with(b"leak check:");
+                        TestOut {
+                            code: if leaked { 0 } else { code },
+                            stdout: r.stdout,
+                            stderr: r.stderr.clone(),
+                            live_cells: if leaked { leaked_cells(&r.stderr) } else { 0 },
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("error: running {}: {e}", exe.display());
+                        return ExitCode::from(EXIT_BUG);
+                    }
+                }
             }
         };
         if leak_check && out.code == 0 && out.live_cells != 0 {
@@ -237,14 +280,94 @@ pub fn test(o: BuildOpts) -> ExitCode {
             }
         }
     }
+    if let Some((dir, _)) = &native {
+        let _ = std::fs::remove_dir_all(dir);
+    }
     println!();
     println!("result: {passed} passed, {} failed", failures.len());
     ExitCode::from(if failures.is_empty() { 0 } else { 1 })
 }
 
-/// Only the reference interpreter runs programs so far.
-fn backend_ready(o: &BuildOpts, cmd: &str) -> Result<(), ExitCode> {
+struct TestOut {
+    code: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    live_cells: usize,
+}
+
+/// The count in the runtime's "leak check: N cells ..." message.
+fn leaked_cells(stderr: &[u8]) -> usize {
+    String::from_utf8_lossy(stderr)
+        .split_whitespace()
+        .nth(2)
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(1)
+}
+
+/// The exit code of a finished program; a program killed by a signal
+/// reports 128 + the signal number, as shells do.
+fn exit_code(s: &std::process::ExitStatus) -> i32 {
+    if let Some(c) = s.code() {
+        return c;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(sig) = s.signal() {
+            return 128 + sig;
+        }
+    }
+    i32::from(EXIT_BUG)
+}
+
+/// Builds a program natively into a scratch directory: (directory, exe).
+fn build_native(p: &vow_ir::ir::Program, o: &BuildOpts) -> Result<(PathBuf, PathBuf), ExitCode> {
+    let target = crate::native::target(&o.target).map_err(|e| usage(&e))?;
+    let dir = crate::native::scratch_dir().map_err(|e| {
+        eprintln!("error: {e}");
+        ExitCode::from(EXIT_BUG)
+    })?;
+    let exe = crate::native::exe_in(&dir, &target);
+    if let Err(e) = crate::native::build(p, &target, o.release, &exe) {
+        let _ = std::fs::remove_dir_all(&dir);
+        eprintln!("error: {e}");
+        return Err(ExitCode::from(EXIT_BUG));
+    }
+    Ok((dir, exe))
+}
+
+/// `vow build`: compiles a program to an executable.
+pub fn build(o: BuildOpts) -> ExitCode {
+    if let Err(c) = backend_ready(&o, "build") {
+        return c;
+    }
     if o.backend == "interp" {
+        return usage("`vow build` needs a compiling backend; `interp` only runs programs");
+    }
+    let target = match crate::native::target(&o.target) {
+        Ok(t) => t,
+        Err(e) => return usage(&e),
+    };
+    let p = match lower(&o.path) {
+        Ok(p) => p,
+        Err(c) => return c,
+    };
+    let out = o
+        .output
+        .clone()
+        .unwrap_or_else(|| crate::native::default_output(&o.path, &target));
+    match crate::native::build(&p, &target, o.release, &out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("error: {e}");
+            ExitCode::from(EXIT_BUG)
+        }
+    }
+}
+
+/// The backends that run programs: the interpreter and Cranelift.
+fn backend_ready(o: &BuildOpts, cmd: &str) -> Result<(), ExitCode> {
+    if o.backend == "interp" || o.backend == "cranelift" {
         return Ok(());
     }
     eprintln!(
@@ -262,6 +385,21 @@ pub fn run(o: BuildOpts) -> ExitCode {
         Ok(p) => p,
         Err(c) => return c,
     };
+    if o.backend != "interp" {
+        let (dir, exe) = match build_native(&p, &o) {
+            Ok(x) => x,
+            Err(c) => return c,
+        };
+        let r = std::process::Command::new(&exe).args(&o.args).status();
+        let _ = std::fs::remove_dir_all(&dir);
+        return match r {
+            Ok(s) => ExitCode::from(exit_code(&s) as u8),
+            Err(e) => {
+                eprintln!("error: running {}: {e}", exe.display());
+                ExitCode::from(EXIT_BUG)
+            }
+        };
+    }
     let mut it = vow_ir::interp::Interp::new(&p);
     it.passthrough = true;
     match it.run_main() {
