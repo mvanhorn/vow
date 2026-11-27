@@ -357,10 +357,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let nb = self.new_block();
         self.f.blocks[nb.0 as usize].term = Terminator::Unreachable;
         self.cur = nb;
-        self.dead_blocks_mark(nb);
     }
-
-    fn dead_blocks_mark(&mut self, _b: BlockId) {}
 
     /// Whether the current block can be reached: a block nothing jumps to
     /// after a terminator.
@@ -375,11 +372,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
             Terminator::Switch(_, cs, d) => *d == cur || cs.iter().any(|c| c.1 == cur),
             _ => false,
         }) && self.f.blocks[cur.0 as usize].stmts.is_empty()
-            && !self.is_entry(cur)
-    }
-
-    fn is_entry(&self, b: BlockId) -> bool {
-        b.0 == 0
     }
 
     pub fn goto(&mut self, b: BlockId) {
@@ -512,7 +504,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
 
     /// Panics with a message; the rest of the block is dead.
     pub fn panic(&mut self, msg: Operand, loc: u32) {
-        let never = self.l.never();
         self.emit(
             StmtKind::Eval(Rvalue::Call(
                 Callee::Intrinsic(Intrinsic::Panic),
@@ -520,7 +511,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
             )),
             loc,
         );
-        let _ = never;
         self.terminate(Terminator::Unreachable);
     }
 
@@ -883,8 +873,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
                     _ => self.l.unit(),
                 };
                 let t = self.temp(et);
-                let int = self.l.int_ty();
-                let _ = int;
                 self.assign(
                     t,
                     Rvalue::Call(
@@ -1384,12 +1372,11 @@ impl<'l, 'a> FnCx<'l, 'a> {
 
     pub fn value_rec(&mut self, v: ValueRec, ty: TyId, loc: u32) -> Operand {
         match v {
-            ValueRec::Variant(e, i) => {
+            ValueRec::Variant(_, i) => {
                 // A unit variant, or a constructor used as a function.
                 match self.l.p.types.get(ty).clone() {
                     Type::Fn { ret, .. } => {
                         let f = self.l.synth(Synth::VariantValue(ret, i));
-                        let _ = e;
                         self.tmp(ty, Rvalue::Closure(f, Vec::new()), loc)
                     }
                     _ => self.tmp(ty, Rvalue::Variant(i, Vec::new()), loc),
@@ -1411,7 +1398,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
             ValueRec::Const(id, self_ty) => {
                 let st = self_ty.map(|t| self.concrete(&t));
                 // Constants of built-in types are computed here.
-                if let Some(c) = self.builtin_const(id, st.as_ref(), ty) {
+                if let Some(c) = self.builtin_const(id, ty) {
                     return c;
                 }
                 let mut sub = Subst::default();
@@ -1434,7 +1421,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
     }
 
-    fn builtin_const(&mut self, id: ItemId, st: Option<&Ty>, ty: TyId) -> Option<Operand> {
+    fn builtin_const(&mut self, id: ItemId, ty: TyId) -> Option<Operand> {
         let name = info(self.l.db, id).map(|i| i.name)?;
         if !vow_hir::items::is_std_path(id.file(self.l.db).path(self.l.db)) {
             return None;
@@ -1452,7 +1439,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
                     "MAX" => max,
                     _ => return None,
                 };
-                let _ = st;
                 Some(Operand::Const(Const::Int(v), ty))
             }
             Type::Float { bits } => {
@@ -2103,7 +2089,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let Some(from_iface) = self.l.b.from else {
             return v;
         };
-        let _ = from;
         let idx = vow_types::interfaces::impl_index(self.l.db, vow_db::Workspace::get(self.l.db));
         if let Ty::Named(h, _) = &target {
             for &imp in idx.for_head(*h) {
@@ -2211,7 +2196,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let at = self.node_vty(a);
         let av = self.expr(a);
         let bv = self.expr(b);
-        let _ = ty;
         self.binary_values(op, &at, av, bv, loc)
     }
 
@@ -2333,7 +2317,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
         if let Some(f) = newf {
             self.assign(res, Rvalue::Call(Callee::Func(f), Vec::new()), loc);
         }
-        let is_set = self.l.is_head(&vt, self.l.b.set);
         for e in n.children_of(MAP_ENTRY) {
             let kv: Vec<SyntaxNode> = exprs(&e).collect();
             if let (Some(k), Some(v)) = (kv.first(), kv.get(1)) {
@@ -2347,9 +2330,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 );
             }
         }
-        // Set literals are lists of elements: `{1, 2}` is not valid syntax,
-        // only `{}`.
-        let _ = is_set;
         Operand::Copy(res)
     }
 

@@ -60,7 +60,9 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
                 o.filter = Some(args.get(i).cloned().ok_or("`--filter` needs text")?);
             }
             // Contract checking in tests (14.8) is not implemented yet.
-            "--check-contracts" | "--deny-vacuous" if cmd == "test" => {}
+            "--check-contracts" | "--deny-vacuous" if cmd == "test" => {
+                eprintln!("warning: `{a}` is not implemented yet; contracts are not mutation-tested in this run");
+            }
             "--" => {
                 o.args.extend(args[i + 1..].iter().cloned());
                 break;

@@ -246,11 +246,9 @@ impl FnCx<'_, '_> {
             }
             "__try_convert" => {
                 let x = val(0)?;
-                let from = self.l.ty(&t);
                 let opt = self.l.b.option?;
                 let ot = self.l.ty(&Ty::named(opt, vec![t.clone()]));
                 let some = self.tmp(ot, Rvalue::Variant(1, vec![x]), loc);
-                let _ = from;
                 Some(self.narrow_option(some, ot, ty, loc))
             }
             _ => None,

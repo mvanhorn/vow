@@ -6,8 +6,8 @@
 use std::collections::HashMap;
 
 use vow_syntax::{SyntaxKind::*, SyntaxNode};
-use vow_types::infer::{exprs, ident};
-use vow_types::record::{key, ValueRec};
+use vow_types::infer::ident;
+use vow_types::record::ValueRec;
 use vow_types::ty::Ty;
 
 use super::body::{int_value, unescape, FnCx};
@@ -425,16 +425,6 @@ impl FnCx<'_, '_> {
             }
             _ => false,
         }
-    }
-
-    #[allow(dead_code)]
-    fn pat_key(&self, p: &SyntaxNode) -> Option<Ty> {
-        self.rec.rec.pats.get(&key(p)).cloned()
-    }
-
-    #[allow(dead_code)]
-    fn guard_exprs(&self, p: &SyntaxNode) -> Vec<SyntaxNode> {
-        exprs(p).collect()
     }
 }
 
