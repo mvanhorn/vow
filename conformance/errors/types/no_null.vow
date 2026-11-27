@@ -1,5 +1,5 @@
-// spec: 1.10, 2.10
+// spec: 1.5, 1.10, 2.10
 fn main() uses io {
-    let x: Int? = null // error: E0227
+    let x: Int? = null // error: E0123
     print(x)
 }

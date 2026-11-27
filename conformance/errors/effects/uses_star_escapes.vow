@@ -1,10 +1,10 @@
 // spec: 8.4
-fn keep(f: fn() uses *) -> fn() uses * { // error: E0402
-    f
+struct Holder {
+    run: fn() uses *, // error: E0402
 }
 
-fn store(f: fn() uses *) -> [fn() uses *] { // error: E0402
-    [f]
+fn make() -> fn() uses * { // error: E0402
+    fn() {}
 }
 
 fn main() {}

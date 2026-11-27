@@ -4,7 +4,7 @@ extern {
 }
 
 fn sort_raw(p: ffi.Ptr, n: Int) uses ffi {
-    let flip = -1
+    let flip: ffi.CInt = -1
     qsort(p, ffi.CSize.from_int(n), 8, fn(a, b) => flip) // error: E1002
 }
 

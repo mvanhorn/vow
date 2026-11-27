@@ -17,7 +17,7 @@ The runner finds the suite by walking up from the current directory to `conforma
 | `--suite <dir>`, `--spec <dir>` | the suite and spec directories |
 | `--target <name>` | run one target: `cranelift`, `llvm`, `check` or `fmt` (repeatable) |
 | `--filter <text>` | run only tests whose id contains `text` |
-| `--bless` | rewrite `.out` files from the compiler's output |
+| `--bless` | rewrite `.out` files from the output of runs that exit with the expected code |
 | `--json` | print the report as JSON |
 | `--jobs <n>` | parallel jobs (default: the number of CPUs) |
 | `--lint-only` | check the suite and `expected-fail.toml` without running anything |

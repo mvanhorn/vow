@@ -536,3 +536,105 @@ fn the_json_report_carries_every_result() {
     assert_eq!(json["results"][0]["sections"][0], "4.2");
     assert_eq!(json["results"][0]["verdict"], "pass");
 }
+
+#[test]
+fn bless_leaves_the_expected_output_alone_when_the_exit_code_is_wrong() {
+    let root = suite(
+        "bless_wrong_exit",
+        &[("run/a.vow", HELLO), ("run/a.out", "hi\n")],
+    );
+    let fake = Fake(|_: &Invocation| ProcessOutput {
+        status: Some(101),
+        stdout: b"partial".to_vec(),
+        ..Default::default()
+    });
+    let mut cfg = config(&root);
+    cfg.bless = true;
+    let report = conformance::run(&cfg, &fake).unwrap();
+    assert!(!report.ok());
+    assert_eq!(fs::read_to_string(root.join("run/a.out")).unwrap(), "hi\n");
+}
+
+#[test]
+fn bless_uses_a_selected_target() {
+    let root = suite(
+        "bless_target",
+        &[("run/a.vow", HELLO), ("run/a.out", "old\n")],
+    );
+    let mut cfg = config(&root);
+    cfg.bless = true;
+    cfg.targets = vec![Target::Llvm];
+    let report = conformance::run(&cfg, &Fake(|_: &Invocation| ok("new\n"))).unwrap();
+    assert!(report.ok(), "{}", report.render());
+    assert_eq!(fs::read_to_string(root.join("run/a.out")).unwrap(), "new\n");
+}
+
+#[cfg(unix)]
+mod process {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use vow_test::conformance::VowBinary;
+
+    fn script(name: &str, body: &str) -> VowBinary {
+        let dir = suite(&format!("process_{name}"), &[]);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("vow");
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        VowBinary { path }
+    }
+
+    fn invocation(stdin: Option<&str>, timeout: Duration) -> Invocation {
+        Invocation {
+            args: vec![],
+            stdin: stdin.map(|s| s.as_bytes().to_vec()),
+            cwd: std::env::temp_dir(),
+            timeout,
+        }
+    }
+
+    #[test]
+    fn output_exit_code_and_stdin_reach_the_runner() {
+        let vow = script(
+            "echo",
+            "read line; echo \"got $line\"; echo oops >&2; exit 2",
+        );
+        let out = vow
+            .invoke(&invocation(Some("hello\n"), Duration::from_secs(30)))
+            .unwrap();
+        assert_eq!(out.status, Some(2));
+        assert!(!out.timed_out);
+        assert_eq!(out.stdout, b"got hello\n");
+        assert_eq!(out.stderr, b"oops\n");
+    }
+
+    #[test]
+    fn a_hung_compiler_is_killed_at_the_timeout() {
+        let vow = script("hang", "sleep 30");
+        let start = Instant::now();
+        let out = vow
+            .invoke(&invocation(None, Duration::from_secs(1)))
+            .unwrap();
+        assert!(out.timed_out);
+        assert_eq!(out.status, None);
+        assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_descendant_holding_the_output_open_cannot_outlast_the_timeout() {
+        let vow = script("grandchild", "sleep 30 &\necho started");
+        let start = Instant::now();
+        let out = vow
+            .invoke(&invocation(None, Duration::from_secs(1)))
+            .unwrap();
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(out.timed_out);
+        assert_eq!(out.stdout, b"started\n");
+    }
+}

@@ -6,3 +6,5 @@ test "same" {
 test "same" { // error: E0202
     assert(true)
 }
+
+fn main() {}

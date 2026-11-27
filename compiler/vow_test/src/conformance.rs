@@ -18,9 +18,9 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -156,8 +156,8 @@ pub struct VowBinary {
 
 impl Compiler for VowBinary {
     fn invoke(&self, inv: &Invocation) -> io::Result<ProcessOutput> {
-        let mut child = Command::new(&self.path)
-            .args(&inv.args)
+        let mut cmd = Command::new(&self.path);
+        cmd.args(&inv.args)
             .current_dir(&inv.cwd)
             .env("NO_COLOR", "1")
             .stdin(if inv.stdin.is_some() {
@@ -166,54 +166,115 @@ impl Compiler for VowBinary {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let feeder = match (inv.stdin.clone(), child.stdin.take()) {
-            (Some(data), Some(mut pipe)) => Some(thread::spawn(move || {
-                // A program may exit without reading its input; that is not an error.
+            .stderr(Stdio::piped());
+        // Its own process group, so a timeout can kill the programs the
+        // compiler started as well as the compiler.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+        let mut child = cmd.spawn()?;
+        if let (Some(data), Some(mut pipe)) = (inv.stdin.clone(), child.stdin.take()) {
+            // Not joined: a program may exit, or leave a descendant holding
+            // the pipe, without reading its input.
+            thread::spawn(move || {
                 let _ = pipe.write_all(&data);
-            })),
-            _ => None,
-        };
-        let stdout = drain(child.stdout.take());
-        let stderr = drain(child.stderr.take());
+            });
+        }
+        let (tx, rx) = mpsc::channel();
+        drain(child.stdout.take(), 0, tx.clone());
+        drain(child.stderr.take(), 1, tx);
         let start = Instant::now();
         let mut timed_out = false;
         let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break Some(status);
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {}
+                Err(e) => {
+                    kill_tree(&mut child);
+                    let _ = child.wait();
+                    return Err(e);
+                }
             }
             if start.elapsed() >= inv.timeout {
                 timed_out = true;
-                let _ = child.kill();
+                kill_tree(&mut child);
                 break child.wait().ok();
             }
             thread::sleep(Duration::from_millis(5));
         };
-        if let Some(feeder) = feeder {
-            let _ = feeder.join();
+        // A descendant that outlives the compiler keeps the output pipes
+        // open; stop waiting for them at the deadline.
+        let deadline = start + inv.timeout + DRAIN_GRACE;
+        let mut outputs: [Option<Vec<u8>>; 2] = [None, None];
+        let mut killed = false;
+        while outputs.iter().any(Option::is_none) {
+            let wait = if killed {
+                DRAIN_GRACE
+            } else {
+                deadline.saturating_duration_since(Instant::now())
+            };
+            match rx.recv_timeout(wait) {
+                Ok((i, buf)) => outputs[i] = Some(buf),
+                Err(_) if !killed => {
+                    timed_out = true;
+                    kill_tree(&mut child);
+                    killed = true;
+                }
+                Err(_) => break,
+            }
         }
+        let [stdout, stderr] = outputs;
         Ok(ProcessOutput {
             status: if timed_out {
                 None
             } else {
                 status.and_then(|s| s.code())
             },
-            stdout: stdout.join().unwrap_or_default(),
-            stderr: stderr.join().unwrap_or_default(),
+            stdout: stdout.unwrap_or_default(),
+            stderr: stderr.unwrap_or_default(),
             timed_out,
         })
     }
 }
 
-fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> thread::JoinHandle<Vec<u8>> {
+/// How long past its timeout an invocation's output pipes may stay open.
+const DRAIN_GRACE: Duration = Duration::from_secs(2);
+
+/// Output kept per stream; the rest is read and discarded.
+const OUTPUT_LIMIT: u64 = 16 << 20;
+
+fn drain<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    index: usize,
+    tx: mpsc::Sender<(usize, Vec<u8>)>,
+) {
     thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut pipe) = pipe {
-            let _ = pipe.read_to_end(&mut buf);
+            let _ = pipe.by_ref().take(OUTPUT_LIMIT).read_to_end(&mut buf);
+            let _ = io::copy(&mut pipe, &mut io::sink());
         }
-        buf
-    })
+        let _ = tx.send((index, buf));
+    });
+}
+
+/// Kills the child and, where the OS allows, every process it started.
+fn kill_tree(child: &mut Child) {
+    let pid = child.id().to_string();
+    #[cfg(unix)]
+    let tree_kill = Command::new("kill")
+        .args(["-KILL", "--", &format!("-{pid}")])
+        .output();
+    #[cfg(windows)]
+    let tree_kill = Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid])
+        .output();
+    #[cfg(not(any(unix, windows)))]
+    let tree_kill: io::Result<()> = {
+        let _ = pid;
+        Ok(())
+    };
+    let _ = tree_kill;
+    let _ = child.kill();
 }
 
 /// Finds every test under `suite`. Problems with individual tests (a missing
@@ -895,15 +956,15 @@ pub fn run(cfg: &Config, compiler: &dyn Compiler) -> io::Result<Report> {
     }
     let mut jobs = Vec::new();
     for test in &tests {
-        // Bless from one target per test, the first that is expected to
-        // pass, so parallel jobs never race on the same file.
+        // Bless from one target per test, the first selected one that is
+        // expected to pass, so parallel jobs never race on the same file.
         let bless_target = cfg
             .bless
             .then(|| {
                 test.targets()
                     .iter()
                     .copied()
-                    .find(|t| !expected.expects_failure(test, *t))
+                    .find(|t| targets.contains(t) && !expected.expects_failure(test, *t))
             })
             .flatten();
         for &target in test.targets() {
@@ -1055,7 +1116,7 @@ fn check_output(test: &ConformanceTest, out: &ProcessOutput, bless: bool) -> Res
     let mut want = fs::read(&out_path)
         .map(|b| normalize(&b))
         .unwrap_or_default();
-    if bless && got != want {
+    if bless && got != want && out.status == Some(test.exit) {
         fs::write(&out_path, got.as_bytes())
             .map_err(|e| format!("cannot bless {}: {e}", out_path.display()))?;
         want = got.clone();
