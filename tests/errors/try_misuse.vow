@@ -1,0 +1,8 @@
+fn f() -> Int {
+    let r: Result[Int, Str] = Ok(1)
+    r? // error: E0309
+}
+
+fn main() uses io {
+    print(f())
+}

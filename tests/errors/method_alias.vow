@@ -1,0 +1,5 @@
+fn main() uses io {
+    var xs = [1, 2]
+    xs.add(3) // error: E0316
+    print(xs)
+}

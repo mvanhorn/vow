@@ -1,0 +1,107 @@
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+enum Shape {
+    Circle(r: Float),
+    Rect(w: Float, h: Float),
+}
+
+enum Tree {
+    Leaf,
+    Node(Tree, Int, Tree),
+}
+
+fn insert(t: Tree, v: Int) -> Tree {
+    match t {
+        Leaf => Node(Leaf, v, Leaf),
+        Node(l, x, r) => if v < x { Node(insert(l, v), x, r) } else { Node(l, x, insert(r, v)) },
+    }
+}
+
+fn walk(t: Tree, inout out: [Int]) {
+    match t {
+        Leaf => {}
+        Node(l, x, r) => {
+            walk(l, inout out)
+            out.push(x)
+            walk(r, inout out)
+        }
+    }
+}
+
+fn area(s: Shape) -> Float {
+    match s {
+        Circle(r) => 3.0 * r * r,
+        Rect(w, h) => w * h,
+    }
+}
+
+fn div(a: Int, b: Int) -> Result[Int, Str] {
+    if b == 0 {
+        return Err("divide by zero")
+    }
+    Ok(a / b)
+}
+
+fn calc(a: Int, b: Int) -> Result[Int, Str] {
+    let q = div(a, b)?
+    Ok(q * 2)
+}
+
+fn main() uses io {
+    let p = Point { x: 1, y: 2 }
+    var q = p
+    q.x = 10
+    print("{p.x} {q.x} {p}")
+    var xs = [3, 1, 2]
+    let ys = xs
+    xs.push(5)
+    xs.sort()
+    print("{xs} {ys} {xs.len()}")
+    let shapes = [Circle(1.0), Rect(2.0, 3.0)]
+    var total = 0.0
+    for s in shapes {
+        total += area(s)
+    }
+    print("total {total}")
+    var t = Leaf
+    for v in [5, 2, 8, 1, 9] {
+        t = insert(t, v)
+    }
+    var out: [Int] = []
+    walk(t, inout out)
+    print(out)
+    print(calc(10, 2))
+    print(calc(1, 0))
+    var m: Map[Str, Int] = {}
+    for w in "a b a c b a".split(" ") {
+        m[w] = m.get_or(w, 0) + 1
+    }
+    print(m)
+    let doubled = [1, 2, 3].map(fn(x) => x * 2)
+    let k = 10
+    let added = doubled.map(fn(x) => x + k).filter(fn(x) => x > 12)
+    print("{doubled} {added}")
+    print(Some(3).or(0))
+    let name: Str? = None
+    print(name.or("anon"))
+    for i in 0..3 {
+        print(i)
+    }
+    var n = 0
+    while true {
+        n += 1
+        if n > 5 {
+            break
+        }
+    }
+    print("n={n}")
+    let words = ["pear", "apple", "fig"]
+    print(words.sorted())
+    print(words.sorted_by(fn(a, b) => a.len() - b.len()))
+    let (a, b) = (1, "two")
+    print("{a} {b}")
+    print("{1.5} {2.0 / 3.0} {"quoted"}")
+}

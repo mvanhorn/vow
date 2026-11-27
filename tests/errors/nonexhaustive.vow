@@ -1,0 +1,16 @@
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
+fn name(c: Color) -> Str {
+    match c { // error: E0506
+        Red => "red",
+        Green => "green",
+    }
+}
+
+fn main() uses io {
+    print(name(Color.Red))
+}

@@ -1,0 +1,8 @@
+fn add(a: Int, b: Int) -> Int {
+    a + b
+}
+
+fn main() uses io {
+    let s: Str = add(1, 2) // error: E0301
+    print(s)
+}

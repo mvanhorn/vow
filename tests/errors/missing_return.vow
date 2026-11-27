@@ -1,0 +1,9 @@
+fn f(x: Int) -> Int {
+    if x > 0 { // error: E0301
+        return 1
+    }
+}
+
+fn main() uses io {
+    print(f(1))
+}

@@ -1,0 +1,19 @@
+// Clocks and sleeping. Needs `uses time`.
+
+extern "vow_time_now_ms" fn _now_ms() -> Int
+extern "vow_time_mono_ns" fn _mono_ns() -> Int
+extern "vow_time_sleep_ms" fn _sleep_ms(ms: Int)
+
+// Milliseconds since the Unix epoch.
+pub fn now_ms() -> Int uses time {
+    _now_ms()
+}
+
+// A monotonic clock in nanoseconds, for measuring durations.
+pub fn mono_ns() -> Int uses time {
+    _mono_ns()
+}
+
+pub fn sleep_ms(ms: Int) uses time {
+    _sleep_ms(ms)
+}

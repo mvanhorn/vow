@@ -1,0 +1,28 @@
+// Standard input and output. Every function here needs `uses io`.
+
+extern "vow_read_line" fn _read_line(inout ok: Bool) -> Str
+extern "vow_read_all" fn _read_all() -> Str
+extern "vow_write_str" fn _write(s: Str)
+extern "vow_flush" fn _flush()
+
+// Read one line from standard input without the trailing newline.
+// Returns None at end of input.
+pub fn read_line() -> Str? uses io {
+    var ok = false
+    let line = _read_line(inout ok)
+    if ok { Some(line) } else { None }
+}
+
+// Read all of standard input.
+pub fn read_all() -> Str uses io {
+    _read_all()
+}
+
+// Write a string with no newline.
+pub fn write(s: Str) uses io {
+    _write(s)
+}
+
+pub fn flush() uses io {
+    _flush()
+}
