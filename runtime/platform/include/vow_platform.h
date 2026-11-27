@@ -11,7 +11,14 @@
  * - Strings in are (pointer, length) UTF-8 runs, borrowed for the call.
  * - vow_buf values returned through out pointers are owned by the caller and
  *   released with vow_buf_free.
- * - Handles are opaque and released exactly once with their *_close/*_free.
+ * - Handles are opaque and released exactly once with their close or free
+ *   function.
+ * - Pointer and length pairs: a null pointer with a nonzero length, or a
+ *   length above PTRDIFF_MAX, is VOW_E_INVALID_INPUT.
+ * - Required out pointers are checked before any resource is acquired: a
+ *   null one is VOW_E_INVALID_INPUT and nothing leaks. Optional outputs are
+ *   marked as such.
+ * - Call vow_rt_init once from main before anything else.
  */
 #ifndef VOW_PLATFORM_H
 #define VOW_PLATFORM_H
@@ -20,11 +27,27 @@
 #include <stdint.h>
 
 #ifdef __cplusplus
+#define VOW_NORETURN [[noreturn]]
+#define VOW_ALIGN16 alignas(16)
+#define VOW_STATIC_ASSERT(c, m) static_assert(c, m)
+#define VOW_ALIGNOF(t) alignof(t)
+#else
+#define VOW_NORETURN _Noreturn
+#define VOW_ALIGN16 _Alignas(16)
+#define VOW_STATIC_ASSERT(c, m) _Static_assert(c, m)
+#define VOW_ALIGNOF(t) _Alignof(t)
+#endif
+
+#ifdef __cplusplus
 extern "C" {
 #endif
 
-#define VOW_PLATFORM_ABI_VERSION 1u
+#define VOW_PLATFORM_ABI_VERSION 2u
 uint32_t vow_platform_abi_version(void);
+/* Runtime start-up; call once from main first. Ignores SIGPIPE on Unix so
+ * writes to a closed peer return VOW_E_CLOSED instead of killing the
+ * process. */
+void vow_rt_init(void);
 
 /* ---- Status codes ---------------------------------------------------- */
 typedef int32_t vow_status;
@@ -58,7 +81,7 @@ void vow_free(void *p, size_t size, size_t align);
 typedef void (*vow_panic_hook)(const uint8_t *msg, size_t len);
 void vow_rt_set_panic_hook(vow_panic_hook hook);
 /* Flushes stdout, runs the hook or prints "panic: <msg>", exits 101. */
-_Noreturn void vow_rt_panic(const uint8_t *msg, size_t len);
+VOW_NORETURN void vow_rt_panic(const uint8_t *msg, size_t len);
 
 /* ---- Reference-counted cells (spec 3.12) ------------------------------ */
 /* Header: int32 rc at 0, uint32 reserved (zero) at 4, type pointer at 8;
@@ -73,10 +96,12 @@ typedef struct VowCellType {
     void (*finalize)(void *payload);
 } VowCellType;
 struct VowCell {
-    int32_t rc;
+    VOW_ALIGN16 int32_t rc;
     uint32_t reserved;
     const VowCellType *type;
 };
+VOW_STATIC_ASSERT(sizeof(VowCell) == 16, "VowCell header is 16 bytes");
+VOW_STATIC_ASSERT(VOW_ALIGNOF(VowCell) == 16, "VowCell is 16-byte aligned");
 #define VOW_CELL_HEADER 16
 VowCell *vow_rt_alloc(const VowCellType *type, uint64_t size);
 void vow_rt_dup(VowCell *cell);
@@ -98,9 +123,15 @@ void vow_blocking_exit(void);
 /* ---- Coroutines -------------------------------------------------------- */
 typedef struct VowCoro VowCoro;
 typedef uint64_t (*vow_coro_entry)(void *arg, VowCoro *self, uint64_t input);
+/* A coroutine is active from resume until it suspends or returns; resuming
+ * an active or finished coroutine is VOW_E_INVALID_INPUT. Stacks have one
+ * guard page, so generated code must probe frames larger than a page. For
+ * now the scheduler keeps each coroutine on the worker that created it.
+ * stack_size 0 means the default; above VOW_CORO_MAX_STACK is invalid. */
 #define VOW_CORO_DEFAULT_STACK (256u * 1024u)
+#define VOW_CORO_MAX_STACK (1024u * 1024u * 1024u)
 vow_status vow_coro_new(size_t stack_size, vow_coro_entry entry, void *arg, VowCoro **out);
-vow_status vow_coro_resume(VowCoro *c, uint64_t input, uint64_t *value, uint8_t *done);
+vow_status vow_coro_resume(VowCoro *c, uint64_t input, uint64_t *value /* optional */, uint8_t *done /* optional */);
 uint64_t vow_coro_suspend(VowCoro *self, uint64_t value);
 VowCoro *vow_coro_current(void);
 uint8_t vow_coro_is_done(VowCoro *c);
@@ -180,9 +211,14 @@ typedef struct VowUdpSocket VowUdpSocket;
 vow_status vow_net_parse_addr(const uint8_t *text, size_t len, vow_sockaddr *out);
 /* out receives an array of vow_sockaddr; len is in bytes. */
 vow_status vow_net_resolve(const uint8_t *host, size_t len, uint16_t port, vow_buf *out);
+/* Blocking connect, run inside the blocking-call hooks. */
 vow_status vow_tcp_connect(const vow_sockaddr *addr, int64_t timeout_ms, VowTcpStream **out);
+/* Non-blocking connect: start, wait for VOW_POLL_WRITE, then finish, which
+ * returns VOW_E_WOULD_BLOCK while the connect is still in progress. */
+vow_status vow_tcp_connect_start(const vow_sockaddr *addr, VowTcpStream **out);
+vow_status vow_tcp_connect_finish(VowTcpStream *s);
 vow_status vow_tcp_listen(const vow_sockaddr *addr, VowTcpListener **out);
-vow_status vow_tcp_accept(VowTcpListener *l, VowTcpStream **out, vow_sockaddr *peer);
+vow_status vow_tcp_accept(VowTcpListener *l, VowTcpStream **out, vow_sockaddr *peer /* optional */);
 vow_status vow_tcp_listener_local_addr(VowTcpListener *l, vow_sockaddr *out);
 vow_status vow_tcp_listener_set_nonblocking(VowTcpListener *l, uint8_t on);
 uint64_t vow_tcp_listener_raw(VowTcpListener *l);
@@ -200,7 +236,7 @@ uint64_t vow_tcp_raw(VowTcpStream *s);
 void vow_tcp_close(VowTcpStream *s);
 vow_status vow_udp_bind(const vow_sockaddr *addr, VowUdpSocket **out);
 vow_status vow_udp_send_to(VowUdpSocket *u, const uint8_t *data, size_t len, const vow_sockaddr *to, size_t *n);
-vow_status vow_udp_recv_from(VowUdpSocket *u, uint8_t *dst, size_t cap, size_t *n, vow_sockaddr *from);
+vow_status vow_udp_recv_from(VowUdpSocket *u, uint8_t *dst, size_t cap, size_t *n, vow_sockaddr *from /* optional */);
 vow_status vow_udp_local_addr(VowUdpSocket *u, vow_sockaddr *out);
 vow_status vow_udp_set_nonblocking(VowUdpSocket *u, uint8_t on);
 vow_status vow_udp_set_read_timeout(VowUdpSocket *u, int64_t ms);
@@ -208,6 +244,9 @@ uint64_t vow_udp_raw(VowUdpSocket *u);
 void vow_udp_close(VowUdpSocket *u);
 
 /* ---- Poller (one-shot registrations) ---------------------------------- */
+/* Events beyond cap are kept and returned by the next wait without
+ * blocking; cap must be at least 1. A poller is safe to use from several
+ * threads at once. */
 #define VOW_POLL_READ 1u
 #define VOW_POLL_WRITE 2u
 typedef struct vow_poll_event { uint64_t key; uint8_t readable; uint8_t writable; } vow_poll_event;
@@ -228,11 +267,27 @@ vow_status vow_tls_client_config_new(vow_str extra_roots_pem, vow_str alpn, VowT
 void vow_tls_client_config_free(VowTlsClientConfig *c);
 vow_status vow_tls_server_config_new(vow_str cert_chain_pem, vow_str key_pem, vow_str alpn, VowTlsServerConfig **out);
 void vow_tls_server_config_free(VowTlsServerConfig *c);
-/* Both consume tcp, even on failure. */
+/* ALPN lists are comma-separated, empty entries ignored. A name over
+ * VOW_TLS_ALPN_MAX_NAME bytes, or a list whose wire encoding exceeds 65535
+ * bytes, is VOW_E_INVALID_INPUT. */
+#define VOW_TLS_ALPN_MAX_NAME 255
+/* Every function taking a VowTcpStream consumes it, even on failure. */
+/* Resumable: start, then call vow_tls_handshake until it returns VOW_OK,
+ * waiting on the poller for vow_tls_interest while it returns
+ * VOW_E_WOULD_BLOCK. */
+vow_status vow_tls_client_start(VowTlsClientConfig *cfg, VowTcpStream *tcp, vow_str server_name, VowTls **out);
+vow_status vow_tls_server_start(VowTlsServerConfig *cfg, VowTcpStream *tcp, VowTls **out);
+vow_status vow_tls_handshake(VowTls *t);
+uint32_t vow_tls_interest(VowTls *t); /* VOW_POLL_READ | VOW_POLL_WRITE */
+/* Blocking: whole handshake on a blocking socket inside the hooks. */
 vow_status vow_tls_connect(VowTlsClientConfig *cfg, VowTcpStream *tcp, vow_str server_name, VowTls **out);
 vow_status vow_tls_accept(VowTlsServerConfig *cfg, VowTcpStream *tcp, VowTls **out);
 vow_status vow_tls_read(VowTls *t, uint8_t *dst, size_t cap, size_t *n);
-vow_status vow_tls_write(VowTls *t, const uint8_t *data, size_t len);
+/* *n is how many plaintext bytes TLS took; never pass those again. Unsent
+ * records go out with vow_tls_flush (VOW_E_WOULD_BLOCK while the socket is
+ * full). */
+vow_status vow_tls_write(VowTls *t, const uint8_t *data, size_t len, size_t *n);
+vow_status vow_tls_flush(VowTls *t);
 vow_status vow_tls_alpn(VowTls *t, vow_buf *out);
 vow_status vow_tls_set_nonblocking(VowTls *t, uint8_t on);
 uint64_t vow_tls_raw(VowTls *t);
@@ -254,9 +309,11 @@ vow_status vow_child_write_stdin(VowChild *c, const uint8_t *data, size_t len);
 vow_status vow_child_close_stdin(VowChild *c);
 vow_status vow_child_read_stdout(VowChild *c, uint8_t *dst, size_t cap, size_t *n);
 vow_status vow_child_read_stderr(VowChild *c, uint8_t *dst, size_t cap, size_t *n);
+/* Frees the handle; a child never waited for is reaped in the background. */
 void vow_child_free(VowChild *c);
+size_t vow_proc_reaper_pending(void);
 uint32_t vow_proc_pid(void);
-_Noreturn void vow_proc_exit(int32_t code);
+VOW_NORETURN void vow_proc_exit(int32_t code);
 vow_status vow_io_write(uint32_t fd, const uint8_t *data, size_t len);
 vow_status vow_io_flush(void);
 vow_status vow_io_read_stdin(uint8_t *dst, size_t cap, size_t *n);

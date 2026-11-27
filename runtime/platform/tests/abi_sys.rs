@@ -143,7 +143,7 @@ fn self_cmd(test: &str, mode: &str) -> (String, Vec<String>) {
 
 #[test]
 fn abi_version() {
-    assert_eq!(unsafe { vow_platform_abi_version() }, 1);
+    assert_eq!(unsafe { vow_platform_abi_version() }, 2);
 }
 
 #[test]
@@ -444,4 +444,238 @@ fn coroutines_migrate_between_threads_and_free_while_suspended() {
             vow_coro_free(c);
         }
     }
+}
+
+extern "C" {
+    fn vow_proc_reaper_pending() -> usize;
+    fn vow_fs_read(p: *const u8, len: usize, out: *mut VowBuf) -> i32;
+}
+
+// Review finding 5: a child freed without a wait is reaped, not left a
+// zombie.
+#[test]
+fn freed_unwaited_children_are_reaped() {
+    if child_mode().as_deref() == Some("quick") {
+        std::process::exit(0);
+    }
+    let (exe, mut args) = self_cmd("freed_unwaited_children_are_reaped", "quick");
+    args.truncate(4);
+    let argv: Vec<VowStr> = args.iter().map(|a| vs(a)).collect();
+    let mut pids = Vec::new();
+    unsafe {
+        for _ in 0..3 {
+            let mut child: *mut VowChild = std::ptr::null_mut();
+            let st = vow_proc_spawn(vs(&exe), argv.as_ptr(), argv.len(), vs(""), 8, &mut child);
+            assert_eq!(st, OK);
+            pids.push(vow_child_id(child));
+            vow_child_free(child);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while vow_proc_reaper_pending() != 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "children never reaped"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    #[cfg(unix)]
+    for pid in pids {
+        // A zombie still answers kill(pid, 0); a reaped child does not.
+        let r = unsafe { libc::kill(pid as i32, 0) };
+        let e = std::io::Error::last_os_error().raw_os_error();
+        assert!(r == -1 && e == Some(libc::ESRCH), "pid {pid} not reaped");
+    }
+    #[cfg(not(unix))]
+    let _ = pids;
+}
+
+static OTHER: std::sync::atomic::AtomicPtr<VowCoro> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static NESTED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+// A resumes B; B tries to resume A, which is still active.
+extern "C" fn resume_other(_arg: *mut c_void, _me: *mut VowCoro, _input: u64) -> u64 {
+    let b = OTHER.load(Ordering::SeqCst);
+    let (mut v, mut d) = (0u64, 0u8);
+    assert_eq!(unsafe { vow_coro_resume(b, 0, &mut v, &mut d) }, OK);
+    assert_eq!(d, 1);
+    1
+}
+extern "C" fn resume_back(arg: *mut c_void, _me: *mut VowCoro, _input: u64) -> u64 {
+    let a = arg.cast::<VowCoro>();
+    let (mut v, mut d) = (0u64, 0u8);
+    NESTED.store(
+        unsafe { vow_coro_resume(a, 0, &mut v, &mut d) },
+        Ordering::SeqCst,
+    );
+    2
+}
+
+// Review finding 3: resuming an active coroutine is an error, not a
+// corrupted return path.
+#[test]
+fn resuming_an_active_coroutine_is_invalid() {
+    unsafe {
+        let mut a: *mut VowCoro = std::ptr::null_mut();
+        let mut b: *mut VowCoro = std::ptr::null_mut();
+        assert_eq!(
+            vow_coro_new(0, Some(resume_other), std::ptr::null_mut(), &mut a),
+            OK
+        );
+        assert_eq!(vow_coro_new(0, Some(resume_back), a.cast(), &mut b), OK);
+        OTHER.store(b, Ordering::SeqCst);
+        let (mut v, mut d) = (0u64, 0u8);
+        assert_eq!(vow_coro_resume(a, 0, &mut v, &mut d), OK);
+        assert_eq!((v, d), (1, 1));
+        assert_eq!(NESTED.load(Ordering::SeqCst), INVALID_INPUT);
+        assert!(vow_coro_current().is_null());
+        vow_coro_free(a);
+        vow_coro_free(b);
+    }
+}
+
+// Review finding 8: an impossible stack size is rejected up front.
+#[test]
+fn oversized_coroutine_stacks_are_invalid() {
+    unsafe {
+        for size in [usize::MAX, usize::MAX - 4095, (1usize << 30) + 1] {
+            let mut c: *mut VowCoro = std::ptr::null_mut();
+            assert_eq!(
+                vow_coro_new(size, Some(counter_body), std::ptr::null_mut(), &mut c),
+                INVALID_INPUT,
+                "{size}"
+            );
+            assert!(c.is_null());
+        }
+    }
+}
+
+// Review finding 7: required outputs are checked before anything is made.
+#[test]
+fn null_required_outputs_are_invalid_input() {
+    unsafe {
+        assert_eq!(
+            vow_coro_new(
+                0,
+                Some(counter_body),
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            ),
+            INVALID_INPUT
+        );
+        let k = "PATH";
+        assert_eq!(
+            vow_env_get(k.as_ptr(), k.len(), std::ptr::null_mut()),
+            INVALID_INPUT
+        );
+        assert_eq!(vow_env_vars(std::ptr::null_mut()), INVALID_INPUT);
+        assert_eq!(vow_env_cwd(std::ptr::null_mut()), INVALID_INPUT);
+        let p = std::env::current_exe().unwrap();
+        let p = p.to_str().unwrap();
+        assert_eq!(
+            vow_fs_read(p.as_ptr(), p.len(), std::ptr::null_mut()),
+            INVALID_INPUT
+        );
+        assert_eq!(
+            vow_thread_spawn(
+                Some(add_entry),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut()
+            ),
+            INVALID_INPUT
+        );
+        let mut n = 0;
+        assert_eq!(
+            vow_io_read_stdin(std::ptr::null_mut(), 4, &mut n),
+            INVALID_INPUT
+        );
+        assert_eq!(vow_io_write(1, std::ptr::null(), 4), INVALID_INPUT);
+        let mut out = VowBuf::EMPTY;
+        assert_eq!(vow_env_get(std::ptr::null(), 3, &mut out), INVALID_INPUT);
+    }
+}
+
+// Review finding 2: one parker unparked from many threads while parked.
+#[test]
+fn parker_is_safe_to_share_between_threads() {
+    unsafe {
+        let p = vow_parker_new();
+        #[derive(Clone, Copy)]
+        struct P(*mut VowParker);
+        unsafe impl Send for P {}
+        let pp = P(p);
+        let wakers: Vec<_> = (0..4)
+            .map(|_| {
+                std::thread::spawn(move || {
+                    let pp = pp;
+                    for _ in 0..500 {
+                        assert_eq!(vow_parker_unpark(pp.0), OK);
+                    }
+                })
+            })
+            .collect();
+        let mut woken = 0u8;
+        for _ in 0..100 {
+            assert_eq!(vow_parker_park(p, 1_000_000, &mut woken), OK);
+        }
+        for w in wakers {
+            w.join().unwrap();
+        }
+        vow_parker_free(p);
+    }
+}
+
+// Review finding 5: after vow_rt_init, writing to a pipe whose reader has
+// gone is VOW_E_CLOSED, not death by SIGPIPE. Runs in a child process with
+// SIGPIPE restored to its default action, as in a C or Vow main. (Sockets
+// are covered by std itself; tests/c/smoke.c checks the same from C.)
+#[test]
+fn write_to_closed_pipe_is_closed_not_sigpipe() {
+    match child_mode().as_deref() {
+        Some("exit-now") => std::process::exit(0),
+        Some("sigpipe") => {}
+        _ => {
+            let (code, err) = run_child("write_to_closed_pipe_is_closed_not_sigpipe", "sigpipe");
+            assert_eq!(code, 0, "child died: {err}");
+            assert!(err.contains("<<sigpipe-ok>>"), "{err}");
+            return;
+        }
+    }
+    extern "C" {
+        fn vow_rt_init();
+    }
+    unsafe {
+        #[cfg(unix)]
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+        vow_rt_init();
+        let (exe, mut args) = self_cmd("write_to_closed_pipe_is_closed_not_sigpipe", "exit-now");
+        args.truncate(4);
+        let argv: Vec<VowStr> = args.iter().map(|a| vs(a)).collect();
+        let mut child: *mut VowChild = std::ptr::null_mut();
+        let st = vow_proc_spawn(
+            vs(&exe),
+            argv.as_ptr(),
+            argv.len(),
+            vs(""),
+            1 | 8,
+            &mut child,
+        );
+        assert_eq!(st, OK);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let chunk = [7u8; 4096];
+        let mut last = OK;
+        for _ in 0..1000 {
+            last = vow_child_write_stdin(child, chunk.as_ptr(), chunk.len());
+            if last != OK {
+                break;
+            }
+        }
+        assert_eq!(last, 11, "VOW_E_CLOSED");
+        let mut code = -1;
+        assert_eq!(vow_child_wait(child, &mut code), OK);
+        vow_child_free(child);
+    }
+    eprintln!("<<sigpipe-ok>>");
 }

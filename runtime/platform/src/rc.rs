@@ -158,6 +158,10 @@ unsafe fn release_one(c: *mut VowCell) -> bool {
     let cur = rc.load(Ordering::Relaxed);
     if cur > 0 {
         if cur == 1 {
+            // The count reaches zero before finalization starts, so a
+            // finalizer that looks at (or dups and drops) its own dying cell
+            // sees an inert count instead of a live one.
+            rc.store(0, Ordering::Relaxed);
             return true;
         }
         rc.store(cur - 1, Ordering::Relaxed);
@@ -175,8 +179,23 @@ unsafe fn release_one(c: *mut VowCell) -> bool {
     }
 }
 
+/// A release work-list entry. Cells are 16-byte aligned, so the low bit
+/// tags a deferred free: `Release(c)` finalizes `c` and queues its children;
+/// `Free(c)` frees `c`'s memory once everything below it is released.
+#[derive(Clone, Copy)]
+struct Frame(usize);
+
+impl Frame {
+    fn release(c: *mut VowCell) -> Frame {
+        Frame(c as usize)
+    }
+    fn free(c: *mut VowCell) -> Frame {
+        Frame(c as usize | 1)
+    }
+}
+
 thread_local! {
-    static WORK: RefCell<Vec<*mut VowCell>> = const { RefCell::new(Vec::new()) };
+    static WORK: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
     static DRAINING: Cell<bool> = const { Cell::new(false) };
     static MARK: RefCell<Vec<*mut VowCell>> = const { RefCell::new(Vec::new()) };
 }
@@ -184,19 +203,29 @@ thread_local! {
 extern "C" fn drop_child(child: *mut VowCell) {
     // SAFETY: `children` reports cells the dying payload owned a reference to.
     if unsafe { release_one(child) } {
-        WORK.with(|w| w.borrow_mut().push(child));
+        WORK.with(|w| w.borrow_mut().push(Frame::release(child)));
     }
 }
 
+/// Releases a cell whose count reached zero: finalize it, drop its children,
+/// and free it. The work list is a stack, and each cell's free frame sits
+/// below the frames of its children, so every descendant is finalized and
+/// freed before the parent's memory goes away, and a deep chain needs no
+/// native stack.
 unsafe fn destroy(c: *mut VowCell) {
-    WORK.with(|w| w.borrow_mut().push(c));
+    WORK.with(|w| w.borrow_mut().push(Frame::release(c)));
     if DRAINING.with(|d| d.replace(true)) {
         // An outer drop on this thread is already draining the work list.
         return;
     }
-    while let Some(c) = WORK.with(|w| w.borrow_mut().pop()) {
-        let ty = (*c).ty;
-        if let Some(ty) = ty.as_ref() {
+    while let Some(Frame(f)) = WORK.with(|w| w.borrow_mut().pop()) {
+        let c = (f & !1) as *mut VowCell;
+        if f & 1 == 1 {
+            free_cell(c);
+            continue;
+        }
+        WORK.with(|w| w.borrow_mut().push(Frame::free(c)));
+        if let Some(ty) = (*c).ty.as_ref() {
             if let Some(fin) = ty.finalize {
                 fin(payload(c));
             }
@@ -204,7 +233,6 @@ unsafe fn destroy(c: *mut VowCell) {
                 children(payload(c), drop_child);
             }
         }
-        free_cell(c);
     }
     DRAINING.with(|d| d.set(false));
 }

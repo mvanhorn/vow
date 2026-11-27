@@ -2,7 +2,10 @@
 //! file system runs inside the blocking-call hooks.
 
 use crate::blocking;
-use crate::buf::{bytes, free_handle, handle, into_handle, put, tri, tri_io, utf8, VowBuf, VowStr};
+use crate::buf::{
+    free_handle, into_handle, need, put, shared, slice, slice_mut, tri, tri_io, utf8, VowBuf,
+    VowStr,
+};
 use crate::error::{io_status, VowStatus, VOW_OK};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
@@ -43,6 +46,7 @@ unsafe fn path<'a>(p: *const u8, len: usize) -> Result<&'a Path, VowStatus> {
 /// Reads a whole file into `*out`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_fs_read(p: *const u8, len: usize, out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let p = tri!(path(p, len));
     let data = tri_io!(blocking::run(|| fs::read(p)));
     put(out, VowBuf::from_vec(data));
@@ -58,7 +62,7 @@ pub unsafe extern "C" fn vow_fs_write(
     data_len: usize,
 ) -> VowStatus {
     let p = tri!(path(p, len));
-    let data = bytes(data, data_len);
+    let data = tri!(slice(data, data_len));
     io_status(blocking::run(|| fs::write(p, data)))
 }
 
@@ -71,7 +75,7 @@ pub unsafe extern "C" fn vow_fs_append(
     data_len: usize,
 ) -> VowStatus {
     let p = tri!(path(p, len));
-    let data = bytes(data, data_len);
+    let data = tri!(slice(data, data_len));
     io_status(blocking::run(|| {
         OpenOptions::new()
             .append(true)
@@ -85,6 +89,7 @@ pub unsafe extern "C" fn vow_fs_append(
 /// errors other than "not found" (for example permission denied).
 #[no_mangle]
 pub unsafe extern "C" fn vow_fs_exists(p: *const u8, len: usize, out: *mut u8) -> VowStatus {
+    tri!(need(out));
     let p = tri!(path(p, len));
     let found = tri_io!(blocking::run(|| p.try_exists()));
     put(out, found as u8);
@@ -98,6 +103,7 @@ pub unsafe extern "C" fn vow_fs_metadata(
     len: usize,
     out: *mut VowMetadata,
 ) -> VowStatus {
+    tri!(need(out));
     let p = tri!(path(p, len));
     let m = tri_io!(blocking::run(|| fs::symlink_metadata(p)));
     let ft = m.file_type();
@@ -131,6 +137,7 @@ pub unsafe extern "C" fn vow_fs_metadata(
 /// byte, into `*out`. `.` and `..` are not included.
 #[no_mangle]
 pub unsafe extern "C" fn vow_fs_list_dir(p: *const u8, len: usize, out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let p = tri!(path(p, len));
     let names = tri_io!(blocking::run(|| -> std::io::Result<Vec<Vec<u8>>> {
         let mut names = Vec::new();
@@ -198,6 +205,7 @@ pub unsafe extern "C" fn vow_fs_copy(from: VowStr, to: VowStr) -> VowStatus {
 /// Writes the system temporary directory's path into `*out`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_fs_temp_dir(out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let dir = std::env::temp_dir();
     put(
         out,
@@ -214,6 +222,7 @@ pub unsafe extern "C" fn vow_file_open(
     flags: u32,
     out: *mut *mut VowFile,
 ) -> VowStatus {
+    tri!(need(out));
     let p = tri!(path(p, len));
     let mut o = OpenOptions::new();
     o.read(flags & VOW_OPEN_READ != 0)
@@ -235,13 +244,10 @@ pub unsafe extern "C" fn vow_file_read(
     cap: usize,
     n: *mut usize,
 ) -> VowStatus {
-    let f = tri!(handle(f));
-    let dst: &mut [u8] = if cap == 0 {
-        &mut []
-    } else {
-        std::slice::from_raw_parts_mut(dst, cap)
-    };
-    let got = tri_io!(blocking::run(|| f.0.read(dst)));
+    tri!(need(n));
+    let f = tri!(shared(f));
+    let dst = tri!(slice_mut(dst, cap));
+    let got = tri_io!(blocking::run(|| (&f.0).read(dst)));
     put(n, got);
     VOW_OK
 }
@@ -249,23 +255,23 @@ pub unsafe extern "C" fn vow_file_read(
 /// Writes all of `data`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_file_write(f: *mut VowFile, data: *const u8, len: usize) -> VowStatus {
-    let f = tri!(handle(f));
-    let data = bytes(data, len);
-    io_status(blocking::run(|| f.0.write_all(data)))
+    let f = tri!(shared(f));
+    let data = tri!(slice(data, len));
+    io_status(blocking::run(|| (&f.0).write_all(data)))
 }
 
 /// Flushes buffered writes to the operating system. File handles are not
 /// buffered in the platform layer, so this only reports earlier errors.
 #[no_mangle]
 pub unsafe extern "C" fn vow_file_flush(f: *mut VowFile) -> VowStatus {
-    let f = tri!(handle(f));
-    io_status(f.0.flush())
+    let f = tri!(shared(f));
+    io_status((&f.0).flush())
 }
 
 /// Waits until the file's contents and metadata reach the disk.
 #[no_mangle]
 pub unsafe extern "C" fn vow_file_sync(f: *mut VowFile) -> VowStatus {
-    let f = tri!(handle(f));
+    let f = tri!(shared(f));
     io_status(blocking::run(|| f.0.sync_all()))
 }
 

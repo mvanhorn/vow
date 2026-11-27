@@ -1,6 +1,6 @@
 //! OS threads and parkers: what the scheduler's worker pool is built from.
 
-use crate::buf::{free_handle, handle, into_handle, put, tri};
+use crate::buf::{free_handle, into_handle, need, put, shared, tri};
 use crate::error::{from_io, status, VowStatus, VOW_E_INVALID_INPUT, VOW_E_OTHER, VOW_OK};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,6 +26,7 @@ pub unsafe extern "C" fn vow_thread_spawn(
     stack_size: usize,
     out: *mut *mut VowThread,
 ) -> VowStatus {
+    tri!(need(out));
     let Some(entry) = entry else {
         return status(VOW_E_INVALID_INPUT);
     };
@@ -86,7 +87,9 @@ pub extern "C" fn vow_thread_current_id() -> u64 {
 }
 
 /// A one-permit parker: `unpark` makes the next (or current) `park` return.
-/// Idle scheduler workers sleep on one.
+/// Idle scheduler workers sleep on one. Parking and unparking happen on
+/// different threads at once, so the parker is only ever borrowed shared and
+/// synchronizes through its mutex and condition variable.
 pub struct VowParker {
     permit: Mutex<bool>,
     cv: Condvar,
@@ -108,7 +111,7 @@ pub unsafe extern "C" fn vow_parker_park(
     timeout_ns: u64,
     woken: *mut u8,
 ) -> VowStatus {
-    let p = tri!(handle(p));
+    let p = tri!(shared(p));
     let mut g = p.permit.lock().unwrap_or_else(|e| e.into_inner());
     if timeout_ns == 0 {
         while !*g {
@@ -135,7 +138,7 @@ pub unsafe extern "C" fn vow_parker_park(
 /// Gives the parker its permit, waking a parked thread. Safe from any thread.
 #[no_mangle]
 pub unsafe extern "C" fn vow_parker_unpark(p: *mut VowParker) -> VowStatus {
-    let p = tri!(handle(p));
+    let p = tri!(shared(p));
     *p.permit.lock().unwrap_or_else(|e| e.into_inner()) = true;
     p.cv.notify_one();
     VOW_OK

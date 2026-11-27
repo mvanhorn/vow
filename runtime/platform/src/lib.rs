@@ -55,11 +55,30 @@ pub use error::{vow_last_os_error, VowStatus};
 
 /// Version of the platform C ABI. Bumped whenever an exported signature or a
 /// layout in `vow_platform.h` changes incompatibly.
-pub const VOW_PLATFORM_ABI_VERSION: u32 = 1;
+pub const VOW_PLATFORM_ABI_VERSION: u32 = 2;
 
 /// Returns [`VOW_PLATFORM_ABI_VERSION`], so the compiler can check that a
 /// shipped library matches the header it was built against.
 #[no_mangle]
 pub extern "C" fn vow_platform_abi_version() -> u32 {
     VOW_PLATFORM_ABI_VERSION
+}
+
+/// Runtime start-up. Generated `main` calls it once, before any other
+/// platform function.
+///
+/// On Unix it ignores `SIGPIPE`, so writing to a socket or pipe whose reader
+/// has gone returns `VOW_E_CLOSED` instead of killing the process. Rust
+/// programs get this from Rust's own start-up; a staticlib linked into a C or
+/// Vow `main` does not, hence this call. It also fixes the monotonic clock's
+/// origin.
+#[no_mangle]
+pub extern "C" fn vow_rt_init() {
+    #[cfg(unix)]
+    // SAFETY: setting a signal's disposition to ignore is async-signal-safe
+    // and has no handler to race with.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+    time::vow_time_monotonic_ns();
 }

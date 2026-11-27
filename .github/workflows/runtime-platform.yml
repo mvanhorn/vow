@@ -21,6 +21,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # The shipped archives support macOS 11 and later, including the C and
+  # assembly objects ring builds with cc.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 defaults:
   run:
@@ -104,14 +107,18 @@ jobs:
       - name: Build staticlib
         env:
           RUSTFLAGS: -D warnings --print native-static-libs
+          # The linker flags are captured from this log; no color codes.
+          CARGO_TERM_COLOR: never
         run: |
           case "${{ matrix.tool }}" in
             zig) cargo zigbuild --locked --release --target "$TARGET" 2> build.log || { cat build.log; exit 1; } ;;
             *) cargo build --locked --release --target "$TARGET" 2> build.log || { cat build.log; exit 1; } ;;
           esac
           cat build.log
-          grep -o 'native-static-libs: .*' build.log | head -1 | sed 's/^native-static-libs: //' > native-static-libs.txt
+          grep -o 'native-static-libs: .*' build.log | head -1 \
+            | sed -e 's/^native-static-libs: //' -e 's/\x1b\[[0-9;]*m//g' -e 's/[[:space:]]*$//' > native-static-libs.txt
           test -s native-static-libs.txt
+          cat -v native-static-libs.txt
       - name: Package
         run: |
           out="dist/vow-platform-$TARGET"
@@ -120,6 +127,8 @@ jobs:
           cp include/vow_platform.h "$out/include/"
           cp native-static-libs.txt "$out/"
           ls -la "$out"
+      - name: Header, link and run check
+        run: tests/c/link-smoke.sh "dist/vow-platform-$TARGET" "$TARGET"
       - uses: actions/upload-artifact@v4
         with:
           name: vow-platform-${{ matrix.target }}

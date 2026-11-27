@@ -7,10 +7,20 @@
 //! the first event. `vow_poller_notify` wakes a thread blocked in
 //! `vow_poller_wait` from any thread, which is how cancellation and newly
 //! runnable tasks interrupt an idle worker.
+//!
+//! Events the OS reports beyond the caller's `cap` are kept in the poller and
+//! returned by the next `vow_poller_wait` without blocking, so a one-shot
+//! readiness is never lost. An event can therefore arrive for a socket that
+//! was deleted after the OS reported it; the scheduler ignores keys it no
+//! longer knows.
+//!
+//! A poller is shared between threads: every function borrows it shared, and
+//! the event buffers sit behind a mutex.
 
-use crate::buf::{free_handle, handle, into_handle, put, tri, tri_io};
-use crate::error::{io_status, VowStatus, VOW_OK};
+use crate::buf::{free_handle, into_handle, need, put, shared, tri, tri_io};
+use crate::error::{io_status, status, VowStatus, VOW_E_INVALID_INPUT, VOW_OK};
 use polling::{Event, Events, Poller};
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -28,7 +38,13 @@ pub struct VowPollEvent {
 
 pub struct VowPoller {
     poller: Poller,
-    events: Mutex<Events>,
+    state: Mutex<WaitState>,
+}
+
+struct WaitState {
+    events: Events,
+    /// Reported by the OS but not yet handed to a caller.
+    pending: VecDeque<VowPollEvent>,
 }
 
 fn event(key: u64, interest: u32) -> Event {
@@ -46,12 +62,16 @@ fn event(key: u64, interest: u32) -> Event {
 
 #[no_mangle]
 pub unsafe extern "C" fn vow_poller_new(out: *mut *mut VowPoller) -> VowStatus {
+    tri!(need(out));
     let poller = tri_io!(Poller::new());
     put(
         out,
         into_handle(VowPoller {
             poller,
-            events: Mutex::new(Events::new()),
+            state: Mutex::new(WaitState {
+                events: Events::new(),
+                pending: VecDeque::new(),
+            }),
         }),
     );
     VOW_OK
@@ -66,7 +86,7 @@ pub unsafe extern "C" fn vow_poller_add(
     key: u64,
     interest: u32,
 ) -> VowStatus {
-    let p = tri!(handle(p));
+    let p = tri!(shared(p));
     io_status(p.poller.add(raw_source(raw), event(key, interest)))
 }
 
@@ -78,19 +98,20 @@ pub unsafe extern "C" fn vow_poller_modify(
     key: u64,
     interest: u32,
 ) -> VowStatus {
-    let p = tri!(handle(p));
+    let p = tri!(shared(p));
     io_status(p.poller.modify(borrowed(raw), event(key, interest)))
 }
 
 #[no_mangle]
 pub unsafe extern "C" fn vow_poller_delete(p: *mut VowPoller, raw: u64) -> VowStatus {
-    let p = tri!(handle(p));
+    let p = tri!(shared(p));
     io_status(p.poller.delete(borrowed(raw)))
 }
 
 /// Waits for events, up to `timeout_ms` (`< 0` waits until an event or a
-/// notify). Writes up to `cap` events to `out` and their count to `*n`. A
-/// wake from `vow_poller_notify` returns with `*n == 0`.
+/// notify). Writes up to `cap` (at least 1) events to `out` and their count
+/// to `*n`. Events left over from an earlier wait are returned first, without
+/// blocking. A wake from `vow_poller_notify` returns with `*n == 0`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_poller_wait(
     p: *mut VowPoller,
@@ -99,24 +120,30 @@ pub unsafe extern "C" fn vow_poller_wait(
     cap: usize,
     n: *mut usize,
 ) -> VowStatus {
-    let p = tri!(handle(p));
-    let mut events = match p.events.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    events.clear();
-    let t = (timeout_ms >= 0).then(|| Duration::from_millis(timeout_ms as u64));
-    tri_io!(p.poller.wait(&mut events, t));
-    let mut count = 0;
-    for ev in events.iter() {
-        if count == cap {
-            break;
-        }
-        out.add(count).write(VowPollEvent {
+    tri!(need(n));
+    tri!(need(out));
+    if cap == 0 {
+        return status(VOW_E_INVALID_INPUT);
+    }
+    let p = tri!(shared(p));
+    let mut st = p.state.lock().unwrap_or_else(|e| e.into_inner());
+    if st.pending.is_empty() {
+        let WaitState { events, pending } = &mut *st;
+        events.clear();
+        let t = (timeout_ms >= 0).then(|| Duration::from_millis(timeout_ms as u64));
+        tri_io!(p.poller.wait(events, t));
+        pending.extend(events.iter().map(|ev| VowPollEvent {
             key: ev.key as u64,
             readable: ev.readable as u8,
             writable: ev.writable as u8,
-        });
+        }));
+    }
+    let mut count = 0;
+    while count < cap {
+        let Some(ev) = st.pending.pop_front() else {
+            break;
+        };
+        out.add(count).write(ev);
         count += 1;
     }
     put(n, count);
@@ -126,7 +153,7 @@ pub unsafe extern "C" fn vow_poller_wait(
 /// Wakes one thread blocked in `vow_poller_wait`. Safe from any thread.
 #[no_mangle]
 pub unsafe extern "C" fn vow_poller_notify(p: *mut VowPoller) -> VowStatus {
-    let p = tri!(handle(p));
+    let p = tri!(shared(p));
     io_status(p.poller.notify())
 }
 

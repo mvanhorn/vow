@@ -72,23 +72,47 @@ pub unsafe extern "C" fn vow_buf_free(buf: VowBuf) {
     drop(buf.into_vec());
 }
 
-pub(crate) unsafe fn bytes<'a>(p: *const u8, len: usize) -> &'a [u8] {
+/// Borrows `(p, len)` as bytes. Every pointer-and-length pair that crosses
+/// the ABI goes through here (or [`slice_mut`]): a null pointer with a
+/// nonzero length, or a length above `isize::MAX`, is `VOW_E_INVALID_INPUT`.
+pub(crate) unsafe fn slice<'a>(p: *const u8, len: usize) -> Result<&'a [u8], VowStatus> {
     if len == 0 {
-        &[]
-    } else {
-        std::slice::from_raw_parts(p, len)
+        return Ok(&[]);
     }
+    if p.is_null() || len > isize::MAX as usize {
+        return Err(status(VOW_E_INVALID_INPUT));
+    }
+    Ok(std::slice::from_raw_parts(p, len))
+}
+
+/// Mutable counterpart of [`slice`], for destination buffers.
+pub(crate) unsafe fn slice_mut<'a>(p: *mut u8, len: usize) -> Result<&'a mut [u8], VowStatus> {
+    if len == 0 {
+        return Ok(&mut []);
+    }
+    if p.is_null() || len > isize::MAX as usize {
+        return Err(status(VOW_E_INVALID_INPUT));
+    }
+    Ok(std::slice::from_raw_parts_mut(p, len))
 }
 
 /// Borrows `(p, len)` as UTF-8, or returns `VOW_E_INVALID_INPUT`.
 pub(crate) unsafe fn utf8<'a>(p: *const u8, len: usize) -> Result<&'a str, VowStatus> {
-    if len != 0 && p.is_null() {
-        return Err(status(VOW_E_INVALID_INPUT));
-    }
-    std::str::from_utf8(bytes(p, len)).map_err(|_| status(VOW_E_INVALID_INPUT))
+    std::str::from_utf8(slice(p, len)?).map_err(|_| status(VOW_E_INVALID_INPUT))
 }
 
-/// Writes `v` into `*out` if `out` is not null.
+/// Checks a required out pointer before any resource is acquired, so a null
+/// output never leaks a handle or buffer.
+pub(crate) fn need<T>(out: *mut T) -> Result<(), VowStatus> {
+    if out.is_null() {
+        Err(status(VOW_E_INVALID_INPUT))
+    } else {
+        Ok(())
+    }
+}
+
+/// Writes `v` into `*out` if `out` is not null. For required outputs, check
+/// with [`need`] first.
 pub(crate) unsafe fn put<T>(out: *mut T, v: T) {
     if !out.is_null() {
         out.write(v);
@@ -122,9 +146,16 @@ pub(crate) fn into_handle<T>(v: T) -> *mut T {
     Box::into_raw(Box::new(v))
 }
 
-/// Borrows a handle, or returns `VOW_E_INVALID_INPUT` for null.
+/// Borrows a handle that only its owner uses (one task at a time), or
+/// returns `VOW_E_INVALID_INPUT` for null.
 pub(crate) unsafe fn handle<'a, T>(h: *mut T) -> Result<&'a mut T, VowStatus> {
     h.as_mut().ok_or_else(|| status(VOW_E_INVALID_INPUT))
+}
+
+/// Borrows a handle shared between threads (poller, parker, sockets). These
+/// types synchronize internally, so only a shared reference is ever made.
+pub(crate) unsafe fn shared<'a, T>(h: *const T) -> Result<&'a T, VowStatus> {
+    h.as_ref().ok_or_else(|| status(VOW_E_INVALID_INPUT))
 }
 
 /// Drops a handle created by [`into_handle`]. Null is a no-op.

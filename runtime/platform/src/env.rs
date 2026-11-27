@@ -1,7 +1,7 @@
 //! Environment variables, arguments and the working directory (`env`
 //! effect, spec 15).
 
-use crate::buf::{put, tri, tri_io, utf8, VowBuf};
+use crate::buf::{need, put, tri, tri_io, utf8, VowBuf};
 use crate::error::{status, VowStatus, VOW_E_INVALID_INPUT, VOW_E_NOT_FOUND, VOW_OK};
 use std::sync::Mutex;
 
@@ -17,6 +17,7 @@ fn valid_name(n: &str) -> bool {
 /// values that are not UTF-8 are `VOW_E_INVALID_INPUT`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_env_get(name: *const u8, len: usize, out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let name = tri!(utf8(name, len));
     if !valid_name(name) {
         return status(VOW_E_INVALID_INPUT);
@@ -71,6 +72,7 @@ pub unsafe extern "C" fn vow_env_remove(name: *const u8, len: usize) -> VowStatu
 /// sorted by bytes. Entries that are not UTF-8 are skipped.
 #[no_mangle]
 pub unsafe extern "C" fn vow_env_vars(out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut vars: Vec<(String, String)> = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
@@ -91,6 +93,7 @@ pub unsafe extern "C" fn vow_env_vars(out: *mut VowBuf) -> VowStatus {
 /// byte. Arguments that are not UTF-8 are converted lossily.
 #[no_mangle]
 pub unsafe extern "C" fn vow_env_args(out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let mut flat = Vec::new();
     for a in std::env::args_os() {
         flat.extend_from_slice(a.to_string_lossy().as_bytes());
@@ -102,6 +105,7 @@ pub unsafe extern "C" fn vow_env_args(out: *mut VowBuf) -> VowStatus {
 
 #[no_mangle]
 pub unsafe extern "C" fn vow_env_cwd(out: *mut VowBuf) -> VowStatus {
+    tri!(need(out));
     let d = tri_io!(std::env::current_dir());
     put(
         out,

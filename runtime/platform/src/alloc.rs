@@ -38,7 +38,10 @@ pub(crate) fn vow_panic(msg: &str) -> ! {
 /// Raises a Vow panic with `msg` from compiled code or the standard library.
 #[no_mangle]
 pub unsafe extern "C" fn vow_rt_panic(msg: *const u8, len: usize) -> ! {
-    let m = String::from_utf8_lossy(crate::buf::bytes(msg, len)).into_owned();
+    let m = match crate::buf::slice(msg, len) {
+        Ok(b) => String::from_utf8_lossy(b).into_owned(),
+        Err(_) => "invalid panic message".to_owned(),
+    };
     vow_panic(&m)
 }
 

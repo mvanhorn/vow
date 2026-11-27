@@ -437,3 +437,47 @@ fn shared_count_matches_sum_of_local_counts_at_barrier() {
     set_rc(shared.0, -1);
     unsafe { vow_rt_drop(shared.0) };
 }
+
+// Review finding 9: the dying cell's count is 0 while it finalizes, and a
+// child finalizes (and frees) while its parent's memory is still allocated.
+static SEEN_RC: AtomicI32 = AtomicI32::new(-99);
+static SEEN_LIVE: AtomicUsize = AtomicUsize::new(0);
+extern "C" fn record_finalize(p: *mut c_void) {
+    let cell = unsafe { p.cast::<u8>().sub(16) }.cast::<VowCell>();
+    SEEN_RC.store(rc(cell), Ordering::SeqCst);
+    SEEN_LIVE.store(unsafe { vow_rt_live_cells() } as usize, Ordering::SeqCst);
+}
+static RECORD: VowCellType = VowCellType {
+    children: None,
+    finalize: Some(record_finalize),
+};
+
+#[test]
+fn finalizer_sees_zero_count() {
+    let _g = serial();
+    let c = unsafe { vow_rt_alloc(&RECORD, 8) };
+    unsafe { vow_rt_drop(c) };
+    assert_eq!(SEEN_RC.load(Ordering::SeqCst), 0);
+    // Shared release reaches zero the same way.
+    let c = unsafe { vow_rt_alloc(&RECORD, 8) };
+    unsafe { vow_rt_mark_shared(c) };
+    SEEN_RC.store(-99, Ordering::SeqCst);
+    unsafe { vow_rt_drop(c) };
+    assert_eq!(SEEN_RC.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn children_finalize_before_parent_memory_is_freed() {
+    let _g = serial();
+    let base = unsafe { vow_rt_live_cells() } as usize;
+    let child = unsafe { vow_rt_alloc(&RECORD, 8) };
+    let parent = node(child, std::ptr::null_mut());
+    SEEN_LIVE.store(0, Ordering::SeqCst);
+    unsafe { vow_rt_drop(parent) };
+    assert_eq!(
+        SEEN_LIVE.load(Ordering::SeqCst),
+        base + 2,
+        "parent and child both still allocated while the child finalizes"
+    );
+    assert_eq!(unsafe { vow_rt_live_cells() } as usize, base);
+}

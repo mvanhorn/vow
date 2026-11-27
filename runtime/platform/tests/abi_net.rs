@@ -309,3 +309,206 @@ fn udp_round_trip() {
         vow_udp_close(b);
     }
 }
+
+extern "C" {
+    fn vow_tcp_connect_start(a: *const VowSockAddr, out: *mut *mut VowTcpStream) -> i32;
+    fn vow_tcp_connect_finish(s: *mut VowTcpStream) -> i32;
+}
+
+/// Drives a non-blocking connect to completion through the poller.
+unsafe fn finish_connect(p: *mut VowPoller, s: *mut VowTcpStream) -> i32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut evs = [VowPollEvent::default(); 4];
+    loop {
+        let st = vow_tcp_connect_finish(s);
+        if st != WOULD_BLOCK || std::time::Instant::now() > deadline {
+            let _ = vow_poller_delete(p, vow_tcp_raw(s));
+            return st;
+        }
+        if vow_poller_modify(p, vow_tcp_raw(s), 9, 2) != OK {
+            assert_eq!(vow_poller_add(p, vow_tcp_raw(s), 9, 2), OK);
+        }
+        let mut n = 0;
+        assert_eq!(vow_poller_wait(p, 1000, evs.as_mut_ptr(), 4, &mut n), OK);
+    }
+}
+
+// Review finding 6: connect does not block the calling worker.
+#[test]
+fn nonblocking_connect_completes_through_the_poller() {
+    let (l, a) = listen_local();
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        assert_eq!(vow_poller_new(&mut p), OK);
+        let mut c = std::ptr::null_mut();
+        assert_eq!(vow_tcp_connect_start(&a, &mut c), OK);
+        assert_eq!(finish_connect(p, c), OK);
+        let mut s = std::ptr::null_mut();
+        assert_eq!(vow_tcp_accept(l, &mut s, std::ptr::null_mut()), OK);
+        let mut w = 0;
+        let st = vow_tcp_write(c, b"x".as_ptr(), 1, &mut w);
+        assert!(st == OK && w == 1, "socket is connected: {st}");
+        let mut buf = [0u8; 4];
+        let mut n = 0;
+        assert_eq!(vow_tcp_read(s, buf.as_mut_ptr(), 4, &mut n), OK);
+        assert_eq!(&buf[..n], b"x");
+        vow_tcp_close(s);
+        vow_tcp_close(c);
+        vow_tcp_listener_close(l);
+
+        // A port bound but never listened on refuses connections, and
+        // nothing else can take it while it stays bound.
+        let hold =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        hold.bind(
+            &"127.0.0.1:0"
+                .parse::<std::net::SocketAddr>()
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+        let port = hold.local_addr().unwrap().as_socket().unwrap().port();
+        let a = addr(&format!("127.0.0.1:{port}"));
+        let mut c = std::ptr::null_mut();
+        let st = vow_tcp_connect_start(&a, &mut c);
+        if st == OK {
+            let st = finish_connect(p, c);
+            assert!(st == CONNECTION_REFUSED || st == TIMED_OUT, "got {st}");
+            vow_tcp_close(c);
+        } else {
+            assert_eq!(st, CONNECTION_REFUSED);
+        }
+        drop(hold);
+        vow_poller_free(p);
+    }
+}
+
+// Review finding 4: readiness beyond `cap` is kept for the next wait, so a
+// one-shot registration is never lost.
+#[test]
+fn poller_keeps_events_beyond_cap() {
+    let (l, a) = listen_local();
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        assert_eq!(vow_poller_new(&mut p), OK);
+        let mut pairs = Vec::new();
+        for key in [11u64, 12] {
+            let mut c = std::ptr::null_mut();
+            assert_eq!(vow_tcp_connect(&a, 5000, &mut c), OK);
+            let mut s = std::ptr::null_mut();
+            assert_eq!(vow_tcp_accept(l, &mut s, std::ptr::null_mut()), OK);
+            let mut w = 0;
+            assert_eq!(vow_tcp_write(c, b"r".as_ptr(), 1, &mut w), OK);
+            pairs.push((c, s, key));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        for &(_, s, key) in &pairs {
+            assert_eq!(vow_poller_add(p, vow_tcp_raw(s), key, 1), OK);
+        }
+        let mut seen = Vec::new();
+        let mut ev = [VowPollEvent::default(); 1];
+        for _ in 0..2 {
+            let mut n = 0;
+            assert_eq!(vow_poller_wait(p, 2000, ev.as_mut_ptr(), 1, &mut n), OK);
+            assert_eq!(n, 1, "second socket's readiness was dropped");
+            seen.push(ev[0].key);
+        }
+        seen.sort();
+        assert_eq!(seen, vec![11, 12]);
+        let mut n = 0;
+        assert_eq!(
+            vow_poller_wait(p, 0, ev.as_mut_ptr(), 0, &mut n),
+            INVALID_INPUT
+        );
+        for (c, s, _) in pairs {
+            vow_tcp_close(c);
+            vow_tcp_close(s);
+        }
+        vow_tcp_listener_close(l);
+        vow_poller_free(p);
+    }
+}
+
+// Review finding 2: one poller used from several threads at once.
+#[test]
+fn poller_is_safe_to_share_between_threads() {
+    unsafe {
+        let mut p = std::ptr::null_mut();
+        assert_eq!(vow_poller_new(&mut p), OK);
+        #[derive(Clone, Copy)]
+        struct P(*mut VowPoller);
+        unsafe impl Send for P {}
+        let pp = P(p);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let waiters: Vec<_> = (0..4)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    let pp = pp;
+                    let mut evs = [VowPollEvent::default(); 4];
+                    while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        let mut n = 0;
+                        assert_eq!(vow_poller_wait(pp.0, 10, evs.as_mut_ptr(), 4, &mut n), OK);
+                    }
+                })
+            })
+            .collect();
+        for _ in 0..200 {
+            assert_eq!(vow_poller_notify(p), OK);
+        }
+        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        for _ in 0..4 {
+            assert_eq!(vow_poller_notify(p), OK);
+        }
+        for w in waiters {
+            w.join().unwrap();
+        }
+        vow_poller_free(p);
+    }
+}
+
+// Review finding 7: a null required output is rejected before a socket is
+// opened, and a bad (pointer, length) pair is invalid input.
+#[test]
+fn null_outputs_and_bad_slices_are_invalid_input() {
+    unsafe {
+        let a = addr("127.0.0.1:0");
+        assert_eq!(vow_tcp_listen(&a, std::ptr::null_mut()), INVALID_INPUT);
+        assert_eq!(vow_udp_bind(&a, std::ptr::null_mut()), INVALID_INPUT);
+        assert_eq!(
+            vow_tcp_connect_start(&a, std::ptr::null_mut()),
+            INVALID_INPUT
+        );
+        let mut p = std::ptr::null_mut();
+        assert_eq!(vow_poller_new(std::ptr::null_mut()), INVALID_INPUT);
+        assert_eq!(vow_poller_new(&mut p), OK);
+        let mut n = 0;
+        assert_eq!(
+            vow_poller_wait(p, 0, std::ptr::null_mut(), 4, &mut n),
+            INVALID_INPUT
+        );
+        vow_poller_free(p);
+        let mut out = VowSockAddr::default();
+        assert_eq!(
+            vow_net_parse_addr(std::ptr::null(), 5, &mut out),
+            INVALID_INPUT
+        );
+        assert_eq!(
+            vow_net_parse_addr(b"x".as_ptr(), usize::MAX, &mut out),
+            INVALID_INPUT
+        );
+        let (l, la) = listen_local();
+        let mut c = std::ptr::null_mut();
+        assert_eq!(vow_tcp_connect(&la, 5000, &mut c), OK);
+        let mut w = 0;
+        assert_eq!(vow_tcp_write(c, std::ptr::null(), 3, &mut w), INVALID_INPUT);
+        assert_eq!(
+            vow_tcp_write(c, b"abc".as_ptr(), 3, std::ptr::null_mut()),
+            INVALID_INPUT
+        );
+        assert_eq!(vow_tcp_write(c, std::ptr::null(), 0, &mut w), OK);
+        assert_eq!(w, 0);
+        vow_tcp_close(c);
+        vow_tcp_listener_close(l);
+    }
+}
