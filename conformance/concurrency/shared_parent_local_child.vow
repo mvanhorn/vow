@@ -1,0 +1,35 @@
+// spec: 3.10, 3.12, 13.8
+// grid comes back from another task, so its cells are shared. Pushing a new
+// inner list stores a local cell into a shared parent; the store rule marks
+// it shared first, so the two tasks below that copy grid[2] concurrently
+// count it atomically.
+import task
+
+fn main() uses io, task {
+    let base = [[1], [2]]
+    var grid = task.scope(fn(s) {
+        let t = s.spawn(fn() => base)
+        t.join()
+    })
+    grid.push([3])
+    let counts = task.scope(fn(s) {
+        let a = s.spawn(fn() {
+            var keep: [[Int]] = []
+            for _ in 0..10000 {
+                keep.push(grid[2])
+            }
+            keep.len()
+        })
+        let b = s.spawn(fn() {
+            var keep: [[Int]] = []
+            for _ in 0..10000 {
+                keep.push(grid[2])
+            }
+            keep.len()
+        })
+        (a.join(), b.join())
+    })
+    print(counts)
+    grid[2].push(4)
+    print(grid)
+}

@@ -1,0 +1,21 @@
+// spec: 3.11, 15.2
+// Appends past capacity grow the storage and keep every element; a value
+// that shared the storage before the append is unchanged.
+fn main() uses io {
+    var xs: [Int] = []
+    for i in 0..10000 {
+        xs.push(i)
+    }
+    print(xs.len())
+    print(xs[9999])
+    var s = ""
+    let piece = "abcdefghij"
+    for _ in 0..1000 {
+        s += piece
+    }
+    print(s.len())
+    let before = xs
+    xs.push(-1)
+    print(before.len())
+    print(xs.len())
+}

@@ -112,7 +112,7 @@ When the program exits normally, every remaining handle is released. When it exi
 
 The reference implementation stores the contents of strings, lists, maps, sets and other collections, the captures of escaping closures, and the recursive fields of recursive enums in reference-counted heap cells, following Perceus and Lean 4. Everything else is stored inline (3.11). The compiler inserts reference count operations, infers when a parameter can be borrowed without counting, and reuses a cell in place when its count is one. A write to a shared cell copies it first (copy on write), so `a.push(4)` above copies `a`'s storage once and later pushes do not copy again.
 
-Reference counts are non-atomic while a value is reachable from one task. When a value is sent to another task without being copied, its cells are marked shared and use atomic counts from then on.
+Reference counts are non-atomic while a cell is reachable from one task. Before a value crosses to another task (13.8), its cells are marked shared and use atomic counts from then on, in every task, including the sender when it keeps using the value. A cell stored into a shared cell is marked shared before it is stored, so a shared cell never holds a local one. 3.12 gives the exact rules.
 
 These choices are invisible to programs except through time and memory use. A conforming implementation may use any strategy that preserves the semantics of this chapter.
 
@@ -121,14 +121,14 @@ These choices are invisible to programs except through time and memory use. A co
 Value semantics describe what a program means, not what it costs. A conforming implementation meets these bounds in release builds, so that idiomatic Vow pays nothing for value semantics that equivalent Rust code would not pay:
 
 - Integers, floats, `Bool`, `()`, and structs, tuples and enums built only from them are stored inline, in registers, on the stack or inside their container. Creating, copying, passing or returning them never allocates.
-- Assigning a value, passing it as an ordinary argument, returning it, storing it in a collection and capturing it in a closure never copy a string's or collection's contents, so their cost does not grow with its length. Inline aggregates are copied byte for byte, as in Rust. Contents are copied only by the first write to storage that another live value still shares (3.10).
+- Assigning a value, passing it as an ordinary argument, returning it, storing it in a collection and capturing it in a closure never copy a string's or collection's contents, so their cost does not grow with its length. Inline aggregates are copied byte for byte, as in Rust. Contents are copied only by the first write to storage that another live value still shares (3.10), by a capacity-growth copy (next item), and by slicing a list whose element type contains a handle (below).
 - An `inout` argument (3.4) and an `inout self` receiver are passed by address. Copy-in, copy-out never copies the value.
-- Writing through a place whose storage is not shared, such as `xs.push(x)`, `s += t`, `xs[i] = v` or `m[k] = v` on a value no other live value shares, updates the storage in place. Appends take amortized constant time.
-- Slicing a list or string (4.7) does not copy its elements. The slice shares the original's storage until one of them is written.
+- Writing through a place whose storage is not shared, such as `xs.push(x)`, `s += t`, `xs[i] = v` or `m[k] = v` on a value no other live value shares, updates the storage in place, with one exception: when an append or insert needs more room than the storage's capacity, the contents may move to a larger allocation (a capacity-growth copy). Capacity grows geometrically, by a factor of at least 1.5, so the cost of appends is amortized constant per element or byte appended: `xs.push(x)` and `m[k] = v` take amortized constant time, and `s += t` takes amortized time proportional to the length of `t`, never to the length of `s`.
+- Slicing a list or string (4.7) does not copy its elements. The slice shares the original's storage until one of them is written. The exception is a list whose element type contains a handle (3.7), directly or inside a struct, enum, tuple, collection or closure capture: slicing it copies the selected elements into new storage, which costs time proportional to the slice's length, so that the slice does not keep the excluded handles alive (3.9).
 - Iterator chains over built-in collections (7.9) and calls of generic functions (7.11) allocate and dispatch no more than the same loop written by hand for the concrete types: `collect` allocates only its result, and only a call through `any I` (7.10) dispatches at run time.
 - A closure passed as an argument that does not outlive the call does not allocate its captures, and a call of a closure whose body is known at compile time is a direct call.
 - A value sent to another task (13.8) or returned through `join` is moved, without copying, when the sender does not use it again.
-- Printing and interpolation (1.8.2, 2.17) write each value's printed form straight into the output or result string, with no intermediate string per value for built-in types, derived `Show` implementations, and implementations that define `write_to` (7.7); containers and derived implementations write their elements and fields through the elements' own `write_to`.
+- Printing and interpolation (1.8.2, 2.17) write a value's printed form straight into the output or result string, with no intermediate string, when every implementation of `Show` on the formatting path writes through `write_to`: built-in types, derived implementations and implementations that define `write_to` (7.7) do. Containers and derived implementations write their elements and fields through the elements' own `write_to`, so the guarantee holds for a value exactly when it holds for each of its parts. An implementation that defines only `show` produces its text through the default `write_to`, which allocates that part's string; a derived `Show` with a field of such a type allocates for that field and for nothing else.
 - Effect operations in a program that installs only default handlers are direct calls (8.9).
 
 Run-time checks the specification requires (integer overflow 4.4, bounds 4.7, contracts 9) remain, but a check the compiler proves can never fail may be removed, since removing it is unobservable.
@@ -138,27 +138,61 @@ Note: these bounds are what the release-runtime benchmarks hold Vow to against R
 
 ## 3.12 Reference-count cell layout
 
-This section fixes the binary layout and runtime interface of the reference implementation's heap cells (3.10), so that generated code and the runtime platform layer can be built separately. Programs cannot observe it, and another conforming implementation may choose differently. All supported targets are 64-bit.
+This section fixes the binary layout and runtime interface of the reference implementation's heap cells (3.10), so that generated code and the runtime platform layer can be built separately. Programs cannot observe it, and another conforming implementation may choose differently. All supported targets are 64-bit. The design follows Lean 4's `lean.h`.
 
 A cell is a 16-byte header followed by its payload. A pointer to a cell points at the header; the payload starts 16 bytes after it and is 16-byte aligned.
 
 | Offset | Size | Field | Meaning |
 | --- | --- | --- | --- |
 | 0 | 4 | `rc` | signed 32-bit reference count, described below |
-| 4 | 4 | `size` | payload size in bytes, used to free the cell |
+| 4 | 4 | `reserved` | zero; generated code neither reads nor writes it |
 | 8 | 8 | `type` | pointer to the cell's type descriptor |
+
+The header does not record the payload size. The runtime's allocator records each allocation's size itself, so a payload may be any size up to the allocator's limit, including more than 4 GiB.
+
+### Count states
 
 The sign of `rc` carries the shared flag, so no separate flag word exists:
 
-- `rc > 0`: the cell is local. Only the task that owns it can reach it, and counts change with ordinary loads and stores. The count is `rc`.
-- `rc < 0`: the cell is shared (3.10, 13.8). Counts change with atomic operations, and the count is `-rc`.
-- `rc == 0`: the cell is immortal. Counting operations do nothing, it is never freed, and it is never unique. Cells in static data, such as string literals, are immortal.
+- `rc > 0`: the cell is local. Only the task that owns it can reach it. The count is `rc`.
+- `rc < 0`: the cell is shared (3.10, 13.8). Any task may hold references to it. The count is `-rc`.
+- `rc == 0`: the cell is immortal. Counting operations do nothing, it is never freed, and it is never unique. Only cells in static data, such as string literals, are immortal, and an immortal cell holds only immortal cells. No count operation ever makes a cell immortal.
 
-A cell becomes shared only by `vow_rt_mark_shared` and never becomes local again.
+A cell becomes shared only by `vow_rt_mark_shared` and never becomes local again, even when its count returns to one.
 
-Overflow: when an increment would take the count past 2,147,483,647, the cell becomes immortal (`rc = 0`) instead. It is then never freed, so the result is a leak, never a use after free.
+Invariant: every cell held in the payload of a shared cell is shared or immortal, and every cell held in the payload of an immortal cell is immortal. Generated code and the runtime keep it with the store rule below.
 
-Memory ordering for shared cells: an increment is a relaxed atomic add, and a decrement is a release atomic subtract. The decrement that reaches zero is followed by an acquire fence before the cell is dropped. The uniqueness test is an acquire load.
+### Count transitions
+
+Each operation below acts on one reference that the caller owns, except where it says otherwise. "Away from zero" and "toward zero" describe the change to `rc` itself.
+
+| Operation | Local (`rc > 0`) | Shared (`rc < 0`) | Immortal |
+| --- | --- | --- | --- |
+| dup | plain store of `rc + 1`; traps when `rc == 2147483647` | checked compare-and-swap loop from `rc` to `rc - 1`, away from zero; traps when `rc == -2147483647` | nothing |
+| drop | plain store of `rc - 1`; at zero the cell is released | atomic add of `+1`, toward zero, with release ordering; when the old value was `-1` the cell is released after an acquire fence | nothing |
+| is unique | `rc == 1` | acquire load, `rc == -1` | false |
+
+A trap is a panic with the message `reference count overflow` (10.4). The count never wraps and never saturates, so overflow can neither free a live cell nor leak one, and it never stops a cell's descendants from being marked shared or its handles from being finalized (3.9). The shared increment uses compare-and-swap rather than an unchecked atomic add because an unchecked add could carry the count past the limit between the check and the update, when two tasks increment at once. The compare-and-swap may use relaxed ordering, since a task can only duplicate a reference it already holds.
+
+Releasing a cell calls the type's `finalize`, then drops every child the type's `children` reports, then frees the cell. When the shared count reaches zero, no other task holds a reference, so the cell is released without further synchronization.
+
+Probes: every read of `rc` that decides between the local, shared and immortal paths is a relaxed atomic load, because a cell that has been marked shared may be updated by another task at the same moment. Once the probe reads `rc > 0`, the plain local updates in the table are safe, because only the current task can reach a local cell. Generated code may make the probe itself a plain load only for a cell the compiler proves is confined to the current task, such as a cell it allocated and has not yet stored, sent or passed to unknown code. On the supported targets a relaxed atomic load compiles to an ordinary load, so the probe costs nothing on the local path.
+
+Uniqueness: `is unique` answers only for a reference the caller owns and has counted. A borrowed reference (3.10) is not counted, so the count can be one while the borrowed value's owner still uses it; generated code that holds only a borrowed reference duplicates it, or copies the payload, before testing uniqueness for an in-place write or reuse. When the caller owns the only reference to a shared cell, no other task can gain one, so the in-place write that follows needs no further synchronization.
+
+### Store rule
+
+Before generated code stores a cell pointer into the payload of a shared cell, which it may write only while it owns the only reference, it calls `vow_rt_mark_shared` on the cell being stored. This includes reusing a unique shared cell in place (reset and reuse) and every write a copy-on-write path makes into a shared cell it owns. A store into a local cell needs no marking.
+
+Without this rule, a task could store a local child into a unique shared parent, send the parent again, and have `vow_rt_mark_shared` skip the already shared parent, leaving the local child reachable from two tasks with non-atomic counts.
+
+### Crossing tasks
+
+Before a value crosses to another task (13.8), the sending task calls `vow_rt_mark_shared` on every cell the value holds. It does so whether the value is moved or copied: when the sender keeps using the value, it duplicates the references it sends, and its own remaining references then take the shared path. Marking happens while every cell being marked is local, so only the sending task can reach it.
+
+The transfer itself publishes with release ordering and receives with acquire ordering: a channel send, the start of a spawned task with its captures, and a task's result returned through `join` each happen before the receiving task's first access to the value. So every store `vow_rt_mark_shared` makes, and every payload store before it, is visible to the receiver before it reads any count.
+
+### Type descriptor
 
 The type descriptor gives the runtime what it needs to release or share a cell without knowing its Vow type:
 
@@ -174,27 +208,41 @@ typedef struct VowCellType {
 } VowCellType;
 ```
 
-The runtime platform layer exports these functions with the C calling convention of each target:
+### Runtime interface
+
+The runtime platform layer exports these functions with the C calling convention of each target. Sizes are `uint64_t`, which is the size of a pointer on every supported target, including Windows. Predicates return `uint32_t` holding exactly 0 or 1, never C `bool`, because targets lower a `bool` return differently (Apple arm64 zero-extends an `i1` result and Linux arm64 does not), and generated code from both backends must read the same value.
 
 ```c
 /* A new local cell with rc = 1 and an uninitialized payload of `size` bytes.
-   Never returns NULL: running out of memory panics with `out of memory` (10.4). */
-VowCell *vow_rt_alloc(const VowCellType *type, uint32_t size);
+   Never returns NULL: a size the allocator cannot satisfy panics with
+   `out of memory` (10.4). */
+VowCell *vow_rt_alloc(const VowCellType *type, uint64_t size);
 
-/* Adds one to the count. */
+/* dup in the transition table: adds one to the count of a local or shared
+   cell. Panics with `reference count overflow` instead of exceeding
+   2,147,483,647. */
 void vow_rt_dup(VowCell *cell);
 
-/* Subtracts one from the count. At zero it calls finalize, drops every child
-   reported by children, and frees the cell. */
+/* drop in the transition table: subtracts one from the count. At zero it
+   calls finalize, drops every child reported by children, and frees the
+   cell. */
 void vow_rt_drop(VowCell *cell);
 
-/* True when the count is exactly one, so the caller may write the payload or
-   reuse the cell in place. False for immortal cells. */
-bool vow_rt_is_unique(const VowCell *cell);
+/* 1 when the count is exactly one, so the caller may write the payload or
+   reuse the cell in place; 0 otherwise, and 0 for immortal cells. The
+   caller must own a counted reference to the cell. */
+uint32_t vow_rt_is_unique(const VowCell *cell);
 
-/* Marks the cell and every cell reachable from it shared. Called on a value
-   before it crosses to another task, while the sending task is its only owner.
-   Cells already shared or immortal, and everything below them, are skipped. */
+/* 1 when the cell is shared (rc < 0), 0 otherwise. A relaxed atomic probe;
+   generated code calls it, or inlines it, before a store into a payload to
+   apply the store rule. */
+uint32_t vow_rt_is_shared(const VowCell *cell);
+
+/* Marks the cell and every local cell reachable from it shared, by negating
+   each local rc. Called by the only task that can reach those cells: on a
+   value before it crosses to another task, and on a cell before it is stored
+   into a shared cell. Cells already shared or immortal are skipped with
+   everything below them, which the invariant makes safe. */
 void vow_rt_mark_shared(VowCell *cell);
 
 /* Frees a cell's memory without touching its count, payload or children.
@@ -202,4 +250,4 @@ void vow_rt_mark_shared(VowCell *cell);
 void vow_rt_free(VowCell *cell);
 ```
 
-Generated code may inline the local and immortal cases of `dup`, `drop` and `is_unique` and call the runtime only for shared cells and for frees. Both paths must behave as described here.
+Generated code may inline the local and immortal cases of `dup`, `drop`, `is_unique` and `is_shared`, with the probes described above, and call the runtime only for shared cells and for frees. Both paths must behave as described here.

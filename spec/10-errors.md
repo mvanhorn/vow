@@ -57,6 +57,7 @@ A panic stops the program because something that must not happen happened. These
 | deadlock | `deadlock: every task is blocked` (13.10) |
 | stack exhaustion | `stack overflow` |
 | memory exhaustion | `out of memory` |
+| more copies of one value than the implementation can count | `reference count overflow` (3.12) |
 
 Panics cannot be caught. The test runner contains each test's panics so that one failing test does not stop the others (14.3), and a task scope propagates a child's panic to its parent (13.7).
 

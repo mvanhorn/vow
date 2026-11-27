@@ -109,7 +109,7 @@ An implementation must define every associated type (E0234). Associated types ar
 
 `Send` cannot be implemented by hand (E0232); the compiler derives it.
 
-An implementation of `Show` defines `show`, `write_to`, or both, and defining neither is rejected (E0217). When both are defined they must produce the same text; the printed form (2.17) used by `print`, interpolation, `to_str()`, `assert_eq` and `vow test` is that text. Printing and interpolation call `write_to`, so an implementation that defines only `write_to` and builds its text with `out.push(field)` and `out.push_str(text)` prints without allocating an intermediate string (3.11). The built-in and derived implementations define both.
+An implementation of `Show` defines `show`, `write_to`, or both, and defining neither is rejected (E0217). When both are defined they must produce the same text; the printed form (2.17) used by `print`, interpolation, `to_str()`, `assert_eq` and `vow test` is that text. Printing and interpolation call `write_to`, so an implementation that defines only `write_to` and builds its text with `out.push(field)` and `out.push_str(text)` prints without allocating an intermediate string, provided every field it pushes prints the same way (3.11). The built-in and derived implementations define both.
 
 `write_to` writes a value's printed form as it appears inside another value, so a `Str` field written with `out.push(field)` is quoted (2.17). The raw form of a top-level `Str` in `print` and interpolation is applied by those callers, not by `write_to`.
 

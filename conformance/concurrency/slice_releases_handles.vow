@@ -1,0 +1,20 @@
+// spec: 3.9, 3.11, 4.7, 13.4
+// A slice of a list of handles holds only the selected handles. If the slice
+// kept the whole backing list, tx2 would stay alive and rx2.recv() would
+// block forever.
+import task
+
+fn first_only() -> ([Sender[Int]], Receiver[Int], Receiver[Int]) uses task {
+    let (tx1, rx1) = task.channel[Int](1)
+    let (tx2, rx2) = task.channel[Int](1)
+    let both = [tx1, tx2]
+    (both[0..1], rx1, rx2)
+}
+
+fn main() uses io, task {
+    let (kept, rx1, rx2) = first_only()
+    print(kept.len())
+    kept[0].send(7)
+    print(rx1.try_recv())
+    print(rx2.recv())
+}

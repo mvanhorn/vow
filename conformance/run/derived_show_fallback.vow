@@ -1,0 +1,26 @@
+// spec: 3.11, 7.7, 2.17
+// A derived Show whose field type defines only show prints that field
+// through the default write_to; the text is the same as on every other path.
+struct Tag {
+    text: Str,
+}
+
+impl Show for Tag {
+    fn show(self) -> Str {
+        "#{self.text}"
+    }
+}
+
+struct Post {
+    title: Str,
+    tag: Tag,
+    n: Int,
+}
+
+fn main() uses io {
+    let p = Post { title: "hi", tag: Tag { text: "vow" }, n: 2 }
+    print(p)
+    print("post {p}")
+    print([p.tag, p.tag])
+    print(p.to_str())
+}
