@@ -174,7 +174,7 @@ Each operation below acts on one reference that the caller owns, except where it
 
 A trap is a panic with the message `reference count overflow` (10.4). The count never wraps and never saturates, so overflow can neither free a live cell nor leak one, and it never stops a cell's descendants from being marked shared or its handles from being finalized (3.9). The shared increment uses compare-and-swap rather than an unchecked atomic add because an unchecked add could carry the count past the limit between the check and the update, when two tasks increment at once. The compare-and-swap may use relaxed ordering, since a task can only duplicate a reference it already holds.
 
-Releasing a cell calls the type's `finalize`, then drops every child the type's `children` reports, then frees the cell. When the shared count reaches zero, no other task holds a reference, so the cell is released without further synchronization.
+Releasing a cell calls the type's `finalize`, then drops every child the type's `children` reports, then frees the cell. The runtime asks `children` for the children before it calls `finalize`, because a finalizer may free memory the children are read from (a list's element buffer), but it drops them only after `finalize` returns. When the shared count reaches zero, no other task holds a reference, so the cell is released without further synchronization.
 
 Probes: every read of `rc` that decides between the local, shared and immortal paths is a relaxed atomic load, because a cell that has been marked shared may be updated by another task at the same moment. Once the probe reads `rc > 0`, the plain local updates in the table are safe, because only the current task can reach a local cell. Generated code may make the probe itself a plain load only for a cell the compiler proves is confined to the current task, such as a cell it allocated and has not yet stored, sent or passed to unknown code. On the supported targets a relaxed atomic load compiles to an ordinary load, so the probe costs nothing on the local path.
 
@@ -225,7 +225,8 @@ void vow_rt_dup(VowCell *cell);
 
 /* drop in the transition table: subtracts one from the count. At zero it
    calls finalize, drops every child reported by children, and frees the
-   cell. */
+   cell. children is called before finalize; the children it reports are
+   dropped after. */
 void vow_rt_drop(VowCell *cell);
 
 /* 1 when the count is exactly one, so the caller may write the payload or
