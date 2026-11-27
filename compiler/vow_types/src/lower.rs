@@ -498,13 +498,15 @@ impl<'a> Lower<'a> {
             if segs.len() == 1 {
                 return Some(Resolved::Ty(st));
             }
-            return Some(self.assoc_of(st, &segs[1].0, segs[1].1, true));
+            let r = self.assoc_of(st, &segs[1].0, segs[1].1, true);
+            return Some(self.assoc_chain(r, &segs[2..]));
         }
         if let Some(p) = self.param(first).cloned() {
             if segs.len() == 1 {
                 return Some(Resolved::Ty(p.ty));
             }
-            return Some(self.assoc_of(p.ty, &segs[1].0, segs[1].1, false));
+            let r = self.assoc_of(p.ty, &segs[1].0, segs[1].1, false);
+            return Some(self.assoc_chain(r, &segs[2..]));
         }
         let names = self.names.clone();
         let def = if segs.len() == 1 {
@@ -619,6 +621,70 @@ impl<'a> Lower<'a> {
             );
         }
         self.err(d);
+    }
+
+    /// `Self.Iter.Item`: associated types of an associated type, through
+    /// the bounds the interface declares on it (7.6).
+    fn assoc_chain(&mut self, mut r: Resolved, rest: &[(String, Span)]) -> Resolved {
+        for (name, span) in rest {
+            let Resolved::Ty(base) = r else {
+                return r;
+            };
+            let mut found = None;
+            match &base {
+                Ty::Assoc(_, iface, an) => {
+                    'outer: for bi in assoc_bound_ifaces(self.db, *iface, an.clone()).clone() {
+                        for i in with_supers(self.db, bi) {
+                            if interface_assoc_names(self.db, i).iter().any(|n| n == name) {
+                                found = Some(Ty::Assoc(
+                                    Arc::new(base.clone()),
+                                    i,
+                                    Arc::from(name.as_str()),
+                                ));
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+                Ty::Named(..) => {
+                    let env = crate::interfaces::Env {
+                        db: self.db,
+                        b: &self.b,
+                        params: &self.params,
+                        preds: &[],
+                    };
+                    let idx =
+                        crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
+                    if let Ty::Named(h, _) = &base {
+                        for &imp in idx.for_head(*h) {
+                            if let Some((i, _)) = &impl_def(self.db, imp).iface {
+                                if let Some(t) = env.assoc(&base, *i, name) {
+                                    found = Some(t);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ty::Error => return Resolved::Error,
+                _ => {}
+            }
+            match found {
+                Some(t) => r = Resolved::Ty(t),
+                None => {
+                    let d = Diagnostic::error(
+                        "E0235",
+                        self.loc(*span),
+                        format!("this type has no associated type `{name}`"),
+                    )
+                    .label("unknown associated type")
+                    .note("associated types come from the interfaces in a type's bounds (7.6)");
+                    self.err(d);
+                    return Resolved::Error;
+                }
+            }
+        }
+        r
     }
 
     /// `T.Item` or `Self.Item`.
@@ -868,6 +934,84 @@ pub fn interface_assoc_names(db: &dyn Db, iface: ItemId) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The interfaces an interface's associated type `name` is bounded by:
+/// `Iterator` for `type Iter: Iterator`.
+#[salsa::tracked]
+pub fn assoc_bound_ifaces(db: &dyn Db, iface: ItemId, name: Arc<str>) -> Vec<ItemId> {
+    let mut out = Vec::new();
+    let Some(n) = syntax(db, iface) else {
+        return out;
+    };
+    let mut cx = Lower::new(db, iface);
+    cx.report = false;
+    if let Some(l) = n.child(ITEM_LIST) {
+        for a in l.children_of(ASSOC_TYPE) {
+            if a.child_tokens()
+                .find(|t| t.kind() == IDENT)
+                .map(|t| t.text().to_string())
+                .as_deref()
+                != Some(&*name)
+            {
+                continue;
+            }
+            if let Some(bs) = a.child(BOUNDS) {
+                for c in bs.children() {
+                    if let Some(Bound::Iface { iface, .. }) = cx.bound(&c) {
+                        out.push(iface);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What an interface requires of one of its associated types (7.6):
+/// `type Iter: Iterator where Self.Iter.Item == Self.Item`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct AssocDecl {
+    pub name: String,
+    pub bounds: Vec<Bound>,
+    pub eqs: Vec<(Ty, Ty)>,
+    pub preds: Vec<(Ty, Bound)>,
+}
+
+#[salsa::tracked]
+pub fn interface_assoc_decls(db: &dyn Db, iface: ItemId) -> Arc<Vec<AssocDecl>> {
+    let mut out = Vec::new();
+    let Some(n) = syntax(db, iface) else {
+        return Arc::new(out);
+    };
+    let mut cx = Lower::new(db, iface);
+    cx.report = false;
+    owner_context(db, iface, &mut cx);
+    cx.self_ty = Some(self_param(iface));
+    cx.self_iface = Some(iface);
+    if let Some(l) = n.child(ITEM_LIST) {
+        for a in l.children_of(ASSOC_TYPE) {
+            let Some(name) = a.child_tokens().find(|t| t.kind() == IDENT) else {
+                continue;
+            };
+            let mut d = AssocDecl {
+                name: name.text().to_string(),
+                ..AssocDecl::default()
+            };
+            if let Some(bs) = a.child(BOUNDS) {
+                d.bounds = bs.children().filter_map(|c| cx.bound(&c)).collect();
+            }
+            if let Some(w) = a.child(WHERE_CLAUSE) {
+                let mut g = Generics::default();
+                let start = cx.params.len();
+                cx.where_clause(&w, start, &mut g);
+                d.eqs = g.eqs;
+                d.preds = g.preds;
+            }
+            out.push(d);
+        }
+    }
+    Arc::new(out)
 }
 
 /// The interface and every interface it requires, transitively.

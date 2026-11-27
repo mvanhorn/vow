@@ -1,0 +1,13 @@
+// spec: 7.6, 7.9
+// `Iterable` requires `Self.Iter.Item == Self.Item`.
+struct Bag {}
+
+impl Iterable for Bag {
+    type Item = Int
+    type Iter = Iter[Str] // error: E0301
+    fn iter(self) -> Iter[Str] {
+        ["a"].iter()
+    }
+}
+
+fn main() {}

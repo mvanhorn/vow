@@ -1,0 +1,25 @@
+// spec: 13.2, 13.3, 13.4, 13.8, 3.8
+// mode: check
+// The twins of concurrency/errors/spawn_* and channel_not_sendable: channel
+// endpoints and plain values are sendable, named or not, and a closure may
+// capture another closure that only captures sendable values.
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[(Int, Str)](4)
+    let base = 10
+    let add = fn(x: Int) -> Int => x + base
+    let job = fn() => tx.send((add(1), "one"))
+    let total = task.scope(fn(s) {
+        let a = s.spawn(job)
+        let b = s.spawn(fn() {
+            let local = 3
+            let k = fn() => local + add(2)
+            k()
+        })
+        let _ = a.join()
+        b.join()
+    })
+    print(total)
+    print(rx.try_recv())
+}

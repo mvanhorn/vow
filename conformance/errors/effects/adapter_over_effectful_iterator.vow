@@ -1,0 +1,21 @@
+// spec: 8.5, 7.9
+// Consuming an adapter over `Ticks` calls `Ticks.next`.
+struct Ticks {
+    n: Int,
+}
+
+impl Iterator for Ticks {
+    type Item = Int
+    fn next(inout self) -> Int? uses io {
+        print("tick")
+        None
+    }
+}
+
+fn doubled() -> [Int] {
+    Ticks { n: 1 }.map(fn(x) => x * 2).collect() // error: E0404
+}
+
+fn main() uses io {
+    print(doubled())
+}

@@ -664,6 +664,7 @@ impl Rules<'_> {
                 return;
             }
         }
+        self.assoc_rules(n, iface, &iname, d.as_ref());
         // Required methods.
         let mut missing = Vec::new();
         for (name, m) in &idef.methods {
@@ -735,6 +736,166 @@ impl Rules<'_> {
             };
             let iargs = d.iface.as_ref().map(|x| x.1.clone()).unwrap_or_default();
             self.compare_method(*m, im, &d.self_ty, &iargs, &iname, &d.assoc);
+        }
+    }
+
+    /// Associated types of an implementation against the interface (7.6):
+    /// each is declared by the interface, defined once, and meets the
+    /// bounds and `where` equalities the interface puts on it.
+    fn assoc_rules(
+        &mut self,
+        n: &SyntaxNode,
+        iface: ItemId,
+        iname: &str,
+        d: &crate::lower::ImplDef,
+    ) {
+        let bi = b(self.db);
+        let supers = with_supers(self.db, iface);
+        let declared: Vec<String> = supers
+            .iter()
+            .flat_map(|i| crate::lower::interface_assoc_names(self.db, *i))
+            .collect();
+        let mut spans: Vec<(String, Span)> = Vec::new();
+        if let Some(list) = n.child(ITEM_LIST) {
+            for a in list.children_of(ASSOC_TYPE) {
+                let Some(tok) = a.child_tokens().find(|t| t.kind() == IDENT) else {
+                    continue;
+                };
+                let name = tok.text().to_string();
+                let ty_span = a
+                    .children()
+                    .find(|c| crate::lower::is_type_node(c.kind()))
+                    .map(|c| c.trimmed_span())
+                    .unwrap_or(tok.span());
+                if let Some((_, first)) = spans.iter().find(|(x, _)| *x == name) {
+                    let e = Diagnostic::error(
+                        "E0202",
+                        self.loc(tok.span()),
+                        format!("`type {name}` is defined twice in this implementation"),
+                    )
+                    .label("second definition")
+                    .secondary(self.loc(*first), "first definition")
+                    .note("an implementation fixes each associated type once (7.6)");
+                    self.out.push(e);
+                    continue;
+                }
+                if !declared.contains(&name) {
+                    let mut e = Diagnostic::error(
+                        "E0235",
+                        self.loc(tok.span()),
+                        format!("`{iname}` has no associated type `{name}`"),
+                    )
+                    .label("not in the interface")
+                    .note(format!(
+                        "an implementation defines exactly the associated types its interface declares (7.6); `{iname}` declares {}",
+                        if declared.is_empty() {
+                            "none".to_string()
+                        } else {
+                            declared
+                                .iter()
+                                .map(|x| format!("`{x}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
+                    ));
+                    if let Some(c) =
+                        vow_diag::close_matches(&name, declared.iter().map(String::as_str)).first()
+                    {
+                        e = e.fix_edit(
+                            Safety::Suggestion,
+                            format!("write `{c}`"),
+                            self.loc(tok.span()),
+                            c.clone(),
+                        );
+                    }
+                    self.out.push(e);
+                }
+                spans.push((name, ty_span));
+            }
+        }
+        let env = crate::interfaces::Env {
+            db: self.db,
+            b: &bi,
+            params: &d.generics.params,
+            preds: &d.generics.preds,
+        };
+        let iargs = d.iface.as_ref().map(|x| x.1.clone()).unwrap_or_default();
+        let norm = |t: &Ty| -> Ty {
+            let t = t.subst(&|o, i| {
+                if i == u32::MAX {
+                    Some(d.self_ty.clone())
+                } else if o == iface {
+                    iargs.get(i as usize).cloned()
+                } else {
+                    None
+                }
+            });
+            norm_assoc(&env, &t, &d.self_ty, &d.assoc)
+        };
+        for i in &supers {
+            for decl in crate::lower::interface_assoc_decls(self.db, *i).iter() {
+                let Some((_, t)) = d.assoc.iter().find(|(x, _)| **x == decl.name) else {
+                    continue;
+                };
+                if t.has_unknowns() {
+                    continue;
+                }
+                let at = spans
+                    .iter()
+                    .find(|(x, _)| *x == decl.name)
+                    .map(|(_, s)| *s)
+                    .unwrap_or(Span::new(0, d.self_span.end));
+                let shown = show(self.db, &bi, t);
+                let mut checks: Vec<(Ty, ItemId)> = Vec::new();
+                for bd in &decl.bounds {
+                    if let crate::lower::Bound::Iface { iface: bif, .. } = bd {
+                        checks.push((t.clone(), *bif));
+                    }
+                }
+                for (pt, bd) in &decl.preds {
+                    if let crate::lower::Bound::Iface { iface: bif, .. } = bd {
+                        checks.push((norm(pt), *bif));
+                    }
+                }
+                for (ct, bif) in checks {
+                    if ct.has_unknowns() || contains_assoc(&ct) {
+                        continue;
+                    }
+                    if env.missing(&ct, bif, 0).is_some() {
+                        let bname = bi.display_name(self.db, bif);
+                        let cs = show(self.db, &bi, &ct);
+                        let e = Diagnostic::error(
+                            "E0307",
+                            self.loc(at),
+                            format!("`{cs}` does not implement `{bname}`, which `{iname}` requires of `type {}`", decl.name),
+                        )
+                        .label(format!("`type {} = {shown}`", decl.name))
+                        .note(format!("`{iname}` declares a bound on its associated type `{}`, and every implementation's choice must meet it (7.6)", decl.name));
+                        self.out.push(e);
+                    }
+                }
+                for (l, r) in &decl.eqs {
+                    let (l, r) = (norm(l), norm(r));
+                    if l.has_unknowns()
+                        || r.has_unknowns()
+                        || contains_assoc(&l)
+                        || contains_assoc(&r)
+                    {
+                        continue;
+                    }
+                    if l != r {
+                        let (ls, rs) = (show(self.db, &bi, &l), show(self.db, &bi, &r));
+                        let e = Diagnostic::error(
+                            "E0301",
+                            self.loc(at),
+                            format!("`{iname}` requires these types to be equal, but they are `{ls}` and `{rs}`"),
+                        )
+                        .label(format!("`type {} = {shown}`", decl.name))
+                        .note(format!("the `where` clause on `type {}` in `{iname}` must hold for every implementation (7.6)", decl.name));
+                        self.out.push(e);
+                    }
+                }
+            }
         }
     }
 
@@ -901,6 +1062,44 @@ fn resolve_assoc(t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
         Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| resolve_assoc(x, self_ty, assoc)).collect()),
         _ => t.clone(),
     }
+}
+
+/// `t` with associated types of `self_ty` and of concrete types resolved.
+fn norm_assoc(env: &crate::interfaces::Env, t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
+    match t {
+        Ty::Assoc(base, i, name) => {
+            let base = norm_assoc(env, base, self_ty, assoc);
+            if &base == self_ty {
+                if let Some((_, t)) = assoc.iter().find(|(n, _)| n == name) {
+                    return t.clone();
+                }
+            }
+            env.assoc(&base, *i, name)
+                .unwrap_or_else(|| Ty::Assoc(Arc::new(base), *i, name.clone()))
+        }
+        Ty::Named(h, a) => Ty::Named(
+            *h,
+            a.iter()
+                .map(|x| norm_assoc(env, x, self_ty, assoc))
+                .collect(),
+        ),
+        Ty::Tuple(a) => Ty::Tuple(
+            a.iter()
+                .map(|x| norm_assoc(env, x, self_ty, assoc))
+                .collect(),
+        ),
+        _ => t.clone(),
+    }
+}
+
+fn contains_assoc(t: &Ty) -> bool {
+    let mut found = false;
+    t.walk(&mut |x| {
+        if matches!(x, Ty::Assoc(..)) {
+            found = true;
+        }
+    });
+    found
 }
 
 /// Equal types, treating unknown parts and type parameters leniently.

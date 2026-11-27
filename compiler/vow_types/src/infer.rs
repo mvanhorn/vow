@@ -47,6 +47,9 @@ pub struct Local {
     /// replaces its name to keep it on purpose (`_x`, or `x: _x` in a
     /// struct pattern shorthand), or `None` when no edit is safe.
     pub unused: Option<Option<String>>,
+    /// A closure that captures a value that is not sendable (3.8): the
+    /// captured name and why it is not sendable.
+    pub unsendable: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +108,8 @@ pub struct Infer<'a> {
     pub kind: BodyKind,
     pub generics: Vec<GenericParam>,
     pub preds: Vec<(Ty, Bound)>,
+    /// `where C.Item == Int`: associated types the signature fixes (7.6).
+    pub assoc_eqs: Vec<(Ty, Ty)>,
     /// Effects the package may use, from manifests (8.9, 12.7).
     pub cap: Option<(Effects, &'static str)>,
     /// Bindings declared by `let` whose types are checked at the end.
@@ -171,6 +176,7 @@ impl<'a> Infer<'a> {
             kind,
             generics: Vec::new(),
             preds: Vec::new(),
+            assoc_eqs: Vec::new(),
             cap: None,
             pending_lets: Vec::new(),
             reported: Vec::new(),
@@ -422,8 +428,8 @@ impl<'a> Infer<'a> {
             (Ty::Param(..), Ty::Param(..)) => a == b,
             (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
-                let ra = self.resolve(&a);
-                let rb = self.resolve(&b);
+                let ra = self.where_eq(&self.resolve(&a));
+                let rb = self.where_eq(&self.resolve(&b));
                 if matches!(ra, Ty::Assoc(..)) || matches!(rb, Ty::Assoc(..)) {
                     true
                 } else {
@@ -503,6 +509,16 @@ impl<'a> Infer<'a> {
     }
 
     /// Whether `a` and `b` could unify, without binding anything.
+    /// `t` replaced by the type a `where` equality fixes it to (7.6).
+    pub fn where_eq(&self, t: &Ty) -> Ty {
+        if let Ty::Assoc(..) = t {
+            if let Some((_, r)) = self.assoc_eqs.iter().find(|(l, _)| l == t) {
+                return r.clone();
+            }
+        }
+        t.clone()
+    }
+
     pub fn unify_probe(&mut self, a: &Ty, b: &Ty) -> bool {
         let saved = (self.vars.clone(), self.kinds.clone());
         let ok = self.unify(a, b);

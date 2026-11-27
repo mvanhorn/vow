@@ -180,7 +180,7 @@ impl Infer<'_> {
                 let b = self.resolve(base);
                 self.env()
                     .assoc(&b, *iface, name)
-                    .unwrap_or_else(|| Ty::Assoc(Arc::new(b), *iface, name.clone()))
+                    .unwrap_or_else(|| self.where_eq(&Ty::Assoc(Arc::new(b), *iface, name.clone())))
             }
             Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| self.normalize(x)).collect()),
             Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.normalize(x)).collect()),
@@ -501,7 +501,9 @@ impl Infer<'_> {
             self.err(d);
         }
         let mut need = c.effects;
-        let mut inout_places: Vec<(String, Span)> = Vec::new();
+        // Places passed `inout`, and places each argument reads (3.5).
+        let mut inout_places: Vec<(usize, Place, Span)> = Vec::new();
+        let mut reads: Vec<(usize, Place, Span)> = Vec::new();
         for (i, a) in arg_nodes.iter().enumerate() {
             let e = exprs(a).next();
             let Some(e) = e else { continue };
@@ -646,25 +648,62 @@ impl Infer<'_> {
                 } else {
                     self.check_mutable_place(&e, true);
                 }
-                if let Some(p) = place {
-                    if let Some((_, prev)) = inout_places.iter().find(|(q, _)| overlaps(q, &p)) {
-                        let d = Diagnostic::error("E0605", self.loc(e.trimmed_span()), format!("`{p}` is passed as `inout` twice in one call"))
+                let _ = place;
+                if let Some(p) = place_of(&e) {
+                    if let Some((_, q, prev)) = inout_places.iter().find(|(_, q, _)| q.overlaps(&p))
+                    {
+                        let d = Diagnostic::error("E0605", self.loc(e.trimmed_span()), format!("`{}` and `{}` overlap, so they cannot both be passed `inout` in one call", q.text, p.text))
                             .label("second `inout` use")
                             .secondary(self.loc(*prev), "first `inout` use")
-                            .note("two `inout` arguments may not refer to overlapping places, since each call changes its own copy (3.4)");
+                            .note("two `inout` arguments may not refer to overlapping places; indexes overlap unless they are distinct integer literals (3.5)");
                         self.err(d);
                     }
-                    inout_places.push((p, e.trimmed_span()));
+                    inout_places.push((i, p, e.trimmed_span()));
                 }
-            } else if has_inout {
-                let d = Diagnostic::error("E0603", self.loc(e.trimmed_span()), format!("`{pname}` is not an `inout` parameter, so the argument cannot be marked `inout`"))
-                    .label("unexpected `inout`");
+                index_reads(&e, &mut |p, sp| reads.push((i, p, sp)));
+            } else {
+                if has_inout {
+                    let d = Diagnostic::error("E0603", self.loc(e.trimmed_span()), format!("`{pname}` is not an `inout` parameter, so the argument cannot be marked `inout`"))
+                        .label("unexpected `inout`");
+                    self.err(d);
+                }
+                place_reads(&e, &mut |p, sp| reads.push((i, p, sp)));
+            }
+        }
+        // A place passed `inout` may not be read through another argument
+        // of the same call (3.5).
+        for (i, p, pspan) in &inout_places {
+            if let Some((_, r, rspan)) = reads.iter().find(|(j, r, _)| j != i && p.overlaps(r)) {
+                let d = Diagnostic::error("E0605", self.loc(*rspan), format!("`{}` is passed `inout`, so another argument of the same call cannot read `{}`", p.text, r.text))
+                    .label("overlaps the `inout` argument")
+                    .secondary(self.loc(*pspan), "passed `inout` here")
+                    .note("during a call, a place passed `inout` may not be accessed through any other argument (3.5); copy the value into a `let` before the call");
                 self.err(d);
             }
         }
-        for (a, b) in &c.eqs {
+        // `callee_of` puts the `where` equalities first.
+        let where_eqs = c
+            .item
+            .map(|id| fn_sig(self.db, id).sig.generics.eqs.len())
+            .unwrap_or(0);
+        for (k, (a, b)) in c.eqs.iter().enumerate() {
             let (a, b) = (self.normalize(a), self.normalize(b));
-            self.unify(&a, &b);
+            if !self.unify(&a, &b) && k < where_eqs {
+                // A `where A.Item == T` clause that the arguments break (7.6).
+                let (ra, rb) = (self.resolve(&a), self.resolve(&b));
+                let unknown = |t: &Ty| {
+                    let mut u = t.has_unknowns();
+                    t.walk(&mut |x| u |= matches!(x, Ty::Assoc(..)));
+                    u
+                };
+                if !unknown(&ra) && !unknown(&rb) {
+                    let (sa, sb) = (self.show(&ra), self.show(&rb));
+                    let d = Diagnostic::error("E0301", self.loc(span), format!("`{}` requires `{sa}` and `{sb}` to be the same type", c.name))
+                        .label(format!("`{sa}` is not `{sb}`"))
+                        .note(format!("a `where` clause of `{}` requires an associated type to equal a type (7.6)", c.name));
+                    self.err(d);
+                }
+            }
         }
         for (t, iface, pname) in &c.bounds {
             let why = if pname.is_empty() {
@@ -677,6 +716,8 @@ impl Infer<'_> {
             };
             let t = self.normalize(t);
             self.require(&t, *iface, span, why);
+            // The instantiated operations' effects (8.5).
+            need = need.union(self.instance_effects(&t, *iface, 0));
         }
         if !c.star_value {
             let shown = c.name.clone();
@@ -686,6 +727,20 @@ impl Infer<'_> {
             c.discardable || c.self_inout == Some(true) || c.params.iter().any(|p| p.2);
         self.last_call_effects = need;
         let ret = self.normalize(&c.ret);
+        // A channel's element type crosses tasks (13.4).
+        if c.item.is_some_and(|i| {
+            self.is_std_item(i) && info(self.db, i).is_some_and(|x| x.name == "channel")
+        }) {
+            if let Some(et) = c.generic_args.first() {
+                if self.is_unsendable(et) {
+                    let ts = self.show(&self.resolve(et));
+                    let d = Diagnostic::error("E0901", self.loc(span), format!("a channel of `{ts}` cannot be made: `{ts}` cannot be sent to another task"))
+                        .label("element type is not sendable")
+                        .note("values sent over a channel cross tasks, so the element type must be sendable (13.4, 13.8)");
+                    self.err(d);
+                }
+            }
+        }
         // A scope must not escape `task.scope` (13.2).
         if c.item.is_some_and(|i| {
             self.is_std_item(i) && info(self.db, i).is_some_and(|x| x.name == "scope")
@@ -707,6 +762,41 @@ impl Infer<'_> {
             }
         }
         ret
+    }
+
+    /// The effects of the `uses *` methods of `iface` (and its supers) as
+    /// the concrete type `t` implements them (8.5, 8.6). A generic function
+    /// or default method forwards these: calling it with `t` performs them.
+    /// For `Iterable`, the effects of the iterator it returns are included.
+    pub fn instance_effects(&self, t: &Ty, iface: ItemId, depth: u32) -> Effects {
+        let r = self.resolve(t);
+        let Ty::Named(h, args) = &r else {
+            return Effects::NONE;
+        };
+        if depth > 4 {
+            return Effects::NONE;
+        }
+        let mut out = Effects::NONE;
+        for i in with_supers(self.db, iface) {
+            let Some((imp, _)) = self.env().explicit_impl(*h, args, i, 0) else {
+                continue;
+            };
+            let d = impl_def(self.db, imp);
+            for (mname, iid) in &interface_def(self.db, i).methods {
+                if !fn_sig(self.db, *iid).sig.star {
+                    continue;
+                }
+                if let Some((_, m)) = d.methods.iter().find(|(n, _)| n == mname) {
+                    out = out.union(fn_sig(self.db, *m).sig.effects);
+                }
+            }
+            if Some(i) == self.b.iterable {
+                if let (Some(it), Some(itr)) = (self.env().assoc(&r, i, "Iter"), self.b.iterator) {
+                    out = out.union(self.instance_effects(&it, itr, depth + 1));
+                }
+            }
+        }
+        out
     }
 
     pub fn is_std_item(&self, id: ItemId) -> bool {
@@ -820,10 +910,15 @@ impl Infer<'_> {
                     self.skip_args(args.as_ref());
                     return Ty::Error;
                 }
-                let c = self.callee_of(m.item, Some(&m), explicit);
+                let mut c = self.callee_of(m.item, Some(&m), explicit);
+                // A default interface method on a concrete type runs that
+                // type's implementations of the interface (8.5).
+                if info(self.db, m.owner).map(|i| i.kind) == Some(ItemKind::Interface) {
+                    c.effects = c.effects.union(self.instance_effects(&r, m.owner, 0));
+                }
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 if name == "spawn" && self.is_std_item(m.item) {
-                    self.check_spawn(args.as_ref());
+                    self.check_spawn(args.as_ref(), &t);
                 }
                 t
             }
@@ -842,28 +937,75 @@ impl Infer<'_> {
         }
     }
 
-    /// `s.spawn(f)`: everything `f` captures must be sendable (13.4).
-    fn check_spawn(&mut self, args: Option<&SyntaxNode>) {
+    /// `s.spawn(f)`: `f` and everything it captures must be sendable, and
+    /// so must the task's result (13.2, 13.3, 13.8).
+    fn check_spawn(&mut self, args: Option<&SyntaxNode>, task: &Ty) {
         let Some(a) = args.and_then(|a| a.children_of(ARG).next()) else {
             return;
         };
         let Some(e) = exprs(&a).next() else { return };
-        let caps = self.last_captures.clone();
-        let Some(send) = self.b.send else { return };
-        if e.kind() != CLOSURE_EXPR {
+        let bad = match e.kind() {
+            CLOSURE_EXPR => {
+                let caps = self.last_captures.clone();
+                self.unsendable_capture(&caps)
+            }
+            PATH_EXPR => self
+                .find_local(e.text().trim())
+                .and_then(|at| self.local(at).unsendable.clone()),
+            _ => None,
+        };
+        if let Some((name, ts)) = bad {
+            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
+                .label(format!("captures `{name}`"))
+                .note("values that hold foreign resources or a task scope stay in the task that made them (13.8); pass the data the task needs instead");
+            self.err(d);
             return;
         }
-        for (name, t) in caps {
-            let r = self.resolve(&t);
-            if self.env().missing(&r, send, 0).is_some() || self.not_sendable(&r) {
-                let ts = self.show(&r);
-                let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, a `{ts}`, which cannot be sent to another task"))
-                    .label(format!("captures `{name}`"))
-                    .note("values that hold foreign resources or a task scope stay in the task that made them (13.4); pass the data the task needs instead");
-                self.err(d);
-                return;
+        // The result crosses back through `join` (13.3).
+        if let Ty::Named(_, targs) = self.resolve(task) {
+            if let Some(rt) = targs.first() {
+                if self.is_unsendable(rt) {
+                    let ts = self.show(rt);
+                    let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function returns a `{ts}`, which cannot be sent back to the joining task"))
+                        .label(format!("returns `{ts}`"))
+                        .note("a task's result is copied or moved to the task that joins it, so it must be sendable (13.3)");
+                    self.err(d);
+                }
             }
         }
+    }
+
+    /// Whether a value of type `t` cannot cross tasks (3.8).
+    pub fn is_unsendable(&self, t: &Ty) -> bool {
+        let r = self.resolve(t);
+        if r.has_unknowns() && matches!(r, Ty::Var(_) | Ty::Error) {
+            return false;
+        }
+        self.b
+            .send
+            .is_some_and(|s| self.env().missing(&r, s, 0).is_some())
+            || self.not_sendable(&r)
+    }
+
+    /// The first capture that is not sendable: its name and a description.
+    /// A captured closure that itself captures something not sendable
+    /// counts (3.8).
+    pub fn unsendable_capture(&self, caps: &[(String, Ty)]) -> Option<(String, String)> {
+        for (name, t) in caps {
+            if self.is_unsendable(t) {
+                let ts = self.show(&self.resolve(t));
+                return Some((name.clone(), format!("a `{ts}`")));
+            }
+            if let Some(at) = self.find_local(name) {
+                if let Some((inner, why)) = &self.local(at).unsendable {
+                    return Some((
+                        name.clone(),
+                        format!("a closure that captures `{inner}`, {why}"),
+                    ));
+                }
+            }
+        }
+        None
     }
 
     /// Handles, `ffi` types and scopes stay in their task (13.4).
@@ -1848,9 +1990,18 @@ impl Infer<'_> {
         self.pop_scope();
         let cx = self.closures.pop().unwrap();
         // Captures also count as captures of an enclosing closure.
-        if let Some(outer) = self.closures.last_mut() {
-            for (name, t) in &cx.captures {
-                let declared_outside = true;
+        if !self.closures.is_empty() {
+            let outer_depth = self.depth();
+            let outside: Vec<bool> = cx
+                .captures
+                .iter()
+                .map(|(name, _)| {
+                    self.find_local(name)
+                        .is_none_or(|at| self.local(at).depth < outer_depth)
+                })
+                .collect();
+            let outer = self.closures.last_mut().unwrap();
+            for ((name, t), declared_outside) in cx.captures.iter().zip(outside) {
                 if declared_outside && !outer.captures.iter().any(|(n2, _)| n2 == name) {
                     outer.captures.push((name.clone(), t.clone()));
                 }
@@ -1886,12 +2037,147 @@ pub fn tail_span(b: &SyntaxNode) -> Span {
 }
 
 /// Two places overlap when one is a prefix of the other.
-fn overlaps(a: &str, b: &str) -> bool {
-    a == b
-        || a.starts_with(&format!("{b}."))
-        || b.starts_with(&format!("{a}."))
-        || a.starts_with(&format!("{b}["))
-        || b.starts_with(&format!("{a}["))
+/// A place (3.3) as a root variable and a path of fields and indexes.
+#[derive(Clone, Debug)]
+pub struct Place {
+    root: String,
+    path: Vec<PlaceSeg>,
+    text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum PlaceSeg {
+    Field(String),
+    /// An index: its value when it is an integer literal.
+    Index(Option<i128>),
+}
+
+impl Place {
+    /// Two places overlap when one is the other or a part of it; indexes
+    /// overlap unless they are distinct integer literals (3.5).
+    fn overlaps(&self, o: &Place) -> bool {
+        self.root == o.root
+            && self
+                .path
+                .iter()
+                .zip(o.path.iter())
+                .all(|(a, b)| match (a, b) {
+                    (PlaceSeg::Field(x), PlaceSeg::Field(y)) => x == y,
+                    (PlaceSeg::Index(Some(x)), PlaceSeg::Index(Some(y))) => x == y,
+                    (PlaceSeg::Index(_), PlaceSeg::Index(_)) => true,
+                    _ => false,
+                })
+    }
+}
+
+fn int_literal(e: &SyntaxNode) -> Option<i128> {
+    if e.kind() == PAREN_EXPR {
+        return exprs(e).next().and_then(|x| int_literal(&x));
+    }
+    if e.kind() != LITERAL {
+        return None;
+    }
+    let t = e.first_token()?;
+    if t.kind() != INT {
+        return None;
+    }
+    let text: String = t.text().chars().filter(|c| *c != '_').collect();
+    let (radix, digits) = match text.get(..2) {
+        Some("0x") | Some("0X") => (16, &text[2..]),
+        Some("0o") | Some("0O") => (8, &text[2..]),
+        Some("0b") | Some("0B") => (2, &text[2..]),
+        _ => (10, text.as_str()),
+    };
+    i128::from_str_radix(digits, radix).ok()
+}
+
+/// The place `e` names, if it is one.
+pub fn place_of(e: &SyntaxNode) -> Option<Place> {
+    let text = || e.text().split_whitespace().collect::<String>();
+    match e.kind() {
+        PATH_EXPR => {
+            let t = e.text().trim().to_string();
+            (!t.is_empty() && t.chars().all(|c| c.is_alphanumeric() || c == '_')).then(|| Place {
+                root: t.clone(),
+                path: Vec::new(),
+                text: t,
+            })
+        }
+        SELF_EXPR => Some(Place {
+            root: "self".into(),
+            path: Vec::new(),
+            text: "self".into(),
+        }),
+        PAREN_EXPR => exprs(e).next().and_then(|x| place_of(&x)),
+        FIELD_EXPR => {
+            let base = e.children().next()?;
+            let name = e
+                .child_tokens()
+                .filter(|t| t.kind() == IDENT || t.kind() == INT)
+                .last()?;
+            let mut p = place_of(&base)?;
+            p.path.push(PlaceSeg::Field(name.text().to_string()));
+            p.text = text();
+            Some(p)
+        }
+        INDEX_EXPR if e.child(TYPE_ARGS).is_none() => {
+            let mut kids = exprs(e);
+            let base = kids.next()?;
+            let idx = kids.next()?;
+            let mut p = place_of(&base)?;
+            p.path.push(PlaceSeg::Index(int_literal(&idx)));
+            p.text = text();
+            Some(p)
+        }
+        _ => None,
+    }
+}
+
+/// The places read by the index expressions inside the place `e`.
+fn index_reads(e: &SyntaxNode, out: &mut dyn FnMut(Place, Span)) {
+    match e.kind() {
+        PAREN_EXPR => {
+            if let Some(x) = exprs(e).next() {
+                index_reads(&x, out);
+            }
+        }
+        FIELD_EXPR => {
+            if let Some(b) = e.children().next() {
+                index_reads(&b, out);
+            }
+        }
+        INDEX_EXPR => {
+            let mut kids = exprs(e);
+            if let Some(b) = kids.next() {
+                index_reads(&b, out);
+            }
+            for k in kids {
+                place_reads(&k, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every place the expression `e` reads, outermost first. Closures are not
+/// entered: their parameters may shadow the caller's names.
+fn place_reads(e: &SyntaxNode, out: &mut dyn FnMut(Place, Span)) {
+    if e.kind() == CLOSURE_EXPR {
+        return;
+    }
+    if matches!(
+        e.kind(),
+        PATH_EXPR | SELF_EXPR | FIELD_EXPR | INDEX_EXPR | PAREN_EXPR
+    ) {
+        if let Some(p) = place_of(e) {
+            out(p, e.trimmed_span());
+            index_reads(e, out);
+            return;
+        }
+    }
+    for c in e.children() {
+        place_reads(&c, out);
+    }
 }
 
 /// `t` with `from` replaced by `to`.

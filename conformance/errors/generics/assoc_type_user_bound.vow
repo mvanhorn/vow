@@ -1,0 +1,16 @@
+// spec: 7.6
+interface Keyed {
+    type Key: Hash
+    fn key(self) -> Self.Key
+}
+
+struct Job {}
+
+impl Keyed for Job {
+    type Key = fn() -> Int // error: E0307
+    fn key(self) -> fn() -> Int {
+        fn() => 1
+    }
+}
+
+fn main() {}

@@ -751,6 +751,9 @@ pub enum Ctor {
     Int(i128, i128),
     /// A list of exactly n elements, or at least n with a rest.
     List(usize, bool),
+    /// A list pattern with elements before and after its rest:
+    /// `[a, .., z]` is `ListRest(1, 1)`. Patterns only.
+    ListRest(usize, usize),
     /// A literal of a type with infinitely many values.
     Other(String),
 }
@@ -870,7 +873,7 @@ impl Infer<'_> {
                     if before == n {
                         return Pat::Ctor(Ctor::List(n, true), fixed);
                     }
-                    return Pat::Ctor(Ctor::List(n, true), vec![Pat::Wild; n]);
+                    return Pat::Ctor(Ctor::ListRest(before, n - before), fixed);
                 }
                 Pat::Ctor(Ctor::List(fixed.len(), false), fixed)
             }
@@ -929,6 +932,11 @@ impl Infer<'_> {
                     let mut max = 0;
                     for p in column {
                         list_len(p, &mut max);
+                    }
+                    // With elements after a rest, list one more exact length
+                    // so a missing case is shown as a concrete list.
+                    if column.iter().any(|p| has_list_rest(p)) {
+                        max += 1;
                     }
                     let mut out: Vec<(Ctor, Vec<Ty>)> = (0..=max)
                         .map(|n| (Ctor::List(n, false), vec![elem.clone(); n]))
@@ -1202,6 +1210,7 @@ impl Infer<'_> {
                 }
                 format!("[{}]", items.join(", "))
             }
+            Ctor::ListRest(..) => "[..]".into(),
             Ctor::Other(s) => s.clone(),
         }
     }
@@ -1230,6 +1239,7 @@ fn specialize(row: &[Pat], c: &Ctor, n: usize) -> Option<Vec<Pat>> {
         Pat::Ctor(pc, args) => {
             let covers = match (pc, c) {
                 (Ctor::Int(a, b), Ctor::Int(x, y)) => a <= x && y <= b,
+                (Ctor::ListRest(p, sfx), Ctor::List(cn, _)) => *cn >= p + sfx,
                 (Ctor::List(pn, prest), Ctor::List(cn, crest)) => {
                     if *prest {
                         cn >= pn
@@ -1242,9 +1252,21 @@ fn specialize(row: &[Pat], c: &Ctor, n: usize) -> Option<Vec<Pat>> {
             if !covers {
                 return None;
             }
-            let mut a: Vec<Pat> = args.clone();
-            a.resize(n, Pat::Wild);
-            a
+            match pc {
+                // The elements after the rest line up with the end (5.5).
+                Ctor::ListRest(p, sfx) => {
+                    let mut a: Vec<Pat> = args[..*p].to_vec();
+                    a.resize(n.saturating_sub(*sfx), Pat::Wild);
+                    a.extend_from_slice(&args[*p..]);
+                    a.resize(n, Pat::Wild);
+                    a
+                }
+                _ => {
+                    let mut a: Vec<Pat> = args.clone();
+                    a.resize(n, Pat::Wild);
+                    a
+                }
+            }
         }
     };
     out.extend_from_slice(&row[1..]);
@@ -1262,9 +1284,18 @@ fn collect_cuts(p: &Pat, cuts: &mut Vec<i128>) {
     }
 }
 
+fn has_list_rest(p: &Pat) -> bool {
+    match p {
+        Pat::Ctor(Ctor::ListRest(..), _) => true,
+        Pat::Or(alts) => alts.iter().any(has_list_rest),
+        _ => false,
+    }
+}
+
 fn list_len(p: &Pat, max: &mut usize) {
     match p {
         Pat::Ctor(Ctor::List(n, _), _) => *max = (*max).max(*n),
+        Pat::Ctor(Ctor::ListRest(p, sfx), _) => *max = (*max).max(p + sfx),
         Pat::Or(alts) => alts.iter().for_each(|a| list_len(a, max)),
         _ => {}
     }

@@ -354,6 +354,7 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
     let mut stderr = Vec::new();
     let mut args = Vec::new();
     let mut mode_test = false;
+    let mut mode_check = false;
     let mut timeout = DEFAULT_TIMEOUT;
     for line in main_src.lines() {
         if let Some(v) = directive(line, "spec") {
@@ -386,7 +387,10 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
             match v {
                 "test" => mode_test = true,
                 "run" => mode_test = false,
-                _ => problems.push(format!("{id}: `// mode: {v}` must be `run` or `test`")),
+                "check" => mode_check = true,
+                _ => problems.push(format!(
+                    "{id}: `// mode: {v}` must be `run`, `test` or `check`"
+                )),
             }
         }
         if let Some(v) = directive(line, "timeout") {
@@ -444,7 +448,7 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
             ));
         }
         Kind::Fmt
-    } else if !errors.is_empty() {
+    } else if !errors.is_empty() || mode_check {
         Kind::Check
     } else if category == "errors" {
         problems.push(format!(

@@ -1,0 +1,12 @@
+// spec: 13.4, 13.8
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn run() uses task {
+    let (_tx, _rx) = task.channel[(Int, Conn)](1) // error: E0901
+}
+
+fn main() {}

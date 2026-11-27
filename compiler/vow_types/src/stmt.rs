@@ -6,7 +6,7 @@ use vow_syntax::{SyntaxKind::*, SyntaxNode};
 
 use crate::expr::Res;
 use crate::infer::{exprs, ident, Infer, Local, LoopCx};
-use crate::ty::Ty;
+use crate::ty::{Effects, Ty};
 
 impl Infer<'_> {
     /// A block's value is its last expression statement.
@@ -180,7 +180,26 @@ impl Infer<'_> {
                 self.irrefutable(p, &t, "a `let`");
             }
             let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
+            // A closure that captures something not sendable stays so when
+            // it is named (3.8).
+            let unsendable = match value.as_ref().map(|v| (v.kind(), v)) {
+                Some((CLOSURE_EXPR, _)) => {
+                    let caps = self.last_captures.clone();
+                    self.unsendable_capture(&caps)
+                }
+                Some((PATH_EXPR, v)) => self
+                    .find_local(v.text().trim())
+                    .and_then(|at| self.local(at).unsendable.clone()),
+                _ => None,
+            };
             self.bind_pattern(p, &t, mutable, value.is_some());
+            if unsendable.is_some() && p.kind() == BIND_PAT {
+                if let Some(sc) = self.scopes.last_mut() {
+                    for l in sc.iter_mut().skip(before) {
+                        l.unsendable = unsendable.clone();
+                    }
+                }
+            }
             if let Some(ps) = pending_span {
                 if let Some(sc) = self.scopes.last_mut() {
                     for l in sc.iter_mut().skip(before) {
@@ -223,6 +242,7 @@ impl Infer<'_> {
                 let_span: None,
                 used: false,
                 unused: Some(fix),
+                unsendable: None,
             });
         }
     }
@@ -735,7 +755,15 @@ impl Infer<'_> {
                 let elem = match &iter {
                     Some(e) => {
                         let t = self.expr(e, None);
-                        self.element_type(&t, e.trimmed_span())
+                        let elem = self.element_type(&t, e.trimmed_span());
+                        // The loop calls the iterator's `next` (8.3, 8.5).
+                        let mut need = Effects::NONE;
+                        for i in [self.b.iterator, self.b.iterable].into_iter().flatten() {
+                            need = need.union(self.instance_effects(&t, i, 0));
+                        }
+                        let what = format!("{}.next", self.show(&self.resolve(&t)));
+                        self.perform(need, e.trimmed_span(), &what);
+                        elem
                     }
                     None => Ty::Error,
                 };
@@ -814,7 +842,11 @@ impl Infer<'_> {
                     return t;
                 }
                 if let Ty::Param(..) = r {
-                    return Ty::Assoc(std::sync::Arc::new(r.clone()), iface, "Item".into());
+                    return self.where_eq(&Ty::Assoc(
+                        std::sync::Arc::new(r.clone()),
+                        iface,
+                        "Item".into(),
+                    ));
                 }
                 return Ty::Error;
             }
