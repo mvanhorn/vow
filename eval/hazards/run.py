@@ -9,12 +9,16 @@ tmp = tempfile.mkdtemp()
 def build(lang, src, out):
     cmd = {'vow': ['vow', 'build', '--release', src, '-o', out],
            'go': ['go', 'build', '-o', out, src],
-           'rs': ['rustc', '-O', '--edition', '2021', '-o', out, src]}[lang]
+           'rs': ['rustc', '-O', '--edition', '2021', '-o', out, src],
+           # ReleaseSafe keeps Zig's overflow and bounds checks; ReleaseFast would remove them.
+           'zig': ['zig', 'build-exe', '-O', 'ReleaseSafe', '-lc', src, f'-femit-bin={out}'],
+           'c': ['cc', '-O2', '-o', out, src]}[lang]
     return subprocess.run(cmd, capture_output=True, text=True)
+LANGS = ['vow', 'go', 'rs', 'zig', 'c']
 rows = {}
 for case in sorted(d for d in os.listdir(HERE) if os.path.isdir(os.path.join(HERE, d))):
     rows[case] = {}
-    for lang in ['vow', 'go', 'rs']:
+    for lang in LANGS:
         src = os.path.join(HERE, case, f'bug.{lang}')
         out = os.path.join(tmp, f'{case}-{lang}')
         b = build(lang, src, out)
@@ -31,5 +35,5 @@ for case in sorted(d for d in os.listdir(HERE) if os.path.isdir(os.path.join(HER
             rows[case][lang] = 'silent'
 score = {'compile': 2, 'prevented': 2, 'runtime': 1, 'silent': 0}
 print(json.dumps(rows, indent=1))
-for lang in ['vow', 'go', 'rs']:
+for lang in LANGS:
     print(lang, sum(score[r[lang]] for r in rows.values()), '/', 2 * len(rows))
