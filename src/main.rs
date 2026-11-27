@@ -52,7 +52,7 @@ struct Flags {
     rest: Vec<String>,
 }
 
-fn parse_flags(args: &[String]) -> Flags {
+fn parse_flags(args: &[String], run: bool) -> Flags {
     let mut f = Flags { json: false, release: false, unchecked: false, time: false, out: None, check_only: false, rest: vec![] };
     let mut i = 0;
     let mut passthrough = false;
@@ -75,7 +75,7 @@ fn parse_flags(args: &[String]) -> Flags {
                 _ => {
                     f.rest.push(a.clone());
                     // after the source file, everything goes to the program
-                    if a.ends_with(".vow") {
+                    if run && a.ends_with(".vow") {
                         passthrough = true;
                     }
                 }
@@ -93,7 +93,7 @@ fn main() {
         exit(2);
     }
     let cmd = args[0].as_str();
-    let flags = parse_flags(&args[1..]);
+    let flags = parse_flags(&args[1..], cmd == "run");
     match cmd {
         "run" | "build" | "check" | "test" => {
             let file = match flags.rest.first() {
@@ -150,7 +150,7 @@ fn main() {
         "help" | "--help" | "-h" => print!("{USAGE}"),
         other => {
             if other.ends_with(".vow") {
-                let mut f2 = parse_flags(&args);
+                let mut f2 = parse_flags(&args, true);
                 f2.rest.insert(0, other.to_string());
                 f2.rest.dedup();
                 exit(compile_cmd("run", Path::new(other), &f2));

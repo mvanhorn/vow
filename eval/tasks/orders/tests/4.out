@@ -1,0 +1,46 @@
+error: no order o5
+error: no order o3
+error: no order o5
+error: bad line
+error: o3 exists
+error: cannot deliver o4 in paid
+error: cannot deliver o5 in created
+error: bad line
+error: cannot pay o4 in paid
+error: cannot deliver o2 in cancelled
+error: o2 exists
+error: no order o1
+error: o2 exists
+error: cannot ship o2 in cancelled
+error: o5 exists
+error: cannot deliver o3 in created
+error: cannot deliver o5 in paid
+error: cannot ship o2 in cancelled
+error: cannot deliver o5 in paid
+error: cannot pay o4 in shipped
+error: cannot pay o2 in cancelled
+error: no order o1
+error: cannot pay o2 in cancelled
+error: cannot cancel o4 in shipped
+error: cannot pay o2 in cancelled
+error: o2 exists
+error: o2 exists
+error: cannot ship o3 in created
+error: cannot deliver o5 in paid
+error: o5 exists
+error: cannot ship o3 in created
+error: cannot deliver o2 in cancelled
+error: cannot ship o2 in cancelled
+error: no order o1
+error: o4 exists
+error: cannot ship o3 in cancelled
+error: cannot deliver o5 in paid
+error: cannot pay o2 in cancelled
+error: cannot ship o2 in cancelled
+error: cannot ship o4 in shipped
+error: o4 exists
+o4 shipped
+o2 cancelled
+o3 cancelled
+o5 paid
+total delivered: 0

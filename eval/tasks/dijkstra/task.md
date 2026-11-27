@@ -1,0 +1,3 @@
+# dijkstra
+Standard input: first line is an integer E. The next E lines each describe an undirected edge `u v w` where u and v are node names (non-empty strings without spaces) and w is a non-negative integer weight. The following lines are queries `from to`, one per line, until end of input (ignore blank lines).
+For each query print the shortest total distance and the path: `D: a -> b -> c`. If several shortest paths exist, print the lexicographically smallest one when the path is compared as a list of node names. If `to` is unreachable (or either node never appears in an edge), print `unreachable`. A query from a node to itself prints `0: a` if the node appears in some edge, otherwise `unreachable`.

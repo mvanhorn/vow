@@ -74,6 +74,25 @@ pub fn max[T: Ord](a: T, b: T) -> T {
     if a.cmp(b) >= 0 { a } else { b }
 }
 
+// -1, 0 or 1: the comparator `sort_by` expects. `compare(a.name, b.name)`.
+pub fn compare[T: Ord](a: T, b: T) -> Int {
+    let c = a.cmp(b)
+    if c < 0 { -1 } else if c > 0 { 1 } else { 0 }
+}
+
+// Read all of standard input (same as `io.read_all()`).
+pub extern "vow_read_all" fn read_all() -> Str uses io
+
+// Read standard input as a list of lines, without newlines.
+pub fn read_lines() -> [Str] uses io {
+    let text = read_all()
+    if text.is_empty() {
+        return []
+    }
+    var ls = text.lines()
+    ls
+}
+
 // ---------------------------------------------------------------- Option
 
 impl[T] Option[T] {
@@ -274,6 +293,62 @@ impl Str {
     // The string in double quotes with escapes, as in source code.
     pub extern "vow_str_quote" fn quote(self) -> Str
     extern "vow_str_find" fn _find(self, sub: Str) -> Int
+
+    // True when the string is non-empty and every character is an ASCII digit.
+    pub fn is_digit(self) -> Bool {
+        self.all_bytes(48, 57, 48, 57)
+    }
+
+    // True when non-empty and every character is an ASCII letter.
+    pub fn is_alpha(self) -> Bool {
+        self.all_bytes(65, 90, 97, 122)
+    }
+
+    // True when non-empty and every character is an ASCII letter or digit.
+    pub fn is_alnum(self) -> Bool {
+        if self.is_empty() {
+            return false
+        }
+        for b in self.bytes() {
+            if !((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)) {
+                return false
+            }
+        }
+        true
+    }
+
+    // True when non-empty and every character is a space, tab, or newline.
+    pub fn is_space(self) -> Bool {
+        if self.is_empty() {
+            return false
+        }
+        for b in self.bytes() {
+            if !(b == 32 || b == 9 || b == 10 || b == 13) {
+                return false
+            }
+        }
+        true
+    }
+
+    pub fn is_upper(self) -> Bool {
+        self.all_bytes(65, 90, 65, 90)
+    }
+
+    pub fn is_lower(self) -> Bool {
+        self.all_bytes(97, 122, 97, 122)
+    }
+
+    fn all_bytes(self, lo1: Int, hi1: Int, lo2: Int, hi2: Int) -> Bool {
+        if self.is_empty() {
+            return false
+        }
+        for b in self.bytes() {
+            if !((b >= lo1 && b <= hi1) || (b >= lo2 && b <= hi2)) {
+                return false
+            }
+        }
+        true
+    }
 
     pub fn is_empty(self) -> Bool {
         self.len() == 0
@@ -529,6 +604,101 @@ impl[T] List[T] {
         out.sort_by(cmp)
         out
     }
+
+    // Stable sort by a key. Sort descending by count, then by name:
+    // `xs.sort_by_key(fn(e) => (-e.count, e.name))`.
+    pub fn sort_by_key[K: Ord](inout self, key: fn(T) -> K uses *) {
+        var keyed: [(K, Int)] = []
+        var i = 0
+        for x in self {
+            keyed.push((key(x), i))
+            i += 1
+        }
+        keyed.sort()
+        var out: [T] = []
+        for p in keyed {
+            out.push(self[p.1])
+        }
+        self = out
+    }
+
+    pub fn sorted_by_key[K: Ord](self, key: fn(T) -> K uses *) -> [T] {
+        var out = self
+        out.sort_by_key(key)
+        out
+    }
+
+    // The element with the smallest key (the first one on ties).
+    pub fn min_by_key[K: Ord](self, key: fn(T) -> K uses *) -> T? {
+        var best: T? = None
+        var best_k: K? = None
+        for x in self {
+            let k = key(x)
+            let better = match best_k {
+                None => true,
+                Some(b) => k < b,
+            }
+            if better {
+                best = Some(x)
+                best_k = Some(k)
+            }
+        }
+        best
+    }
+
+    // The element with the largest key (the first one on ties).
+    pub fn max_by_key[K: Ord](self, key: fn(T) -> K uses *) -> T? {
+        var best: T? = None
+        var best_k: K? = None
+        for x in self {
+            let k = key(x)
+            let better = match best_k {
+                None => true,
+                Some(b) => k > b,
+            }
+            if better {
+                best = Some(x)
+                best_k = Some(k)
+            }
+        }
+        best
+    }
+
+    // Group elements by key, keeping first-seen key order: `words.group_by(fn(w) => w.len())`.
+    pub fn group_by[K: Hash](self, key: fn(T) -> K uses *) -> Map[K, [T]] {
+        var out: Map[K, [T]] = {}
+        for x in self {
+            let k = key(x)
+            if out.contains(k) {
+                out[k].push(x)
+            } else {
+                out[k] = [x]
+            }
+        }
+        out
+    }
+
+    // Consecutive windows of `n` elements: [1, 2, 3].windows(2) == [[1, 2], [2, 3]].
+    pub fn windows(self, n: Int) -> [[T]] {
+        var out: [[T]] = []
+        var i = 0
+        while i + n <= self.len() {
+            out.push(self.slice(i, i + n))
+            i += 1
+        }
+        out
+    }
+
+    // Split into chunks of `n` (the last may be shorter).
+    pub fn chunks(self, n: Int) -> [[T]] {
+        var out: [[T]] = []
+        var i = 0
+        while i < self.len() {
+            out.push(self.slice(i, (i + n).min(self.len())))
+            i += n
+        }
+        out
+    }
 }
 
 impl[T: Ord] List[T] {
@@ -639,6 +809,13 @@ impl[K, V] Map[K, V] {
         if self.contains(key) { Some(self[key]) } else { None }
     }
 
+    // Replace the value at `key` with `f(old)`, starting from `default`
+    // when the key is missing: `counts.update(w, 0, fn(n) => n + 1)`.
+    pub fn update(inout self, key: K, default: V, f: fn(V) -> V uses *) {
+        let old = self.get_or(key, default)
+        self[key] = f(old)
+    }
+
     pub fn get_or(self, key: K, default: V) -> V {
         if self.contains(key) { self[key] } else { default }
     }
@@ -692,5 +869,49 @@ impl[T] Set[T] {
             out.remove(x)
         }
         out
+    }
+
+    pub fn is_subset(self, other: Set[T]) -> Bool {
+        for x in self {
+            if !other.contains(x) {
+                return false
+            }
+        }
+        true
+    }
+
+    pub fn any(self, pred: fn(T) -> Bool uses *) -> Bool {
+        for x in self {
+            if pred(x) {
+                return true
+            }
+        }
+        false
+    }
+
+    pub fn all(self, pred: fn(T) -> Bool uses *) -> Bool {
+        for x in self {
+            if !pred(x) {
+                return false
+            }
+        }
+        true
+    }
+
+    pub fn filter(self, keep: fn(T) -> Bool uses *) -> Set[T] {
+        var out = Set[T].new()
+        for x in self {
+            if keep(x) {
+                out.add(x)
+            }
+        }
+        out
+    }
+}
+
+impl[T: Ord] Set[T] {
+    // The elements in ascending order.
+    pub fn sorted(self) -> [T] {
+        self.to_list().sorted()
     }
 }

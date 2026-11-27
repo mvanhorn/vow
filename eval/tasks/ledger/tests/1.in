@@ -1,0 +1,10 @@
+deposit x 1
+open x
+
+withdraw x 0
+withdraw x 1
+deposit x 10 extra
+open y
+transfer y x 1
+transfer x y 10
+transfer x x 1
