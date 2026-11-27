@@ -18,6 +18,8 @@ mod native;
 const EXIT_ERRORS: u8 = 1;
 const EXIT_USAGE: u8 = 2;
 const EXIT_BUG: u8 = 3;
+/// Stack for the compiler thread: 256 MiB, reserved rather than committed.
+const STACK_SIZE: usize = 256 << 20;
 
 const HELP: &str = "\
 vow: the Vow toolchain
@@ -145,13 +147,25 @@ fn guarded(args: &[String], cmd: &str, f: fn(Opts) -> ExitCode) -> ExitCode {
     let json = opts.json;
     let path = opts.path.display().to_string();
     std::panic::set_hook(Box::new(|_| {}));
-    match std::panic::catch_unwind(move || {
-        // Lets tests exercise the internal fault path on demand.
-        if std::env::var_os("VOW_FORCE_INTERNAL_FAULT").is_some() {
-            panic!("forced internal fault (VOW_FORCE_INTERNAL_FAULT is set)");
-        }
-        f(opts)
-    }) {
+    // The passes walk the syntax tree recursively; the parser bounds its
+    // depth (MAX_NESTING), and a large stack keeps every pass well inside
+    // that bound on every platform.
+    let run = std::thread::Builder::new()
+        .name("vow".into())
+        .stack_size(STACK_SIZE)
+        .spawn(move || {
+            // Lets tests exercise the internal fault path on demand.
+            if std::env::var_os("VOW_FORCE_INTERNAL_FAULT").is_some() {
+                panic!("forced internal fault (VOW_FORCE_INTERNAL_FAULT is set)");
+            }
+            f(opts)
+        });
+    let result = match run {
+        Ok(handle) => handle.join(),
+        Err(e) => Err(Box::new(format!("cannot start the compiler thread: {e}"))
+            as Box<dyn std::any::Any + Send>),
+    };
+    match result {
         Ok(code) => code,
         Err(payload) => {
             let message = payload

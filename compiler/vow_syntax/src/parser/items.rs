@@ -558,6 +558,7 @@ fn variant(p: &mut Parser) {
     } else if p.at(L_BRACE) {
         // Named fields are not part of Vow (E0115).
         let open = p.current_span();
+        let name_end = p.prev_end();
         let body_start = p.current_span().start;
         p.start(FIELD_LIST);
         p.bump();
@@ -574,8 +575,7 @@ fn variant(p: &mut Parser) {
             if p.eat(COLON) {
                 let t0 = p.current_span().start;
                 ty(p);
-                let t1 = p.prev_end();
-                types.push(p.text_of(vow_diag::Span::new(t0, t1)).to_string());
+                types.push(p.text_of(p.since(t0)).to_string());
             }
             p.finish();
             if !p.eat(COMMA) {
@@ -585,7 +585,7 @@ fn variant(p: &mut Parser) {
         p.eat_newlines();
         let closed = p.eat(R_BRACE);
         p.finish();
-        let span = vow_diag::Span::new(body_start, p.prev_end());
+        let span = p.since(body_start);
         let d = p
             .error(
                 "E0115",
@@ -598,7 +598,9 @@ fn variant(p: &mut Parser) {
             );
         if closed {
             let fixed = format!("({})", types.join(", "));
-            d.fix_edit(Safety::Safe, format!("write `{fixed}`"), span, fixed);
+            // `Circle { r: Float }` becomes `Circle(Float)`.
+            let at = vow_diag::Span::new(name_end.min(span.start), span.end);
+            d.fix_edit(Safety::Safe, format!("write `{fixed}`"), at, fixed);
         }
         let _ = open;
     }

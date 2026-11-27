@@ -12,9 +12,13 @@ const FN_HABITS: &[&str] = &["def", "func", "function", "fun"];
 const NULL_HABITS: &[&str] = &["null", "nil", "undefined", "NULL"];
 
 pub(crate) fn block(p: &mut Parser) {
+    if !p.enter() {
+        return;
+    }
     let saved_guard = std::mem::replace(&mut p.in_guard, false);
     block_inner(p);
     p.in_guard = saved_guard;
+    p.leave();
 }
 
 fn block_inner(p: &mut Parser) {
@@ -74,7 +78,7 @@ fn statement(p: &mut Parser) {
             p.bump();
             let t0 = p.current_span().start;
             expr(p);
-            let target = p.text_of(Span::new(t0, p.prev_end())).to_string();
+            let target = p.text_of(p.since(t0)).to_string();
             p.finish();
             increment_error(p, op_kind, op.cover(Span::at(p.prev_end())), &target);
         }
@@ -89,11 +93,11 @@ fn statement(p: &mut Parser) {
                 p.finish();
             } else if (p.at(PLUS2) || p.at(MINUS2)) && !p.newline_before() {
                 let op_kind = p.current();
-                let target = p.text_of(Span::new(start, p.prev_end())).to_string();
+                let target = p.text_of(p.since(start)).to_string();
                 p.start_at(cp, ASSIGN_STMT);
                 p.bump();
                 p.finish();
-                increment_error(p, op_kind, Span::new(start, p.prev_end()), &target);
+                increment_error(p, op_kind, p.since(start), &target);
             } else {
                 p.start_at(cp, EXPR_STMT);
                 p.finish();
@@ -218,6 +222,17 @@ fn is_comparison(k: SyntaxKind) -> bool {
 }
 
 pub(crate) fn expr_bp(p: &mut Parser, min: u8) {
+    if !p.enter() {
+        return;
+    }
+    let depth = p.depth;
+    expr_bp_inner(p, min);
+    // Operator chains deepen the tree without recursing; undo them too.
+    p.depth = depth;
+    p.leave();
+}
+
+fn expr_bp_inner(p: &mut Parser, min: u8) {
     let cp = p.checkpoint();
     let start = p.current_span().start;
     if !unary(p) {
@@ -257,6 +272,13 @@ pub(crate) fn expr_bp(p: &mut Parser, min: u8) {
         if bp < min {
             break;
         }
+        // Each operator of a chain wraps the tree one level deeper.
+        if p.depth >= super::MAX_NESTING {
+            p.too_deep();
+            p.skip_until(&[COMMA, SEMI, R_PAREN, R_BRACK, R_BRACE], true);
+            break;
+        }
+        p.depth += 1;
         if op == PIPE && matches!(p.nth(1), PIPE) {
             op = PIPE;
         }
@@ -281,7 +303,7 @@ pub(crate) fn expr_bp(p: &mut Parser, min: u8) {
                 );
             }
         }
-        let lhs_span = Span::new(start, p.prev_end());
+        let lhs_span = p.since(start);
         p.start_at(
             cp,
             if matches!(op, DOT2 | DOT2EQ) {
@@ -297,7 +319,7 @@ pub(crate) fn expr_bp(p: &mut Parser, min: u8) {
         expr_bp(p, bp + 1);
         p.finish();
         if is_comparison(op) {
-            last_cmp = Some((lhs_span, Span::new(rhs_start, p.prev_end())));
+            last_cmp = Some((lhs_span, p.since(rhs_start)));
         } else {
             last_cmp = None;
         }
@@ -319,7 +341,7 @@ fn as_habit(p: &mut Parser, cp: crate::tree::Checkpoint, start: u32) {
         p.expected("a type after `as`");
     }
     p.finish();
-    let ty_text = p.text_of(Span::new(t0, p.prev_end())).to_string();
+    let ty_text = p.text_of(p.since(t0)).to_string();
     let method = conversion_method(&ty_text);
     let span = as_span.cover(Span::at(p.prev_end()));
     // Replace ` as T`, with the spaces before `as`, by `.to_t()`.
@@ -396,7 +418,7 @@ fn unary(p: &mut Parser) -> bool {
             let t0 = p.current_span().start;
             expr_bp(p, 11);
             p.finish();
-            let target = p.text_of(Span::new(t0, p.prev_end())).to_string();
+            let target = p.text_of(p.since(t0)).to_string();
             increment_error(p, op, start.cover(Span::at(p.prev_end())), &target);
             true
         }
@@ -1125,8 +1147,10 @@ fn map_literal(p: &mut Parser) {
                     span,
                     format!("map entries use `:` between key and value, not `{bad}`"),
                 )
-                .label("write `:`")
-                .fix_edit(Safety::Safe, "replace with `:`", span, ":");
+                .label("write `:`");
+                // `"a" => 1` becomes `"a": 1`, without the space before.
+                let from = Span::new(p.prev_end().min(span.start), span.end);
+                p.safe_fix("replace with `:`", from, ":");
                 p.bump_as(COLON);
             }
             _ => {
@@ -1231,7 +1255,7 @@ fn pipe_closure(p: &mut Parser) {
             if p.eat(COLON) {
                 ty(p);
             }
-            names.push(p.text_of(Span::new(n0, p.prev_end())).to_string());
+            names.push(p.text_of(p.since(n0)).to_string());
             p.finish();
             if !p.eat(COMMA) {
                 break;
@@ -1242,7 +1266,7 @@ fn pipe_closure(p: &mut Parser) {
         }
     }
     p.finish();
-    let head = Span::new(start.start, p.prev_end());
+    let head = p.since(start.start);
     let saved = p.no_struct;
     p.no_struct = false;
     if p.at(L_BRACE) {

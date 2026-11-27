@@ -14,6 +14,14 @@ pub(crate) fn at_type_start(p: &Parser) -> bool {
 }
 
 pub(crate) fn ty(p: &mut Parser) {
+    if !p.enter() {
+        return;
+    }
+    ty_inner(p);
+    p.leave();
+}
+
+fn ty_inner(p: &mut Parser) {
     let cp = p.checkpoint();
     base_type(p);
     while p.at(QUESTION) {
@@ -70,12 +78,12 @@ fn base_type(p: &mut Parser) {
             p.bump();
             let k0 = p.current_span().start;
             ty(p);
-            let k = p.text_of(Span::new(k0, p.prev_end())).to_string();
+            let k = p.text_of(p.since(k0)).to_string();
             let mut v = String::new();
             if p.eat(COLON) {
                 let v0 = p.current_span().start;
                 ty(p);
-                v = p.text_of(Span::new(v0, p.prev_end())).to_string();
+                v = p.text_of(p.since(v0)).to_string();
             }
             let closed = p.eat(R_BRACE);
             p.finish();
@@ -101,7 +109,7 @@ fn base_type(p: &mut Parser) {
             ty(p);
             p.finish();
             let span = start.cover(Span::at(p.prev_end()));
-            let inner_text = p.text_of(Span::new(inner, p.prev_end())).to_string();
+            let inner_text = p.text_of(p.since(inner)).to_string();
             p.error("E0118", span, "Vow has no references or pointers")
                 .label("not a type")
                 .note("every type is a value; to let a function change a caller's variable, declare the parameter `inout` (spec 3.4)")
@@ -169,7 +177,7 @@ pub(crate) fn type_args(p: &mut Parser) {
 
 /// `List<Int>` (E0117), or `Map<K, V>` (E0116).
 fn angle_type_args(p: &mut Parser, start: Span) {
-    let name = p.text_of(Span::new(start.start, p.prev_end())).to_string();
+    let name = p.text_of(p.since(start.start)).to_string();
     p.start(TYPE_ARGS);
     let lt = p.current_span();
     p.bump();
@@ -180,7 +188,7 @@ fn angle_type_args(p: &mut Parser, start: Span) {
         }
         let a0 = p.current_span().start;
         ty(p);
-        args.push(p.text_of(Span::new(a0, p.prev_end())).to_string());
+        args.push(p.text_of(p.since(a0)).to_string());
         if !p.eat(COMMA) {
             break;
         }
@@ -275,7 +283,7 @@ pub(crate) fn generic_params(p: &mut Parser) {
             bounds_list(p);
             p.finish();
         }
-        names.push(p.text_of(Span::new(n0, p.prev_end())).to_string());
+        names.push(p.text_of(p.since(n0)).to_string());
         p.finish();
         if !p.eat(COMMA) {
             break;
