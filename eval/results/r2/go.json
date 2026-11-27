@@ -1,0 +1,60 @@
+{
+ "summary": {
+  "lang": "go",
+  "tasks_fully_solved": 5,
+  "tasks": 5,
+  "tests_passed": 30,
+  "tests_total": 30,
+  "compile_attempts": 5,
+  "failed_compiles": 0,
+  "first_compile_clean": 5,
+  "loc": 779
+ },
+ "tasks": {
+  "bigmul": {
+   "present": true,
+   "passed": 4,
+   "total": 4,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 177,
+   "builds": true
+  },
+  "exprcalc2": {
+   "present": true,
+   "passed": 5,
+   "total": 5,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 253,
+   "builds": true
+  },
+  "jsonagg": {
+   "present": true,
+   "passed": 11,
+   "total": 11,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 169,
+   "builds": true
+  },
+  "lru": {
+   "present": true,
+   "passed": 5,
+   "total": 5,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 91,
+   "builds": true
+  },
+  "orders2": {
+   "present": true,
+   "passed": 5,
+   "total": 5,
+   "compiles": 1,
+   "failed_compiles": 0,
+   "loc": 89,
+   "builds": true
+  }
+ }
+}

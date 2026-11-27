@@ -67,11 +67,44 @@ struct VowTI {
 static inline void vow_str_retain(VowStr *s) {
     if (s->rc != VOW_IMMORTAL) s->rc++;
 }
+/* Short strings come from two size-class free lists (32 and 64 bytes),
+ * which avoids most malloc/free traffic for keys, words and numbers. */
+typedef struct VowFree { struct VowFree *next; } VowFree;
+static VowFree *vow_str_pool[2];
+static int vow_str_pool_n[2];
+static inline int vow_str_class(int64_t len) {
+    size_t total = sizeof(VowStr) + (size_t)len + 1;
+    return total <= 32 ? 0 : total <= 64 ? 1 : -1;
+}
+static inline VowStr *vow_str_alloc(int64_t len) {
+    int c = vow_str_class(len);
+    if (c >= 0) {
+        VowFree *f = vow_str_pool[c];
+        if (f) {
+            vow_str_pool[c] = f->next;
+            vow_str_pool_n[c]--;
+            return (VowStr *)f;
+        }
+        return vow_alloc(c == 0 ? 32 : 64);
+    }
+    return vow_alloc(sizeof(VowStr) + len + 1);
+}
+static inline void vow_str_free(VowStr *s) {
+    int c = vow_str_class(s->len);
+    if (c >= 0 && vow_str_pool_n[c] < 65536) {
+        VowFree *f = (VowFree *)s;
+        f->next = vow_str_pool[c];
+        vow_str_pool[c] = f;
+        vow_str_pool_n[c]++;
+        return;
+    }
+    free(s);
+}
 static inline void vow_str_release(VowStr *s) {
-    if (s->rc != VOW_IMMORTAL && --s->rc == 0) free(s);
+    if (s->rc != VOW_IMMORTAL && --s->rc == 0) vow_str_free(s);
 }
 static VowStr *vow_str_new(const char *p, int64_t n) {
-    VowStr *s = vow_alloc(sizeof(VowStr) + n + 1);
+    VowStr *s = vow_str_alloc(n);
     s->rc = 1;
     s->len = n;
     if (n) memcpy(s->data, p, n);
@@ -209,9 +242,13 @@ static bool ti_int_eq(const void *a, const void *b) { return *(const int64_t *)a
 static int64_t ti_int_cmp(const void *a, const void *b) { return vow_cmp_int(*(const int64_t *)a, *(const int64_t *)b); }
 static int64_t ti_int_hash(const void *a) { return vow_hash_int(*(const int64_t *)a); }
 static VowStr *ti_int_show(const void *a) {
-    char t[32];
-    int n = snprintf(t, sizeof t, "%lld", (long long)*(const int64_t *)a);
-    return vow_str_new(t, n);
+    char t[24];
+    int64_t x = *(const int64_t *)a;
+    uint64_t u = x < 0 ? (uint64_t)0 - (uint64_t)x : (uint64_t)x;
+    char *p = t + sizeof t;
+    do { *--p = (char)('0' + u % 10); u /= 10; } while (u);
+    if (x < 0) *--p = '-';
+    return vow_str_new(p, (int64_t)(t + sizeof t - p));
 }
 static const VowTI vow_ti_Int = {8, 0, 0, ti_int_eq, ti_int_cmp, ti_int_hash, ti_int_show, "Int"};
 
@@ -484,13 +521,36 @@ static void vow_merge_sort(char *a, char *tmp, int64_t n, int64_t sz, const VowT
     while (j < n) memcpy(tmp + (k++) * sz, a + (j++) * sz, sz);
     memcpy(a, tmp, n * sz);
 }
+/* LSD radix sort on int64 (8 passes of 8 bits, sign bit flipped). */
+static void vow_sort_ints(int64_t *a, int64_t n) {
+    if (n < 64) {
+        for (int64_t i = 1; i < n; i++) {
+            int64_t x = a[i], j = i - 1;
+            while (j >= 0 && a[j] > x) { a[j + 1] = a[j]; j--; }
+            a[j + 1] = x;
+        }
+        return;
+    }
+    uint64_t *src = (uint64_t *)a, *buf = vow_alloc(n * sizeof(uint64_t)), *dst = buf;
+    for (int64_t i = 0; i < n; i++) src[i] ^= 0x8000000000000000ULL;
+    for (int shift = 0; shift < 64; shift += 8) {
+        int64_t count[257] = {0};
+        for (int64_t i = 0; i < n; i++) count[((src[i] >> shift) & 0xff) + 1]++;
+        if (count[((src[0] >> shift) & 0xff) + 1] == n) continue; /* all equal in this byte */
+        for (int b = 0; b < 256; b++) count[b + 1] += count[b];
+        for (int64_t i = 0; i < n; i++) dst[count[(src[i] >> shift) & 0xff]++] = src[i];
+        uint64_t *t = src; src = dst; dst = t;
+    }
+    if (src != (uint64_t *)a) memcpy(a, src, n * sizeof(uint64_t));
+    for (int64_t i = 0; i < n; i++) ((uint64_t *)a)[i] ^= 0x8000000000000000ULL;
+    free(buf);
+}
 static void vow_list_sort(VowList **lp, const VowTI *ti) {
     (void)ti;
     VowList *l = vow_list_unique(lp);
     if (l->len < 2) return;
     if (l->ti == &vow_ti_Int) {
-        vow_sort_ti = l->ti;
-        qsort(l->data, l->len, l->ti->size, vow_sort_cmp); /* ints: stability is irrelevant */
+        vow_sort_ints((int64_t *)l->data, l->len); /* ints: stability is irrelevant */
         return;
     }
     char *tmp = vow_alloc(l->len * l->ti->size);
@@ -827,7 +887,7 @@ static VowStr *ti_clo_show(const void *a) { (void)a; return vow_str_cstr("<fn>")
 
 static int64_t vow_str_len(VowStr *s) { return s->len; }
 static VowStr *vow_str_concat(VowStr *a, VowStr *b) {
-    VowStr *s = vow_alloc(sizeof(VowStr) + a->len + b->len + 1);
+    VowStr *s = vow_str_alloc(a->len + b->len);
     s->rc = 1;
     s->len = a->len + b->len;
     memcpy(s->data, a->data, a->len);

@@ -1,0 +1,8 @@
+Some(7)
+Some(7)
+Some(7)
+Some(Leaf(7))
+Err("broken")
+Err("broken")
+Err("broken")
+Ok(2)

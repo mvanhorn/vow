@@ -1,47 +1,103 @@
 //! Formatter and API summaries.
 
-/// List public declarations with their doc comments.
+/// List public declarations with their doc comments. Public structs and
+/// enums are shown with their bodies; impl blocks only when they have
+/// public members.
 pub fn api_summary(src: &str) -> String {
     let mut out = String::new();
     let mut doc: Vec<String> = Vec::new();
     let mut depth = 0i32;
-    let mut impl_header: Option<String> = None;
+    let mut in_impl = false;
+    let mut pending_impl: Option<String> = None;
+    let mut body_until: Option<i32> = None; // printing a pub struct/enum body
     for line in src.lines() {
         let t = line.trim();
+        let delta = bracket_delta(t).0;
+        if let Some(d) = body_until {
+            depth += count_braces(t);
+            if !t.starts_with("//") && !t.is_empty() {
+                let ind = if depth <= d { "" } else { "    " };
+                out.push_str(&format!("{ind}{t}\n"));
+            }
+            if depth <= d {
+                body_until = None;
+            }
+            let _ = delta;
+            continue;
+        }
         if let Some(c) = t.strip_prefix("//") {
             doc.push(c.trim().to_string());
             continue;
         }
         if depth == 0 && t.starts_with("impl") {
-            impl_header = Some(t.trim_end_matches('{').trim().to_string());
-            out.push_str(&format!("\n{}\n", impl_header.as_ref().unwrap()));
+            pending_impl = Some(t.trim_end_matches('{').trim().to_string());
+            in_impl = true;
         }
-        let is_decl = (depth == 0 || (depth == 1 && impl_header.is_some()))
+        let is_decl = (depth == 0 || (depth == 1 && in_impl))
             && (t.starts_with("pub ") || t.starts_with("extern") && t.contains(" pub fn "));
         if is_decl {
+            if depth == 1 {
+                if let Some(h) = pending_impl.take() {
+                    out.push_str(&format!("\n{h}\n"));
+                }
+            }
             let sig = t.trim_end_matches('{').trim().replace("pub ", "");
             let sig = if let Some(i) = sig.find("fn ") { if sig.starts_with("extern") { sig[i..].to_string() } else { sig } } else { sig };
             let indent = if depth == 1 { "    " } else { "" };
+            if depth == 0 {
+                out.push('\n');
+            }
             for d in &doc {
                 out.push_str(&format!("{indent}// {d}\n"));
+            }
+            let is_type = depth == 0 && (sig.starts_with("struct ") || sig.starts_with("enum ") || sig.starts_with("interface "));
+            if is_type && t.ends_with('{') {
+                out.push_str(&format!("{sig} {{\n"));
+                body_until = Some(depth);
+                depth += count_braces(t);
+                doc.clear();
+                continue;
             }
             out.push_str(&format!("{indent}{sig}\n"));
         }
         if !t.is_empty() {
             doc.clear();
         }
-        for ch in t.chars() {
-            match ch {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => {}
-            }
-        }
+        depth += count_braces(t);
         if depth == 0 {
-            impl_header = None;
+            in_impl = false;
+            pending_impl = None;
         }
     }
-    out
+    out.trim_start().to_string()
+}
+
+/// Net `{`/`}` count of a line, ignoring strings and comments.
+fn count_braces(line: &str) -> i32 {
+    let mut d = 0;
+    let mut in_str = false;
+    let mut esc = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_str = true,
+            '/' if chars.peek() == Some(&'/') => break,
+            '{' => d += 1,
+            '}' => d -= 1,
+            _ => {}
+        }
+    }
+    d
 }
 
 pub fn cmd(files: &[String], check_only: bool) -> i32 {
