@@ -11,7 +11,11 @@ rust-version.workspace = true
 name = "vow"
 path = "src/main.rs"
 
+[features]
+llvm = ["dep:vow_llvm"]
+
 [dependencies]
+vow_llvm = { path = "../vow_llvm", optional = true }
 serde_json.workspace = true
 vow_db.workspace = true
 vow_diag.workspace = true

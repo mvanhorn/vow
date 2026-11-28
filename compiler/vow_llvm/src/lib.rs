@@ -1,6 +1,7 @@
 //! Object emission for the Vow release backend.
 
 pub mod abi;
+mod entry;
 pub mod lower;
 
 use inkwell::module::Module;
@@ -46,6 +47,16 @@ pub fn emit(module: &Module<'_>, machine: &TargetMachine) -> Result<Vec<u8>, Str
         .write_to_memory_buffer(module, FileType::Object)
         .map(|buffer| buffer.as_slice().to_vec())
         .map_err(|e| e.to_string())
+}
+
+/// Compile a checked Vow program to an object for the native linker.
+pub fn compile(program: &vow_ir::ir::Program, triple: &str) -> Result<Vec<u8>, String> {
+    let ctx = inkwell::context::Context::create();
+    let module = ctx.create_module("vow");
+    let machine = configure(&module, triple)?;
+    lower::lower(&ctx, &module, program)?;
+    entry::define(&ctx, &module, program)?;
+    emit(&module, &machine)
 }
 
 #[cfg(test)]

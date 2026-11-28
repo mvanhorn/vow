@@ -330,7 +330,7 @@ fn build_native(
         ExitCode::from(EXIT_BUG)
     })?;
     let exe = crate::native::exe_in(dir.path(), &target);
-    if let Err(e) = crate::native::build(p, &target, o.release, &exe) {
+    if let Err(e) = crate::native::build(p, &o.backend, &target, o.release, &exe) {
         eprintln!("error: {e}");
         return Err(ExitCode::from(EXIT_BUG));
     }
@@ -357,7 +357,7 @@ pub fn build(o: BuildOpts) -> ExitCode {
         .output
         .clone()
         .unwrap_or_else(|| crate::native::default_output(&o.path, &target));
-    match crate::native::build(&p, &target, o.release, &out) {
+    match crate::native::build(&p, &o.backend, &target, o.release, &out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -368,11 +368,14 @@ pub fn build(o: BuildOpts) -> ExitCode {
 
 /// The backends that run programs: the interpreter and Cranelift.
 fn backend_ready(o: &BuildOpts, cmd: &str) -> Result<(), ExitCode> {
-    if o.backend == "interp" || o.backend == "cranelift" {
+    if o.backend == "interp"
+        || o.backend == "cranelift"
+        || (o.backend == "llvm" && cfg!(feature = "llvm"))
+    {
         return Ok(());
     }
     eprintln!(
-        "error: `vow {cmd}` with the {} backend is not implemented yet; use `--backend interp`",
+        "error: `vow {cmd}` with the {} backend requires a compiler built with the llvm feature",
         o.backend
     );
     Err(ExitCode::from(EXIT_BUG))

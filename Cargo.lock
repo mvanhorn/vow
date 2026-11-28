@@ -756,6 +756,7 @@ dependencies = [
  "vow_diag",
  "vow_hir",
  "vow_ir",
+ "vow_llvm",
  "vow_types",
 ]
 

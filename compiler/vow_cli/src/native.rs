@@ -257,6 +257,7 @@ fn driver_cmd(
 /// nothing they need.
 pub fn build(
     p: &vow_ir::ir::Program,
+    backend: &str,
     target: &str,
     release: bool,
     out: &Path,
@@ -265,7 +266,12 @@ pub fn build(
         target: Some(target.to_string()),
         optimize: release,
     };
-    let obj = vow_cranelift::compile(p, &o)?;
+    let obj = match backend {
+        "cranelift" => vow_cranelift::compile(p, &o)?,
+        #[cfg(feature = "llvm")]
+        "llvm" => vow_llvm::compile(p, target)?,
+        _ => return Err(format!("unavailable native backend {backend}")),
+    };
     // For debugging the backend: keep a copy of the object file.
     if let Some(keep) = std::env::var_os("VOW_SAVE_OBJ") {
         let _ = std::fs::write(keep, &obj);
