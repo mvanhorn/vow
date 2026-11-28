@@ -1459,6 +1459,12 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 self.fx.rt(self.be, "vow_list_truncate", &[xs, k]);
                 Val::Zst
             }
+            ListSortInteger(kind) => {
+                let xs = self.arg_addr(&args[0]);
+                self.fx
+                    .rt(self.be, vow_ir::ir::integer_sort_symbol(kind), &[xs]);
+                Val::Zst
+            }
             ListSwap => {
                 let cur = self.arg_val(&args[0]).v();
                 let n = self.list_len(cur);

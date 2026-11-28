@@ -194,6 +194,57 @@ unsafe fn elem(p: &ListPayload, i: u64) -> *mut u8 {
     p.data.add((i * p.elem_size as u64) as usize)
 }
 
+/// The compiler selects the entry point for the list's exact element type.
+/// Equal built-in integers have identical representations.
+unsafe fn sort_integer_list<T: Ord>(cell: *mut *mut VowCell) {
+    if (*payload(*cell)).len < 2 {
+        return;
+    }
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    std::slice::from_raw_parts_mut(p.data.cast::<T>(), p.len as usize).sort_unstable();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i8(cell: *mut *mut VowCell) {
+    sort_integer_list::<i8>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i16(cell: *mut *mut VowCell) {
+    sort_integer_list::<i16>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i32(cell: *mut *mut VowCell) {
+    sort_integer_list::<i32>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i64(cell: *mut *mut VowCell) {
+    sort_integer_list::<i64>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u8(cell: *mut *mut VowCell) {
+    sort_integer_list::<u8>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u16(cell: *mut *mut VowCell) {
+    sort_integer_list::<u16>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u32(cell: *mut *mut VowCell) {
+    sort_integer_list::<u32>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u64(cell: *mut *mut VowCell) {
+    sort_integer_list::<u64>(cell);
+}
+
 /// Appends the element at `src` (moved in).
 #[no_mangle]
 pub unsafe extern "C" fn vow_list_push(cell: *mut *mut VowCell, src: *const u8) {

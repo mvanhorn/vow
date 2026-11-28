@@ -667,6 +667,7 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
         "vow_rt_live_cells" => (&[], &[I64]),
         "vow_list_new" => (&[I64, I32, I32, P], &[P]),
         "vow_list_unique" => (&[P], &[]),
+        name if name.starts_with("vow_list_sort_") => (&[P], &[]),
         "vow_list_push" | "vow_list_pop" => (&[P, P], &[]),
         "vow_list_set" | "vow_list_insert" | "vow_list_remove" => (&[P, I64, P], &[]),
         "vow_list_truncate" => (&[P, I64], &[]),

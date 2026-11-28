@@ -1749,10 +1749,14 @@ impl[T] List[T] {
         out
     }
     pub fn sort(inout self) where T: Ord {
-        self = __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+        if !__list_sort_integer(inout self) {
+            self = __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+        }
     }
     pub fn sorted(self) -> [T] where T: Ord {
-        __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+        var out = self
+        out.sort()
+        out
     }
     pub fn sort_by(inout self, f: fn(T, T) -> Int uses *) {
         self = __merge_sort(self, f)
@@ -3529,6 +3533,7 @@ fn __list_insert[T](inout xs: [T], i: Int, v: T)
 fn __list_remove[T](inout xs: [T], i: Int) -> T
 fn __list_truncate[T](inout xs: [T], n: Int)
 fn __list_swap[T](inout xs: [T], i: Int, j: Int)
+fn __list_sort_integer[T](inout xs: [T]) -> Bool
 fn __float_to_str[F](x: F) -> Str
 fn __float_fixed(x: Float, digits: Int) -> Str
 fn __str_to_float(s: Str) -> Float

@@ -1150,6 +1150,14 @@ impl<'p> Interp<'p> {
                 }
                 Ok(V::Unit)
             }
+            ListSortInteger(_) => {
+                let c = self.unique_list(&mut a[0])?;
+                self.list_mut(c)?.sort_unstable_by_key(|v| match v {
+                    V::Int(n) => *n,
+                    _ => unreachable!("integer sort on a non-integer element"),
+                });
+                Ok(V::Unit)
+            }
             ListSwap => {
                 let V::List(c0) = a[0] else {
                     return internal("ListSwap of a non-list");

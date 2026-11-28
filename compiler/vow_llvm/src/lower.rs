@@ -325,6 +325,17 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 )
                 .map(|v| Some(v.into()));
             }
+            if let Intrinsic::ListSortInteger(kind) = op {
+                let ptr = ctx.ptr_type(Default::default());
+                let name = vow_ir::ir::integer_sort_symbol(kind);
+                let fun = module.get_function(name).unwrap_or_else(|| {
+                    module.add_function(name, ctx.void_type().fn_type(&[ptr.into()], false), None)
+                });
+                builder
+                    .build_call(fun, &[arg(0)?.into()], "")
+                    .map_err(|e| e.to_string())?;
+                return Ok(None);
+            }
             use Intrinsic::{
                 ListGet, ListInsert, ListLen, ListPop, ListPush, ListRemove, ListSet, ListSlice,
                 ListSwap, ListTruncate,

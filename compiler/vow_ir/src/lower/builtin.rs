@@ -175,6 +175,17 @@ impl FnCx<'_, '_> {
             Some(cx.binary_values(op, &t, a, b, loc))
         };
         match name {
+            "__list_sort_integer" => {
+                let kind = match &t {
+                    Ty::Named(id, _) => self.l.b.int_kind(*id),
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    let unit = self.l.unit();
+                    self.call_intr(Intrinsic::ListSortInteger(k), avs.to_vec(), unit, loc);
+                }
+                Some(Operand::Const(Const::Bool(kind.is_some()), ty))
+            }
             "__eq" => bin(self, EQ2),
             "__add" => bin(self, PLUS),
             "__mul" => bin(self, STAR),

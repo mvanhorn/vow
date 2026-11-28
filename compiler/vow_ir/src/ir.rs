@@ -308,6 +308,8 @@ pub enum Intrinsic {
     ListTruncate,
     /// (inout xs, i, j)
     ListSwap,
+    /// Natural order for a list of built-in integers.
+    ListSortInteger(vow_types::builtins::IntKind),
     /// (inout b): makes the box unique by copying it when shared
     BoxUnique,
     /// (v owned) -> Box[T]
@@ -343,6 +345,22 @@ pub enum Intrinsic {
     Exit,
     /// () -> Int: live cells, for tests of the leak checker
     LiveCells,
+}
+
+/// Each native entry point sorts one element type, so other widths can be
+/// discarded by the linker.
+pub fn integer_sort_symbol(kind: vow_types::builtins::IntKind) -> &'static str {
+    match (kind.bits, kind.signed) {
+        (8, true) => "vow_list_sort_i8",
+        (16, true) => "vow_list_sort_i16",
+        (32, true) => "vow_list_sort_i32",
+        (64, true) => "vow_list_sort_i64",
+        (8, false) => "vow_list_sort_u8",
+        (16, false) => "vow_list_sort_u16",
+        (32, false) => "vow_list_sort_u32",
+        (64, false) => "vow_list_sort_u64",
+        _ => unreachable!("unsupported integer width"),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
