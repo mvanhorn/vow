@@ -343,9 +343,20 @@ pub(crate) fn check_stack<'ctx>(
     let addr = b
         .build_ptr_to_int(sp, word, "stack_addr")
         .map_err(|e| e.to_string())?;
-    let limit = module
-        .get_global("vow_rt_stack_limit")
-        .unwrap_or_else(|| module.add_global(word, None, "vow_rt_stack_limit"));
+    let limit = module.get_global("vow_rt_stack_limit").unwrap_or_else(|| {
+        let limit = module.add_global(word, None, "vow_rt_stack_limit");
+        // The runtime archive defines this symbol in the executable. ELF code
+        // can address it directly without loading a pointer through the GOT.
+        if module
+            .get_triple()
+            .as_str()
+            .to_string_lossy()
+            .contains("-linux-")
+        {
+            limit.set_visibility(inkwell::GlobalVisibility::Hidden);
+        }
+        limit
+    });
     let low = b
         .build_load(word, limit.as_pointer_value(), "limit")
         .map_err(|e| e.to_string())?
