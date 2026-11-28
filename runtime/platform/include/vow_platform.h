@@ -153,6 +153,17 @@ uint8_t vow_coro_cancelled(void);
 uint8_t vow_coro_is_done(VowCoro *c);
 void vow_coro_free(VowCoro *c);
 
+/* ---- Runnable tasks --------------------------------------------------- */
+typedef struct VowSchedWorker VowSchedWorker;
+typedef void (*vow_sched_entry)(const VowSchedWorker *worker, void *arg);
+/* Run root and every transitively submitted entry, once each, on a pool of
+ * workers (>0). Returns after all entries and worker threads have exited.
+ * Worker creation failure returns an error without invoking root. */
+vow_status vow_sched_run(size_t workers, vow_sched_entry root, void *arg);
+/* worker is borrowed for its entry invocation. Submitted arg must remain
+ * live for the new invocation and be safe to access on another thread. */
+vow_status vow_sched_submit(const VowSchedWorker *worker, vow_sched_entry entry, void *arg);
+
 /* ---- Threads and parkers --------------------------------------------- */
 typedef struct VowThread VowThread;
 typedef struct VowParker VowParker;

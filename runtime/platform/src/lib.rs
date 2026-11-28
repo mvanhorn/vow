@@ -46,6 +46,7 @@ pub mod net;
 pub mod poll;
 pub mod proc;
 pub mod rc;
+pub mod sched;
 pub mod stack;
 pub mod support;
 pub mod thread;
