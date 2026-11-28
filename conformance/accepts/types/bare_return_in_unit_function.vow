@@ -1,0 +1,16 @@
+// spec: 4.14, 6.6
+// mode: check
+fn note(c: Bool) uses io {
+    if c {
+        return
+    }
+    print("note")
+}
+
+fn main() uses io {
+    let f = fn() -> Int { return 2 }
+    let g = fn() uses io { print("g"); return }
+    note(false)
+    g()
+    print(f() + 1)
+}

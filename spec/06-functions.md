@@ -57,7 +57,7 @@ impl Counter {
 }
 ```
 
-An `impl Type { ... }` block declares functions that belong to a struct, enum or type alias declared in the same package. A function whose first parameter is `self` or `inout self` is a method, called as `value.method(args)`. Other functions in the block are associated functions, called as `Type.name(args)`. `self` must be the first parameter (E0112) and appears only in `impl` and `interface` blocks (E0214, E0224). `Self` names the implementing type inside an `impl` (E0204 elsewhere).
+An `impl Type { ... }` block declares functions that belong to a struct, enum or type alias declared in the same package; a block for any other type, such as `impl Int`, is rejected (E0232). A function whose first parameter is `self` or `inout self` is a method, called as `value.method(args)`. Other functions in the block are associated functions, called as `Type.name(args)`. `self` must be the first parameter (E0112) and appears only in `impl` and `interface` blocks (E0214, E0224). `Self` names the implementing type inside an `impl` (E0204 elsewhere).
 
 A type may have several `impl` blocks. Two methods or associated functions with the same name on one type are rejected (E0216). Calling a method without a receiver, `Counter.get()`, is rejected (E0230) with a fix to `value.get()`; calling an associated function on a value is rejected (E0231).
 

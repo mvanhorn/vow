@@ -1,0 +1,12 @@
+// spec: 13.5, 8.2
+import task
+import time
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](1)
+    let r = select {
+        recv(rx) -> v => "got",
+        after(time.ms(5)) => "late", // error: E0404 @9-14
+    }
+    print(r)
+}

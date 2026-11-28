@@ -1,0 +1,8 @@
+// spec: 2.12, 4.5
+import vault
+
+fn main() uses io {
+    let s = vault.make()
+    let t = vault.Secret { a: 5, ..s } // error: E0203 @36-37
+    print(t.a)
+}

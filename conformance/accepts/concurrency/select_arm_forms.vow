@@ -1,0 +1,18 @@
+// spec: 13.5, 8.2
+// mode: check
+import task
+import time
+
+fn main() uses io, task, clock {
+    let (tx, rx) = task.channel[Int](1)
+    let r = select {
+        send(tx, 4) => "sent",
+        default => "full",
+    }
+    print(r)
+    let r2 = select {
+        recv(rx) -> v => "got {v}",
+        after(time.ms(5)) => "late",
+    }
+    print(r2)
+}

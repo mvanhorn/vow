@@ -1,0 +1,6 @@
+// spec: 4.3, 3.3
+fn main() uses io {
+    var b = true
+    b += false // error: E0307 @5-15
+    print(b)
+}

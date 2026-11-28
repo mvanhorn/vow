@@ -1,0 +1,12 @@
+// spec: 4.11
+fn main() uses io {
+    let c = true
+    let x = loop {
+        if c {
+            break 42
+        } else {
+            break // error: E0301 @13-18
+        }
+    }
+    print(x)
+}

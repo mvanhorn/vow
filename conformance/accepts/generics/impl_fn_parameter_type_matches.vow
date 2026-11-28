@@ -1,0 +1,17 @@
+// spec: 7.4, 7.5
+// mode: check
+interface Handler {
+    fn run(self, f: fn(Int) -> Int) -> Int
+}
+
+struct H {}
+
+impl Handler for H {
+    fn run(self, f: fn(Int) -> Int) -> Int {
+        f(2)
+    }
+}
+
+fn main() uses io {
+    print(H {}.run(fn(x: Int) -> Int => x + 1))
+}

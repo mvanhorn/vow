@@ -1,0 +1,6 @@
+// spec: 4.8, 16.3
+// message: Vow spells it `or`
+fn main() uses io {
+    let o: Option[Int] = None
+    print(o.unwrap_or(0)) // error: E0316 @13-22
+}

@@ -1,0 +1,30 @@
+// spec: 4.13, 7.2, 10.3
+// mode: check
+struct Wrapped {
+    why: Str,
+}
+
+impl From[Str] for Wrapped {
+    fn from(s: Str) -> Wrapped {
+        Wrapped { why: s }
+    }
+}
+
+fn good[E: From[Str]]() -> Result[Int, E] {
+    let r: Result[Int, Str] = Ok(3)
+    let v = r?
+    Ok(v)
+}
+
+fn same[E](r: Result[Int, E]) -> Result[Int, E] {
+    let v = r?
+    Ok(v + 1)
+}
+
+fn main() uses io {
+    match good[Wrapped]() {
+        Ok(v) => print(v),
+        Err(e) => print(e.why),
+    }
+    print(same[Str](Ok(1)))
+}

@@ -1,0 +1,9 @@
+// spec: 4.8
+// mode: check
+fn main() uses io {
+    let o: Option[Int] = None
+    print(o.or(0))
+    var xs = [1, 2]
+    xs.push(3)
+    print(xs)
+}

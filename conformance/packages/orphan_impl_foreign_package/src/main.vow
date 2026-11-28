@@ -1,0 +1,12 @@
+// spec: 7.4, 12.1
+import kit
+
+impl kit.Label for kit.Box { // error: E0232 @1-27
+    fn label(self) -> Str {
+        "box"
+    }
+}
+
+fn main() uses io {
+    print(kit.Box { n: 1 }.label())
+}

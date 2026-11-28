@@ -389,6 +389,17 @@ impl Rules<'_> {
                 .label("recursive alias")
                 .note("an alias is another name for an existing type (2.13); declare a struct or enum for a recursive type");
             self.out.push(d);
+            return;
+        }
+        // Through other aliases: `type Tree = [Forest]`, `type Forest = [Tree]`.
+        if let Some(path) = alias_cycle(self.db, self.id) {
+            let span = info(self.db, self.id)
+                .map(|i| i.name_span)
+                .unwrap_or(Span::at(0));
+            let d = Diagnostic::error("E0212", self.loc(span), format!("type alias `{name}` refers to itself through {}", path.join(" and ")))
+                .label("recursive alias")
+                .note("an alias is another name for an existing type (2.14); declare a struct or enum for a recursive type");
+            self.out.push(d);
         }
     }
 
@@ -754,9 +765,36 @@ impl Rules<'_> {
 
     fn implementation(&mut self, n: &SyntaxNode) {
         let d = impl_def(self.db, self.id);
+        let here = package_of(self.db, self.id);
+        let bi = b(self.db);
+        let head_here = match &d.self_ty {
+            Ty::Named(h, _) => package_of(self.db, *h) == here,
+            _ => false,
+        };
         let Some((iface, _)) = d.iface.clone() else {
+            // `impl Type { ... }` adds functions to a struct, enum or alias
+            // declared in the same package (6.5).
+            if !head_here && !d.self_ty.has_error() {
+                let tname = show(self.db, &bi, &d.self_ty);
+                let e = Diagnostic::error("E0232", self.loc(Span::new(0, d.self_span.end)), format!("`impl {tname}` must be in the package that declares `{tname}`"))
+                    .label("type declared elsewhere")
+                    .note("an `impl Type` block belongs with the struct, enum or alias it extends (6.5); declare a function that takes the value, or an interface and implement it");
+                self.out.push(e);
+            }
             return;
         };
+        // The orphan rule: the interface or the type is declared in this
+        // package (7.4). Standard library pairs are reported below.
+        let iface_here = package_of(self.db, iface) == here;
+        if !iface_here && !head_here && here.is_some() && !d.self_ty.has_error() {
+            let iname = bi.display_name(self.db, iface);
+            let tname = show(self.db, &bi, &d.self_ty);
+            let e = Diagnostic::error("E0232", self.loc(Span::new(0, d.self_span.end)), format!("`{tname}` cannot implement `{iname}` here"))
+                .label("orphan implementation")
+                .note(format!("an implementation must be in the package that declares the interface or the type, and neither `{iname}` nor `{tname}` is declared in this package (7.4)"));
+            self.out.push(e);
+            return;
+        }
         let bi = b(self.db);
         let iname = bi.display_name(self.db, iface);
         let tname = show(self.db, &bi, &d.self_ty);
@@ -1319,7 +1357,17 @@ fn same_shape(a: &Ty, b: &Ty) -> bool {
         (Ty::Tuple(xs), Ty::Tuple(ys)) => {
             xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| same_shape(p, q))
         }
-        (Ty::Fn(f), Ty::Fn(g)) => f.params.len() == g.params.len() && same_shape(&f.ret, &g.ret),
+        // Function types match in their parameters, `inout` markers, result
+        // and effects (2.11).
+        (Ty::Fn(f), Ty::Fn(g)) => {
+            f.params.len() == g.params.len()
+                && f.params
+                    .iter()
+                    .zip(g.params.iter())
+                    .all(|(p, q)| p.inout == q.inout && same_shape(&p.ty, &q.ty))
+                && same_shape(&f.ret, &g.ret)
+                && (f.star || g.star || f.effects == g.effects)
+        }
         _ => a == b,
     }
 }
@@ -1448,4 +1496,68 @@ fn unify(a: &Ty, b: &Ty, owners: &[ItemId], s: &mut Bindings) -> bool {
         (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
         _ => a == b,
     }
+}
+
+/// The other aliases through which alias `start` names itself, if it does:
+/// each alias's target is searched for type names that resolve, in that
+/// alias's own file, to another alias (2.14).
+fn alias_cycle(db: &dyn Db, start: ItemId) -> Option<Vec<String>> {
+    fn refs(db: &dyn Db, id: ItemId) -> Vec<ItemId> {
+        let Some(node) = syntax(db, id) else {
+            return Vec::new();
+        };
+        let Some(target) = node
+            .children()
+            .find(|c| crate::lower::is_type_node(c.kind()))
+        else {
+            return Vec::new();
+        };
+        let names = crate::lower::Names::new(db, id.file(db));
+        target
+            .descendants()
+            .filter(|d| d.kind() == PATH_SEGMENT)
+            .filter_map(|s| s.first_token())
+            .filter_map(|t| match names.lookup(t.text()) {
+                Some(vow_hir::modules::Def::Item(i)) => Some(i),
+                _ => None,
+            })
+            .filter(|i| info(db, *i).is_some_and(|x| x.kind == ItemKind::Alias))
+            .collect()
+    }
+    let mut stack: Vec<(ItemId, Vec<ItemId>)> = refs(db, start)
+        .into_iter()
+        .filter(|i| *i != start)
+        .map(|i| (i, vec![i]))
+        .collect();
+    let mut seen: Vec<ItemId> = Vec::new();
+    while let Some((id, path)) = stack.pop() {
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id);
+        for next in refs(db, id) {
+            if next == start {
+                return Some(
+                    path.iter()
+                        .filter_map(|i| info(db, *i).map(|x| format!("`{}`", x.name)))
+                        .collect(),
+                );
+            }
+            let mut p = path.clone();
+            p.push(next);
+            stack.push((next, p));
+        }
+    }
+    None
+}
+
+/// The package that declares `id`, or `None` for the standard library.
+fn package_of(db: &dyn Db, id: ItemId) -> Option<u32> {
+    let file = id.file(db);
+    if vow_hir::items::is_std_path(file.path(db)) {
+        return None;
+    }
+    let m = module_of(db, file)?;
+    let ws = vow_db::Workspace::get(db);
+    Some(ws.modules(db)[m as usize].package)
 }

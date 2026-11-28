@@ -463,11 +463,20 @@ impl Infer<'_> {
                 }
                 let def = adt_def(self.db, sid);
                 let sname = self.b.display_name(self.db, sid);
+                let other_module =
+                    vow_hir::modules::module_of(self.db, sid.file(self.db)) != self.names.module;
                 let mut seen = Vec::new();
                 for f in p.children_of(STRUCT_PAT_FIELD) {
                     let Some(name) = ident(&f) else { continue };
                     match def.fields.iter().find(|x| x.name == name.text()) {
                         Some(field) => {
+                            // A pattern reads the field (2.12).
+                            if other_module && field.vis == vow_hir::items::Vis::Private {
+                                let d = Diagnostic::error("E0203", self.loc(name.span()), format!("field `{}` of `{sname}` is private", field.name))
+                                    .label("private field")
+                                    .note(format!("only code in the module that declares `{sname}` can read its private fields; leave it out with `..`, or use an accessor that module provides (2.12)"));
+                                self.err(d);
+                            }
                             seen.push(field.name.clone());
                             let ft = field.ty.subst(&|o, k| {
                                 if o == sid {

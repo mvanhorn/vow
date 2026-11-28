@@ -139,7 +139,7 @@ An arm uses `=>` (E0125 for `->` or `:`).
 
 `break` leaves the innermost loop and `continue` starts its next iteration. A loop may be labeled, `outer: for i in 0..n { ... }`, and `break outer` or `continue outer` then refers to it; an unknown label is rejected (E0237). `break` and `continue` outside a loop are rejected (E0312).
 
-`while` and `for` loops have type `()`. A `loop` has the type of the values given to its `break` statements, `break value`; a `loop` with no `break` has type `Never`. `break value` inside `while` or `for` is rejected (E0301).
+`while` and `for` loops have type `()`. A `loop` has the type of the values given to its `break` statements, `break value`; a `loop` with no `break` has type `Never`. `break value` inside `while` or `for` is rejected (E0301), and so is a `loop` where one `break` gives a value and another gives none.
 
 Changing a list while a `for` loop iterates it does not affect the iteration: the loop iterates the value the iterable had when the loop started (3.1).
 
@@ -159,7 +159,7 @@ let Some(user) = find(id) else {
 
 ## 4.14 return
 
-`return expr` leaves the enclosing function with a value; `return` alone returns `()`. Inside a closure, `return` leaves the closure. `return` has type `Never`.
+`return expr` leaves the enclosing function with a value; `return` alone returns `()`, and is rejected in a function or closure whose return type is not `()` (E0305). Inside a closure, `return` leaves the closure. `return` has type `Never`.
 
 A function with a non-`()` return type must not reach the end of its body without a value: if the last statement is not an expression of the return type and some path reaches the end, the program is rejected (E0305), at the body's last statement.
 

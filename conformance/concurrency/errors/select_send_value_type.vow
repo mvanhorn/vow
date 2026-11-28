@@ -1,0 +1,11 @@
+// spec: 13.5
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](1)
+    let r = select {
+        send(tx, "x") => "sent", // error: E0301 @18-21
+        default => "full",
+    }
+    print(r)
+}

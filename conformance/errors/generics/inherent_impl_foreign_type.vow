@@ -1,0 +1,10 @@
+// spec: 6.5, 7.4
+impl Int { // error: E0232 @1-9
+    fn twice(self) -> Int {
+        self * 2
+    }
+}
+
+fn main() uses io {
+    print(3.twice())
+}

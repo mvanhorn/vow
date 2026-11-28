@@ -149,6 +149,9 @@ pub struct Infer<'a> {
     pub last_call_effects: Effects,
     /// The first capture of each closure checked so far that cannot cross
     /// tasks, by the closure's span (3.8, 13.8).
+    /// The method whose arguments are being checked, and its name's span,
+    /// for diagnostics that suggest a different method (4.8).
+    pub method_name: Option<(String, Span)>,
     pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
     /// What a block's tail value captures, recorded before the block's
     /// locals go out of scope (3.8, 13.2).
@@ -222,6 +225,7 @@ impl<'a> Infer<'a> {
             last_call_discardable: false,
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
+            method_name: None,
             closure_unsendable: HashMap::new(),
             block_unsendable: HashMap::new(),
             closure_star: HashMap::new(),
@@ -606,6 +610,18 @@ impl<'a> Infer<'a> {
         .label(format!("this is `{fs}`"));
         let rf = self.resolve(found);
         let rw = self.resolve(want);
+        // `xs.append(3)`: `append` adds a list; one element is `push` (4.8).
+        if let (Some((m, mspan)), Ty::Named(o, args)) = (self.method_name.clone(), &rw) {
+            if m == "append"
+                && Some(*o) == self.b.list
+                && args.len() == 1
+                && self.unify_probe(&rf, &args[0])
+            {
+                d = d
+                    .note("`append` adds every element of another list; `push` adds one element")
+                    .fix_edit(Safety::Suggestion, "write `push`", self.loc(mspan), "push");
+            }
+        }
         if let Ty::Named(o, args) = &rw {
             if Some(*o) == self.b.option && args.len() == 1 && self.unify_probe(&rf, &args[0]) {
                 d = d.note("wrap the value to make an option: `Some(...)`".to_string());

@@ -1,0 +1,13 @@
+// spec: 13.5
+import task
+
+fn main() uses io, task {
+    let (tx, rx) = task.channel[Int](1)
+    tx.send(1)
+    let r = select {
+        recv(rx) -> v => "got",
+        default => "a",
+        default => "b", // error: E0902 @9-16
+    }
+    print(r)
+}
