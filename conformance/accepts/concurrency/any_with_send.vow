@@ -1,0 +1,31 @@
+// spec: 7.10, 13.8, 3.8
+// mode: check
+// The near miss: `Job` requires `Send`, so `any Job` is sendable; and every
+// `any I` implements `Show`.
+import task
+
+interface Job: Send {
+    fn run(self) -> Int
+}
+
+struct Count {
+    n: Int,
+}
+
+impl Job for Count {
+    fn run(self) -> Int {
+        self.n
+    }
+}
+
+fn spawn_job(j: any Job) -> Int uses task {
+    task.scope(fn(s) {
+        s.spawn(fn() => j.run()).join()
+    })
+}
+
+fn main() uses io, task {
+    let j: any Job = Count { n: 2 }
+    print(j)
+    print(spawn_job(j))
+}

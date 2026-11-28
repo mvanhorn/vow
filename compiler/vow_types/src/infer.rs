@@ -610,8 +610,14 @@ impl<'a> Infer<'a> {
         }
     }
 
-    pub fn declare(&mut self, l: Local) {
+    pub fn declare(&mut self, mut l: Local) {
         self.rec_bind(l.span, &l.ty);
+        // A function value from a parameter, a pattern or a loop may hold
+        // any closure; a `let` or assignment that shows which one replaces
+        // this (3.8).
+        if l.unsendable.is_none() && matches!(self.resolve(&l.ty), Ty::Fn(_)) {
+            l.unsendable = Some((l.name.clone(), crate::call::UNKNOWN_FN.to_string()));
+        }
         if let Some(s) = self.scopes.last_mut() {
             s.push(l);
         }

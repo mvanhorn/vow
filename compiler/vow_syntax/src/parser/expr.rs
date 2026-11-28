@@ -648,6 +648,9 @@ impl Parser<'_> {
                 }
                 R_BRACK | R_PAREN => {
                     depth -= 1;
+                    // What follows a closed group continues the element:
+                    // the `-> R` of `fn() -> R`.
+                    at_element_start = false;
                     if depth == 0 {
                         break;
                     }

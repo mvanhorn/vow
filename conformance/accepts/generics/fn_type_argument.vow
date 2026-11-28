@@ -1,0 +1,12 @@
+// spec: 7.1, 2.11
+// mode: check
+// An explicit type argument may be a function type.
+fn id[T](x: T) -> T {
+    x
+}
+
+fn main() {
+    let f = id[fn() -> Int](fn() => 1)
+    let g = id[fn(Int) -> [Int]](fn(n) => [n])
+    let _ = f() + g(2).len()
+}

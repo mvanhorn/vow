@@ -193,28 +193,35 @@ impl Env<'_> {
                     .filter(|d| d.name.as_str() == &**name)
                     .flat_map(|d| d.bounds.iter())
                     .any(|bd| matches!(bd, Bound::Iface { iface: i, .. } if with_supers(self.db, *i).contains(&iface)));
-                if declared || self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
+                if declared || self.param_bounds(ty).contains(&iface) {
                     None
                 } else {
                     Some(String::new())
                 }
             }
+            // A type parameter is sendable only when bounded by `Send`
+            // (3.8, 13.8).
             Ty::Param(..) => {
-                if self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
+                if self.param_bounds(ty).contains(&iface) {
                     None
                 } else {
                     Some(String::new())
                 }
             }
+            // `any I` implements `I`, `Show`, and `Send` when `I` requires
+            // it (7.10).
             Ty::Any(i, _) => {
-                if with_supers(self.db, *i).contains(&iface) || Some(iface) == b.send {
+                if with_supers(self.db, *i).contains(&iface) || Some(iface) == b.show {
                     None
                 } else {
                     Some(String::new())
                 }
             }
+            // A function type says nothing about what its closures
+            // capture, so it is not `Send`; a closure whose captures the
+            // checker can see is judged by them instead (3.8).
             Ty::Fn(_) => {
-                if Some(iface) == b.show || Some(iface) == b.send {
+                if Some(iface) == b.show {
                     None
                 } else {
                     Some(String::new())

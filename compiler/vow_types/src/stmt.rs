@@ -184,9 +184,16 @@ impl Infer<'_> {
             let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
             // A closure that captures something not sendable stays so when
             // it is named (3.8).
-            let unsendable = value.as_ref().and_then(|v| self.value_unsendable(v));
+            let is_fn = matches!(self.resolve(&t), Ty::Fn(_));
+            let unsendable = value.as_ref().and_then(|v| {
+                if is_fn {
+                    self.fn_value_unsendable(v)
+                } else {
+                    self.value_unsendable(v)
+                }
+            });
             self.bind_pattern(p, &t, mutable, value.is_some());
-            if unsendable.is_some() && p.kind() == BIND_PAT {
+            if (unsendable.is_some() || (is_fn && value.is_some())) && p.kind() == BIND_PAT {
                 if let Some(sc) = self.scopes.last_mut() {
                     for l in sc.iter_mut().skip(before) {
                         l.unsendable = unsendable.clone();
@@ -329,7 +336,13 @@ impl Infer<'_> {
         let Some(at) = self.find_local(target.text().trim()) else {
             return;
         };
-        match self.value_unsendable(value) {
+        let is_fn = matches!(self.resolve(&self.local(at).ty), Ty::Fn(_));
+        let bad = if is_fn {
+            self.fn_value_unsendable(value)
+        } else {
+            self.value_unsendable(value)
+        };
+        match bad {
             Some(bad) => self.local_mut(at).unsendable = Some(bad),
             None if self.unconditional() => self.local_mut(at).unsendable = None,
             None => {}

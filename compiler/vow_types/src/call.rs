@@ -54,6 +54,9 @@ pub struct Callee {
 
 /// How a capture of a `uses *` parameter is described (8.4).
 const STAR_PARAM: &str = "a `uses *` parameter";
+/// Why a function value whose closure the checker cannot see is not
+/// sendable (3.8).
+pub const UNKNOWN_FN: &str = "a function value whose captures are not known here";
 
 impl Infer<'_> {
     /// Instantiates the signature of `id`. `m` gives the owner's arguments
@@ -786,6 +789,25 @@ impl Infer<'_> {
                 ))
             };
             let t = self.normalize(t);
+            // `F: fn() + Send`: a function argument is sendable when the
+            // closure it is captures only sendable values (3.8).
+            if Some(*iface) == self.b.send && matches!(self.resolve(&t), Ty::Fn(_)) {
+                let arg = c.decl.as_ref().and_then(|(_, decl)| {
+                    decl.iter()
+                        .position(|d| matches!(d, Ty::Param(_, _, n) if !pname.is_empty() && &**n == pname.as_str()))
+                        .and_then(|i| arg_nodes.get(i))
+                        .and_then(|a| exprs(a).next())
+                });
+                if let Some(e) = arg {
+                    if let Some((name, why)) = self.fn_value_unsendable(&e) {
+                        let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("`{}` requires its type parameter `{pname}` to be sendable, but this function captures `{name}`, {why}", c.name))
+                            .label(format!("captures `{name}`"))
+                            .note("a function value is sendable when everything it captures is (3.8); pass a closure or a named function whose captures can be sent");
+                        self.err(d);
+                    }
+                    continue;
+                }
+            }
             self.require(&t, *iface, span, why);
             // The instantiated operations' effects (8.5).
             need = need.union(self.instance_effects(&t, *iface, 0));
@@ -1200,7 +1222,7 @@ impl Infer<'_> {
             return;
         };
         let Some(e) = exprs(&a).next() else { return };
-        let bad = self.value_unsendable(&e);
+        let bad = self.fn_value_unsendable(&e);
         if let Some((name, ts)) = bad {
             if ts.ends_with(STAR_PARAM) {
                 let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
@@ -1209,7 +1231,12 @@ impl Infer<'_> {
                 self.err(d);
                 return;
             }
-            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
+            let msg = if ts == UNKNOWN_FN && e.kind() != CLOSURE_EXPR {
+                format!("the spawned function `{name}` is {ts}, so it cannot be sent to another task")
+            } else {
+                format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task")
+            };
+            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), msg)
                 .label(format!("captures `{name}`"))
                 .note("values that hold foreign resources or a task scope stay in the task that made them (13.8); pass the data the task needs instead");
             self.err(d);
@@ -1257,20 +1284,47 @@ impl Infer<'_> {
     /// tails, `if` and `match` branches and named locals to the closures the
     /// value can be.
     pub fn value_unsendable(&self, e: &SyntaxNode) -> Option<(String, String)> {
+        self.value_unsendable_in(e, false)
+    }
+
+    /// Like [`Self::value_unsendable`], for a value of function type: a
+    /// value the checker cannot trace to a closure or a named function may
+    /// capture anything, so it is not sendable (3.8).
+    pub fn fn_value_unsendable(&self, e: &SyntaxNode) -> Option<(String, String)> {
+        self.value_unsendable_in(e, true)
+    }
+
+    fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
+        let unknown = || {
+            strict.then(|| {
+                let text: String = e.text().split_whitespace().collect::<Vec<_>>().join(" ");
+                let text = if text.chars().count() > 40 {
+                    format!("{}...", text.chars().take(40).collect::<String>())
+                } else {
+                    text
+                };
+                (text, UNKNOWN_FN.to_string())
+            })
+        };
         match e.kind() {
             CLOSURE_EXPR => {
                 let sp = e.trimmed_span();
                 self.closure_unsendable.get(&(sp.start, sp.end)).cloned()
             }
-            PATH_EXPR => self
-                .find_local(e.text().trim())
-                .and_then(|at| self.local(at).unsendable.clone()),
-            PAREN_EXPR => exprs(e).next().and_then(|x| self.value_unsendable(&x)),
-            BLOCK => crate::stmt::block_tail(e).and_then(|x| self.value_unsendable(&x)),
+            PATH_EXPR => match self.find_local(e.text().trim()) {
+                Some(at) => self.local(at).unsendable.clone(),
+                // A named function captures nothing.
+                None => None,
+            },
+            PAREN_EXPR => exprs(e).next().and_then(|x| self.value_unsendable_in(&x, strict)),
+            BLOCK => match crate::stmt::block_tail(e) {
+                Some(x) => self.value_unsendable_in(&x, strict),
+                None => None,
+            },
             IF_EXPR => e
                 .children()
                 .filter(|c| matches!(c.kind(), BLOCK | IF_EXPR))
-                .find_map(|c| self.value_unsendable(&c)),
+                .find_map(|c| self.value_unsendable_in(&c, strict)),
             MATCH_EXPR => e
                 .children()
                 .filter(|c| c.kind() == MATCH_ARM_LIST)
@@ -1278,9 +1332,9 @@ impl Infer<'_> {
                 .find_map(|arm| {
                     arm.children()
                         .last()
-                        .and_then(|x| self.value_unsendable(&x))
+                        .and_then(|x| self.value_unsendable_in(&x, strict))
                 }),
-            _ => None,
+            _ => unknown(),
         }
     }
 
@@ -1301,15 +1355,27 @@ impl Infer<'_> {
     /// counts (3.8).
     pub fn unsendable_capture(&self, caps: &[(String, Ty)]) -> Option<(String, String)> {
         for (name, t) in caps {
-            if self.find_local(name).is_some_and(|at| self.local(at).star) {
+            // A function-bounded parameter whose type is also bounded by
+            // `Send` may cross tasks.
+            let send_bound = self
+                .b
+                .send
+                .is_some_and(|s| matches!(self.resolve(t), Ty::Param(..)) && self.env().implements(&self.resolve(t), s));
+            if !send_bound && self.find_local(name).is_some_and(|at| self.local(at).star) {
                 return Some((name.clone(), STAR_PARAM.to_string()));
             }
-            if self.is_unsendable(t) {
+            // A function value is judged by the closure it holds, which the
+            // binding records (3.8).
+            let is_fn = matches!(self.resolve(t), Ty::Fn(_));
+            if !is_fn && self.is_unsendable(t) {
                 let ts = self.show(&self.resolve(t));
                 return Some((name.clone(), format!("a `{ts}`")));
             }
             if let Some(at) = self.find_local(name) {
                 if let Some((inner, why)) = &self.local(at).unsendable {
+                    if why == UNKNOWN_FN && inner == name {
+                        return Some((name.clone(), why.clone()));
+                    }
                     return Some((
                         name.clone(),
                         format!("a closure that captures `{inner}`, {why}"),
