@@ -171,6 +171,38 @@ fn an_error_on_the_right_line_with_the_wrong_columns_fails() {
 }
 
 #[test]
+fn a_warning_alone_does_not_make_an_error_test() {
+    let src = "// spec: 3.2\nfn main() {\n    let x = 2 // warning: W0001 @9-10\n}\n";
+    let root = suite("warning_only", &[("errors/warn.vow", src)]);
+    let report = conformance::run(&config(&root), &Fake(|_: &Invocation| ok(""))).unwrap();
+    assert!(!report.ok());
+    assert!(
+        report
+            .lint
+            .iter()
+            .any(|l| l.contains("need at least one `// error: CODE` directive")),
+        "{:?}",
+        report.lint
+    );
+}
+
+#[test]
+fn an_expected_warning_reported_as_an_error_fails() {
+    let src =
+        "// spec: 3.2\n// mode: check\nfn main() {\n    let x = 2 // warning: W0001 @1-2\n}\n";
+    let root = suite("warning_severity", &[("accepts/warn.vow", src)]);
+    let fake = Fake(|_: &Invocation| diagnostics(&[("error", "W0001", "warn.vow", 4)]));
+    let report = conformance::run(&config(&root), &fake).unwrap();
+    assert!(!report.ok());
+    let text = report.render();
+    assert!(
+        text.contains("expected warning W0001 on warn.vow:4:1-2"),
+        "{text}"
+    );
+    assert!(text.contains("unexpected error W0001"), "{text}");
+}
+
+#[test]
 fn a_test_without_a_spec_tag_fails_the_lint() {
     let root = suite("no_spec", &[("run/untagged.vow", "fn main() {}\n")]);
     let report = conformance::run(&config(&root), &Fake(|_: &Invocation| ok(""))).unwrap();

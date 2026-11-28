@@ -518,12 +518,13 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
             ));
         }
         Kind::Fmt
-    } else if !errors.is_empty() || mode_check {
-        Kind::Check
     } else if category == "errors" && !has_error {
+        // A warning alone does not make a test an error test.
         problems.push(format!(
             "{id}: tests under errors/ need at least one `// error: CODE` directive"
         ));
+        Kind::Check
+    } else if !errors.is_empty() || mode_check {
         Kind::Check
     } else if mode_test {
         Kind::Test
