@@ -497,6 +497,34 @@ pub(crate) fn lower<'ctx>(
                 .basic()
                 .unwrap()
         }
+        Intrinsic::FsBytes => {
+            let p = ctx.ptr_type(Default::default());
+            let pair = ctx.struct_type(&[word.into(), p.into()], false);
+            let slot = scratch(pair.into(), "file_bytes")?;
+            let (path, size) = parts(1)?;
+            let fun = module.get_function("vow_fs_bytes").unwrap_or_else(|| {
+                module.add_function(
+                    "vow_fs_bytes",
+                    ctx.void_type()
+                        .fn_type(&[word.into(), ptr, word.into(), ptr, ptr], false),
+                    None,
+                )
+            });
+            b.build_call(
+                fun,
+                &[
+                    arg(0)?.into(),
+                    path.into(),
+                    size.into(),
+                    arg(2)?.into(),
+                    slot.into(),
+                ],
+                "",
+            )
+            .map_err(|e| e.to_string())?;
+            b.build_load(pair, slot, "file_bytes_value")
+                .map_err(|e| e.to_string())?
+        }
         Intrinsic::FsText => {
             let p = ctx.ptr_type(Default::default());
             let string = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
@@ -625,12 +653,16 @@ pub(crate) fn lower<'ctx>(
                 | Intrinsic::ReadStdin
                 | Intrinsic::EnvArg
                 | Intrinsic::FsText
+                | Intrinsic::FsBytes
                 | Intrinsic::StrFromBytes
                 | Intrinsic::StrBytes
         )
     {
         let cell = if matches!(op, Intrinsic::SbNew | Intrinsic::StrBytes) {
             value
+        } else if op == Intrinsic::FsBytes {
+            b.build_extract_value(value.into_struct_value(), 1, "file_bytes_owner")
+                .map_err(|e| e.to_string())?
         } else {
             let string = if op == Intrinsic::FsText {
                 b.build_extract_value(value.into_struct_value(), 1, "file_string")

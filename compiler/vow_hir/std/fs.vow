@@ -92,6 +92,7 @@ pub enum FsEvent {
 pub type File
 
 fn __fs_text(op: Int, path: Str, text: Str) -> (Int, Str) uses fs
+fn __fs_bytes(op: Int, path: Str, data: [Byte]) -> (Int, [Byte]) uses fs
 
 fn text_error(code: Int, path: Str, message: Str) -> FsError {
     match code {
@@ -111,7 +112,10 @@ pub fn read(path: Str) -> Result[Str, FsError] uses fs {
     let (status, value) = __fs_text(0, path, "")
     if status == 0 { Ok(value) } else { Err(text_error(status, path, value)) }
 }
-pub fn read_bytes(path: Str) -> Result[[Byte], FsError] uses fs
+pub fn read_bytes(path: Str) -> Result[[Byte], FsError] uses fs {
+    let (status, data) = __fs_bytes(0, path, [])
+    if status == 0 { Ok(data) } else { Err(text_error(status, path, Str.from_bytes(data).unwrap())) }
+}
 fn write_text(op: Int, path: Str, text: Str) -> Result[(), FsError] uses fs {
     let (status, message) = __fs_text(op, path, text)
     if status == 0 { Ok(()) } else { Err(text_error(status, path, message)) }
@@ -120,7 +124,10 @@ fn write_text(op: Int, path: Str, text: Str) -> Result[(), FsError] uses fs {
 pub fn write(path: Str, text: Str) -> Result[(), FsError] uses fs {
     write_text(1, path, text)
 }
-pub fn write_bytes(path: Str, bytes: [Byte]) -> Result[(), FsError] uses fs
+pub fn write_bytes(path: Str, bytes: [Byte]) -> Result[(), FsError] uses fs {
+    let (status, message) = __fs_bytes(1, path, bytes)
+    if status == 0 { Ok(()) } else { Err(text_error(status, path, Str.from_bytes(message).unwrap())) }
+}
 pub fn append(path: Str, text: Str) -> Result[(), FsError] uses fs {
     write_text(2, path, text)
 }

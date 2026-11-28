@@ -355,6 +355,9 @@ typedef struct vow_list {
 typedef struct vow_str_value { VowCell *cell; const uint8_t *ptr; uint64_t len; } vow_str_value;
 void vow_program_arg(int64_t index, vow_str_value *out);
 typedef struct vow_text_file_result { int64_t status; vow_str_value value; } vow_text_file_result;
+typedef struct vow_byte_file_result { int64_t status; VowCell *bytes; } vow_byte_file_result;
+void vow_fs_bytes(int64_t op, const uint8_t *path, uint64_t path_len,
+                  VowCell *input, vow_byte_file_result *out);
 void vow_fs_text(int64_t op, const uint8_t *path, uint64_t path_len, const uint8_t *text,
                  uint64_t text_len, vow_text_file_result *out);
 VowCell *vow_list_new(uint64_t cap, uint32_t elem_size, uint32_t elem_align, vow_elem_visit elem_visit);

@@ -1324,6 +1324,24 @@ impl<'p> Interp<'p> {
                 Ok(self.new_str(input))
             }
             EnvArgCount => Ok(V::Int(self.argv.len() as i128)),
+            FsBytes => {
+                let V::List(cell) = a[2] else {
+                    return internal("FsBytes expects a byte list");
+                };
+                let input = self
+                    .list_items(cell)?
+                    .iter()
+                    .map(|v| Self::int(v).map(|n| n as u8))
+                    .collect::<R<Vec<_>>>()?;
+                let path = std::str::from_utf8(self.str_bytes(&a[1])?).expect("Vow Str is UTF-8");
+                let (status, data) =
+                    crate::text_file::execute_bytes(Self::int(&a[0])? != 0, path, &input);
+                let items = data.into_iter().map(|b| V::Int(b.into())).collect();
+                Ok(V::Struct(vec![
+                    V::Int(status.into()),
+                    V::List(self.alloc(CellData::List(items))),
+                ]))
+            }
             FsText => {
                 let path = std::str::from_utf8(self.str_bytes(&a[1])?).expect("Vow Str is UTF-8");
                 let (status, value) = crate::text_file::execute(

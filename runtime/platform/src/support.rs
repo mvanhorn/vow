@@ -433,6 +433,30 @@ fn new_str(b: &[u8]) -> StrValue {
 static PROGRAM_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
 
 #[repr(C)]
+pub struct ByteFileResult {
+    status: i64,
+    bytes: *mut VowCell,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_fs_bytes(
+    op: i64,
+    path: *const u8,
+    path_len: u64,
+    input: *mut VowCell,
+    out: *mut ByteFileResult,
+) {
+    let path = std::str::from_utf8(bytes(path, path_len)).expect("Vow Str is UTF-8");
+    let list = &*payload(input);
+    let input = bytes(list.data, list.len);
+    let (status, value) = crate::blocking::run(|| text_file::execute_bytes(op != 0, path, input));
+    out.write(ByteFileResult {
+        status,
+        bytes: bytes_list(&value),
+    });
+}
+
+#[repr(C)]
 pub struct TextFileResult {
     status: i64,
     value: StrValue,

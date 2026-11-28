@@ -578,10 +578,10 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
         match i {
             StrSlice | StrFromBytes | StrCase | SbFinish | IntToStr | StrAppendInt | FloatToStr
             | FloatFixed | ReadStdin | EnvArg => str_ty(),
-            FsText => self
+            FsText | FsBytes => self
                 .find_ty(&Type::Struct {
                     name: String::new(),
-                    fields: vec![("0".into(), arg_ty(0)), ("1".into(), str_ty())],
+                    fields: vec![("0".into(), arg_ty(0)), ("1".into(), arg_ty(2))],
                 })
                 .expect("filesystem result type is interned"),
             ListSlice | Cast => arg_ty(0),
@@ -1639,6 +1639,14 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
             }
             ReadStdin => self.str_out("vow_read_stdin_all", vec![], t),
             EnvArgCount => Val::Scalar(self.fx.rt(self.be, "vow_program_arg_count", &[])[0]),
+            FsBytes => {
+                let op = self.arg_i64(&args[0]);
+                let (p, n) = self.str_parts(&args[1]);
+                let input = self.arg_val(&args[2]).v();
+                let out = self.temp(t);
+                self.fx.rt(self.be, "vow_fs_bytes", &[op, p, n, input, out]);
+                Val::Mem(out)
+            }
             FsText => {
                 let op = self.arg_i64(&args[0]);
                 let (p, n) = self.str_parts(&args[1]);

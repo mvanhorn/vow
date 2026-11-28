@@ -350,6 +350,7 @@ pub enum Intrinsic {
     EnvArgCount,
     EnvArg,
     FsText,
+    FsBytes,
     /// (msg owned) -> Never
     Panic,
     /// (code) -> Never

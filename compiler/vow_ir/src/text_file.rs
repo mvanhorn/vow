@@ -1,4 +1,4 @@
-//! Shared implementation of the filesystem text intrinsic. The first tuple
+//! Shared implementation of the filesystem intrinsics. The first tuple
 //! element selects an FsError in std/fs.vow. On success the second contains
 //! file content. InvalidPath carries the offending operand, and Other
 //! carries its original OS message.
@@ -27,29 +27,48 @@ pub fn execute(op: i64, path: &str, text: &[u8]) -> (i64, String) {
         }
         _ => unreachable!("unknown filesystem operation"),
     };
-    match result {
-        Ok(value) => (0, value),
-        Err(error) => {
-            use io::ErrorKind::*;
-            let code = match error.kind() {
-                NotFound => 1,
-                PermissionDenied => 2,
-                AlreadyExists => 3,
-                NotADirectory => 4,
-                IsADirectory => 5,
-                DirectoryNotEmpty => 6,
-                InvalidInput => 7,
-                InvalidData if op == 0 => 8,
-                _ => return (9, error.to_string()),
-            };
-            (
-                code,
-                if code == 7 {
-                    path.to_owned()
-                } else {
-                    String::new()
-                },
-            )
+    result.map(|value| (0, value)).unwrap_or_else(|error| {
+        if op == 0 && error.kind() == io::ErrorKind::InvalidData {
+            (8, String::new())
+        } else {
+            failure(path, error)
         }
+    })
+}
+
+pub fn execute_bytes(write: bool, path: &str, data: &[u8]) -> (i64, Vec<u8>) {
+    if path.is_empty() || path.contains('\0') {
+        return (7, path.as_bytes().to_vec());
     }
+    let result = if write {
+        fs::write(path, data).map(|()| Vec::new())
+    } else {
+        fs::read(path)
+    };
+    result.map(|value| (0, value)).unwrap_or_else(|error| {
+        let (status, message) = failure(path, error);
+        (status, message.into_bytes())
+    })
+}
+
+fn failure(path: &str, error: io::Error) -> (i64, String) {
+    use io::ErrorKind::*;
+    let code = match error.kind() {
+        NotFound => 1,
+        PermissionDenied => 2,
+        AlreadyExists => 3,
+        NotADirectory => 4,
+        IsADirectory => 5,
+        DirectoryNotEmpty => 6,
+        InvalidInput => 7,
+        _ => return (9, error.to_string()),
+    };
+    (
+        code,
+        if code == 7 {
+            path.to_owned()
+        } else {
+            String::new()
+        },
+    )
 }

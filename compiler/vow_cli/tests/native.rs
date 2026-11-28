@@ -98,7 +98,7 @@ fn process_arguments_preserve_order_and_boundaries() {
 }
 
 #[test]
-fn text_files_persist_and_report_typed_errors() {
+fn file_operations_preserve_bytes_and_report_typed_errors() {
     let has_native = native();
     for backend in ["interp", "cranelift", "llvm"] {
         if (backend != "interp" && !has_native) || (backend == "llvm" && !cfg!(feature = "llvm")) {
@@ -106,11 +106,33 @@ fn text_files_persist_and_report_typed_errors() {
         }
         let work = dir();
         std::fs::write(work.join("invalid"), [0xff]).unwrap();
+        let mut raw = b"tasker 1\n".to_vec();
+        raw.extend(0..=255);
+        std::fs::write(work.join("binary"), &raw).unwrap();
         std::fs::write(
             work.join("main.vow"),
             r#"
 import fs
 fn main() uses fs, io {
+    let bytes = fs.read_bytes("binary").unwrap()
+    var line = 1
+    for b in bytes {
+        if b == 10 { line += 1 } else if b < 32 || b > 126 {
+            print(line)
+            break
+        }
+    }
+    fs.write_bytes("copy", bytes).unwrap()
+    fs.write_bytes("empty", []).unwrap()
+    print(fs.read_bytes("empty").unwrap().len())
+    match fs.read_bytes("missing") {
+        Err(fs.FsError.NotFound(path)) => print(path),
+        _ => panic("expected missing input"),
+    }
+    match fs.write_bytes("missing/child", bytes) {
+        Err(fs.FsError.NotFound(path)) => print(path),
+        _ => panic("expected missing parent for binary output"),
+    }
     fs.append("saved", "created").unwrap()
     print(fs.read("saved").unwrap())
     fs.write("saved", "東").unwrap()
@@ -151,10 +173,11 @@ fn main() uses fs, io {
         );
         assert_eq!(
             String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
-            "created\n東京\nstaged\ntrue\ninvalid\nmissing/child\n"
+            "2\n0\nmissing\nmissing/child\ncreated\n東京\nstaged\ntrue\ninvalid\nmissing/child\n"
         );
         assert_eq!(std::fs::read(work.join("saved")).unwrap(), b"new contents");
         assert!(!work.join("staged").exists());
+        assert_eq!(std::fs::read(work.join("copy")).unwrap(), raw);
         std::fs::remove_dir_all(work).unwrap();
     }
 }
