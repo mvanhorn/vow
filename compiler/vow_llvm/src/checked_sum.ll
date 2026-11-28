@@ -10,20 +10,20 @@ entry:
   br i1 %eligible, label %check, label %fallback
 check:
   %length_ptr = getelementptr {i32, i32, ptr, i64, i64, ptr}, ptr %list, i32 0, i32 3
-  %length = load i64, ptr %length_ptr
+  %length = load i64, ptr %length_ptr, align 8
   %within = icmp ule i64 %hi, %length
   br i1 %within, label %prepare, label %fallback
 prepare:
-  %initial = load i64, ptr %acc, !noalias !0
+  %initial = load i64, ptr %acc, align 8, !noalias !0
   %data_ptr = getelementptr {i32, i32, ptr, i64, i64, ptr}, ptr %list, i32 0, i32 5
-  %data = load ptr, ptr %data_ptr
+  %data = load ptr, ptr %data_ptr, align 8
   br label %loop
 loop:
   %i = phi i64 [%lo, %prepare], [%next, %loop]
   %sum = phi i64 [0, %prepare], [%added, %loop]
   %mask = phi i64 [0, %prepare], [%combined, %loop]
   %address = getelementptr i64, ptr %data, i64 %i
-  %value = load i64, ptr %address, !alias.scope !0
+  %value = load i64, ptr %address, align 8, !alias.scope !0
   %sign = ashr i64 %value, 63
   %flipped = xor i64 %value, %sign
   %magnitude = sub i64 %flipped, %sign
@@ -44,7 +44,7 @@ verify:
   br i1 %fits, label %commit, label %fallback
 commit:
   %total = add i64 %initial, %added
-  store i64 %total, ptr %acc, !noalias !0
+  store i64 %total, ptr %acc, align 8, !noalias !0
   ret i8 1
 fallback:
   ret i8 0
