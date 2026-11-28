@@ -17,6 +17,10 @@ fn eval(e: Expr) -> Int {
     }
 }
 
+fn ones(depth: Int) -> Expr {
+    if depth == 0 { Expr.One } else { Expr.Add(ones(depth - 1), ones(depth - 1)) }
+}
+
 fn main() uses io {
     print(eval(Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Num(4)))))
     print(Expr.Add(Expr.Num(1), Expr.Num(2)))
@@ -25,4 +29,6 @@ fn main() uses io {
     expr = Expr.Add(expr, Expr.One)
     print(copy)
     print(eval(expr))
+    print(ones(0))
+    print(eval(ones(6)))
 }

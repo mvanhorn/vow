@@ -23,12 +23,16 @@ fn early_return(id: vow_ir::ir::FuncId, f: &Func, p: &Program) -> Option<EarlyRe
     use vow_ir::ir::{Block, BlockId};
     if f.blocks.len() > 32
         || f.locals.len() > 32
-        || f.params.iter().any(|(_, mode)| *mode == ParamMode::Inout)
-        || !f.locals.iter().all(|l| {
-            matches!(
-                p.types.get(l.ty),
-                Type::Int { .. } | Type::Bool | Type::Unit
-            )
+        || !matches!(
+            p.types.get(f.ret),
+            Type::Int { .. } | Type::Bool | Type::Unit | Type::Enum { .. }
+        )
+        || f.params.iter().any(|(local, mode)| {
+            *mode == ParamMode::Inout
+                || !matches!(
+                    p.types.get(f.local_ty(*local)),
+                    Type::Int { .. } | Type::Bool | Type::Unit
+                )
         })
     {
         return None;
@@ -43,13 +47,15 @@ fn early_return(id: vow_ir::ir::FuncId, f: &Func, p: &Program) -> Option<EarlyRe
         return None;
     }
     // Only repeat computations that cannot mutate external state or trap.
+    // A fieldless variant builds just its tag, even when another variant
+    // holds owned boxes and the enum uses an indirect return slot.
     let simple = |block: &Block| {
         block.stmts.iter().all(|stmt| {
             let StmtKind::Assign(place, rhs) = &stmt.kind else {
                 return false;
             };
             place.proj.is_empty()
-                && matches!(
+                && (matches!(
                     rhs,
                     Rvalue::Use(_)
                         | Rvalue::BinOp(
@@ -57,7 +63,7 @@ fn early_return(id: vow_ir::ir::FuncId, f: &Func, p: &Program) -> Option<EarlyRe
                             _,
                             _
                         )
-                )
+                ) || matches!(rhs, Rvalue::Variant(_, fields) if fields.is_empty()))
         })
     };
     let entry = f.blocks.first()?;
