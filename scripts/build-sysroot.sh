@@ -41,9 +41,10 @@ mkdir -p "$bin"
 exe=""
 case "$host" in *windows*) exe=".exe" ;; esac
 cp "$rustlib/$host/bin/rust-lld$exe" "$bin/rust-lld$exe"
-# On Linux rust-lld loads the toolchain's shared LLVM library; it ships
-# beside the linker, and vow points the loader at that directory.
-for l in "$sysroot"/lib/libLLVM*.so*; do
+# rust-lld may load the toolchain's shared LLVM library (Linux, and macOS
+# on newer toolchains); it ships beside the linker, and vow points the
+# loader at that directory.
+for l in "$sysroot"/lib/libLLVM*.so* "$sysroot"/lib/libLLVM*.dylib; do
   [ -f "$l" ] && cp "$l" "$bin/"
 done
 

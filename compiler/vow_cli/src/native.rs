@@ -282,15 +282,22 @@ pub fn build(
         let lld = lld()?;
         let mut cmd = Command::new(&lld);
         // Linux rust-lld loads the shared LLVM library shipped beside it.
-        if cfg!(target_os = "linux") {
-            if let Some(dir) = lld.parent() {
-                let mut path = std::ffi::OsString::from(dir);
-                if let Some(old) = std::env::var_os("LD_LIBRARY_PATH") {
-                    path.push(":");
-                    path.push(old);
-                }
-                cmd.env("LD_LIBRARY_PATH", path);
+        // rust-lld may load the toolchain's shared LLVM library, which
+        // ships beside it.
+        let var = if cfg!(target_os = "macos") {
+            Some("DYLD_LIBRARY_PATH")
+        } else if cfg!(target_os = "linux") {
+            Some("LD_LIBRARY_PATH")
+        } else {
+            None
+        };
+        if let (Some(var), Some(dir)) = (var, lld.parent()) {
+            let mut path = std::ffi::OsString::from(dir);
+            if let Some(old) = std::env::var_os(var) {
+                path.push(":");
+                path.push(old);
             }
+            cmd.env(var, path);
         }
         for a in lld_args(target, &sys, release) {
             match a.as_str() {

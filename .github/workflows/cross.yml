@@ -129,8 +129,8 @@ jobs:
           host="$(rustc -vV | sed -n 's/^host: //p')"
           sys="$(rustc --print sysroot)"
           cp "$sys/lib/rustlib/$host/bin/rust-lld$exe" bin/
-          # Linux rust-lld loads the toolchain's shared LLVM library.
-          for l in "$sys"/lib/libLLVM*.so*; do [ -f "$l" ] && cp "$l" bin/ || true; done
+          # rust-lld may load the toolchain's shared LLVM library.
+          for l in "$sys"/lib/libLLVM*.so* "$sys"/lib/libLLVM*.dylib; do [ -f "$l" ] && cp "$l" bin/ || true; done
           cp "$GITHUB_WORKSPACE/target/release/vow$exe" "$prefix/bin/"
           ls "$prefix/lib/vow"
       - name: Build the smoke program for every target, with no C toolchain
