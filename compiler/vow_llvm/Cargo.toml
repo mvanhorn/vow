@@ -1,0 +1,17 @@
+[package]
+name = "vow_llvm"
+description = "LLVM release backend for Vow"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+inkwell = { version = "=0.11.0", default-features = false, features = ["llvm23-1-prefer-dynamic", "target-x86", "target-aarch64"] }
+
+[dev-dependencies]
+object = { version = "0.40", default-features = false, features = ["read"] }
+
+[lints]
+workspace = true
