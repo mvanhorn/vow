@@ -365,6 +365,33 @@ pub enum FloatFn {
     Atan2,
 }
 
+impl FloatFn {
+    /// The index `vow_float_math` takes for a function.
+    pub fn runtime_index(self) -> u32 {
+        use FloatFn::*;
+        match self {
+            Sqrt => 0,
+            Floor => 1,
+            Ceil => 2,
+            Round => 3,
+            Trunc => 4,
+            Abs => 5,
+            Exp => 6,
+            Ln => 7,
+            Log10 => 8,
+            Log2 => 9,
+            Sin => 10,
+            Cos => 11,
+            Tan => 12,
+            Asin => 13,
+            Acos => 14,
+            Atan => 15,
+            Pow => 16,
+            Atan2 => 17,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Callee {
     Func(FuncId),

@@ -1571,7 +1571,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                     Trunc => ins.trunc(x),
                     Abs => ins.fabs(x),
                     _ => {
-                        let k = self.fx.iconst(types::I32, float_fn_index(op) as i64);
+                        let k = self.fx.iconst(types::I32, op.runtime_index() as i64);
                         self.fx.rt(self.be, "vow_float_math", &[k, x, y])[0]
                     }
                 };
@@ -1796,30 +1796,5 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
             let msg = self.name_msg(to);
             self.fx.trap_if(self.be, bad, 7, [z, z, z], Some(msg));
         }
-    }
-}
-
-/// The index `vow_float_math` takes for a function.
-fn float_fn_index(f: FloatFn) -> u32 {
-    use FloatFn::*;
-    match f {
-        Sqrt => 0,
-        Floor => 1,
-        Ceil => 2,
-        Round => 3,
-        Trunc => 4,
-        Abs => 5,
-        Exp => 6,
-        Ln => 7,
-        Log10 => 8,
-        Log2 => 9,
-        Sin => 10,
-        Cos => 11,
-        Tan => 12,
-        Asin => 13,
-        Acos => 14,
-        Atan => 15,
-        Pow => 16,
-        Atan2 => 17,
     }
 }

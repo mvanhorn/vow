@@ -392,62 +392,16 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                 else {
                                     return Err(unsupported(f, rhs));
                                 };
-                                let source_ty = match source {
-                                    Operand::Copy(l) | Operand::Move(l) => f.local_ty(*l),
-                                    Operand::Const(_, id) => *id,
-                                };
-                                let (
-                                    Type::Int { signed, .. },
-                                    Type::Int {
-                                        bits,
-                                        signed: target_signed,
-                                    },
-                                    Some(BasicValueEnum::IntValue(value)),
-                                ) = (p.types.get(source_ty), p.types.get(dest), read(source)?)
-                                else {
-                                    return Err(unsupported(f, rhs));
-                                };
-                                let target = storage(ctx, &p.types, dest)?.into_int_type();
-                                let converted = builder
-                                    .build_int_cast_sign_flag(value, target, *signed, "converted")
-                                    .map_err(|e| e.to_string())?;
-                                if *op == vow_ir::ir::Intrinsic::Convert {
-                                    // Compare mathematical values in a width that represents every signed and unsigned source.
-                                    let wide = ctx.i128_type();
-                                    let before = builder
-                                        .build_int_cast_sign_flag(value, wide, *signed, "original")
-                                        .map_err(|e| e.to_string())?;
-                                    let after = builder
-                                        .build_int_cast_sign_flag(
-                                            converted,
-                                            wide,
-                                            *target_signed,
-                                            "roundtrip",
-                                        )
-                                        .map_err(|e| e.to_string())?;
-                                    let invalid = builder
-                                        .build_int_compare(
-                                            IntPredicate::NE,
-                                            before,
-                                            after,
-                                            "out_of_range",
-                                        )
-                                        .map_err(|e| e.to_string())?;
-                                    let name = match (*bits, *target_signed) {
-                                        (64, true) => "Int".to_owned(),
-                                        (n, true) => format!("Int{n}"),
-                                        (n, false) => format!("UInt{n}"),
-                                    };
-                                    crate::arithmetic::trap_if(
-                                        ctx,
-                                        module,
-                                        &builder,
-                                        invalid,
-                                        7,
-                                        Some(&name),
-                                    )?;
-                                }
-                                Some(converted.into())
+                                let value = read(source)?.ok_or("missing numeric value")?;
+                                Some(crate::arithmetic::convert(
+                                    ctx,
+                                    module,
+                                    &builder,
+                                    p.types.get(op_ty(source)),
+                                    p.types.get(dest),
+                                    value,
+                                    *op == vow_ir::ir::Intrinsic::Wrap,
+                                )?)
                             }
                             Rvalue::Call(Callee::Intrinsic(op), args) => {
                                 intrinsic(*op, args, Some(dest))?

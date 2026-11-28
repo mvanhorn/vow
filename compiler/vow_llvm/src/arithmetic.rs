@@ -267,3 +267,108 @@ pub(crate) fn emit_trap_if<'ctx>(
     builder.position_at_end(next);
     Ok(())
 }
+
+/// Check the mathematical result before emitting LLVM's potentially
+/// poison-producing float-to-integer instruction.
+pub(crate) fn convert<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    b: &Builder<'ctx>,
+    from: &Type,
+    to: &Type,
+    v: BasicValueEnum<'ctx>,
+    wrap: bool,
+) -> Result<BasicValueEnum<'ctx>, String> {
+    let Type::Int { bits, signed } = to else {
+        let Type::Float { bits } = to else {
+            return Err(format!("unsupported conversion to {to:?}"));
+        };
+        let dest = if *bits == 32 {
+            ctx.f32_type()
+        } else {
+            ctx.f64_type()
+        };
+        let x = match from {
+            Type::Float { bits: source } if source == bits => return Ok(v),
+            Type::Float { bits: 32 } => b.build_float_ext(v.into_float_value(), dest, "widened"),
+            Type::Float { .. } => b.build_float_trunc(v.into_float_value(), dest, "narrowed"),
+            Type::Int { signed: true, .. } => {
+                b.build_signed_int_to_float(v.into_int_value(), dest, "float")
+            }
+            Type::Int { signed: false, .. } => {
+                b.build_unsigned_int_to_float(v.into_int_value(), dest, "float")
+            }
+            _ => return Err(format!("unsupported conversion from {from:?}")),
+        }
+        .map_err(|e| e.to_string())?;
+        return Ok(x.into());
+    };
+    let dest = match bits {
+        8 => ctx.i8_type(),
+        16 => ctx.i16_type(),
+        32 => ctx.i32_type(),
+        64 => ctx.i64_type(),
+        _ => return Err(format!("unsupported integer width {bits}")),
+    };
+    let name = match (*bits, *signed) {
+        (64, true) => "Int".to_owned(),
+        (n, true) => format!("Int{n}"),
+        (n, false) => format!("UInt{n}"),
+    };
+    match from {
+        Type::Int { .. } | Type::Bool => {
+            let source_signed = matches!(from, Type::Int { signed: true, .. });
+            let x = v.into_int_value();
+            let converted = b
+                .build_int_cast_sign_flag(x, dest, source_signed, "converted")
+                .map_err(|e| e.to_string())?;
+            if !wrap {
+                let wide = ctx.i128_type();
+                let before = b
+                    .build_int_cast_sign_flag(x, wide, source_signed, "original")
+                    .map_err(|e| e.to_string())?;
+                let after = b
+                    .build_int_cast_sign_flag(converted, wide, *signed, "roundtrip")
+                    .map_err(|e| e.to_string())?;
+                let bad = b
+                    .build_int_compare(IntPredicate::NE, before, after, "out_of_range")
+                    .map_err(|e| e.to_string())?;
+                trap_if(ctx, module, b, bad, 7, Some(&name))?;
+            }
+            Ok(converted.into())
+        }
+        Type::Float { .. } => {
+            let x = v.into_float_value();
+            let ft = x.get_type();
+            let trunc = Intrinsic::find("llvm.trunc")
+                .and_then(|i| i.get_declaration(module, &[ft.into()]))
+                .ok_or("missing LLVM trunc intrinsic")?;
+            let n = b
+                .build_call(trunc, &[x.into()], "truncated")
+                .map_err(|e| e.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+                .into_float_value();
+            let hi = 2.0_f64.powi(i32::from(*bits) - i32::from(*signed));
+            let lo = if *signed { -hi } else { 0.0 };
+            let below = b
+                .build_float_compare(FloatPredicate::ULT, n, ft.const_float(lo), "below_range")
+                .map_err(|e| e.to_string())?;
+            let above = b
+                .build_float_compare(FloatPredicate::UGE, n, ft.const_float(hi), "above_range")
+                .map_err(|e| e.to_string())?;
+            let bad = b
+                .build_or(below, above, "out_of_range")
+                .map_err(|e| e.to_string())?;
+            trap_if(ctx, module, b, bad, 8, Some(&name))?;
+            let integer = if *signed {
+                b.build_float_to_signed_int(n, dest, "integer")
+            } else {
+                b.build_float_to_unsigned_int(n, dest, "integer")
+            };
+            Ok(integer.map_err(|e| e.to_string())?.into())
+        }
+        _ => Err(format!("unsupported conversion from {from:?}")),
+    }
+}

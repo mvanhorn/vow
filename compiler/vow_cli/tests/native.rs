@@ -693,3 +693,47 @@ fn main() uses io {
         assert_eq!(run.stdout, "two:🐉\n4\n".as_bytes(), "{backend}");
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn native_float_to_int_checks_truncated_value_at_signed_limits() {
+    if !native() {
+        return;
+    }
+    let valid = file(
+        r#"fn main() uses io {
+        print((-9223372036854775808.0).to_int())
+        print(9223372036854774784.0.to_int())
+        print((-0.75).to_int())
+    }"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let out = vow(&["run", "--backend", backend, valid.to_str().unwrap()]);
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout, b"-9223372036854775808\n9223372036854774784\n0\n",
+            "{backend}"
+        );
+    }
+    for input in [
+        "9223372036854775808.0",
+        "-9223372036854777856.0",
+        "0.0 / 0.0",
+        "1.0 / 0.0",
+    ] {
+        let src = file(&format!(
+            "fn main() {{ let x = {input}; let _ = x.to_int() }}"
+        ));
+        let out = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(101), "{input}: {stderr}");
+        assert!(
+            stderr.contains("float out of range for Int"),
+            "{input}: {stderr}"
+        );
+    }
+}

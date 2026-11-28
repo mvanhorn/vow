@@ -316,6 +316,57 @@ pub(crate) fn lower<'ctx>(
                 result.into()
             }
         }
+        Intrinsic::StrToFloat | Intrinsic::StrIsFloat => {
+            let (data, len) = parts(0)?;
+            let ok = scratch(ctx.i8_type().into(), "parse_ok")?;
+            let fun = module.get_function("vow_str_to_float").unwrap_or_else(|| {
+                module.add_function(
+                    "vow_str_to_float",
+                    ctx.f64_type().fn_type(&[ptr, word.into(), ptr], false),
+                    None,
+                )
+            });
+            let result = b
+                .build_call(fun, &[data.into(), len.into(), ok.into()], "parsed")
+                .map_err(|e| e.to_string())?;
+            if op == Intrinsic::StrToFloat {
+                result.try_as_basic_value().basic().unwrap()
+            } else {
+                b.build_load(ctx.i8_type(), ok, "ok")
+                    .map_err(|e| e.to_string())?
+            }
+        }
+        Intrinsic::FloatMath(op) => {
+            use vow_ir::ir::FloatFn;
+            let ft = ctx.f64_type();
+            let x = arg(0)?;
+            let y = if matches!(op, FloatFn::Pow | FloatFn::Atan2) {
+                arg(1)?
+            } else {
+                ft.const_zero().into()
+            };
+            let int = ctx.i32_type();
+            let fun = module.get_function("vow_float_math").unwrap_or_else(|| {
+                module.add_function(
+                    "vow_float_math",
+                    ft.fn_type(&[int.into(), ft.into(), ft.into()], false),
+                    None,
+                )
+            });
+            b.build_call(
+                fun,
+                &[
+                    int.const_int(op.runtime_index().into(), false).into(),
+                    x.into(),
+                    y.into(),
+                ],
+                "math",
+            )
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+        }
         Intrinsic::FloatToStr | Intrinsic::FloatFixed => {
             let x = arg(0)?.into_float_value();
             let is32 = x.get_type() == ctx.f32_type();
