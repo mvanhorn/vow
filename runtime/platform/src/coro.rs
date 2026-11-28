@@ -32,7 +32,7 @@ use crate::error::{status, VowStatus, VOW_E_INVALID_INPUT, VOW_OK};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Body of a coroutine. Receives the user argument, the coroutine itself (for
 /// `vow_coro_suspend`) and the input of the first resume; its return value is
@@ -51,6 +51,7 @@ const FINISHED: u8 = 2;
 
 pub struct VowCoro {
     state: AtomicU8,
+    cancelled: AtomicBool,
     imp: imp::Coro,
 }
 
@@ -77,6 +78,7 @@ pub unsafe extern "C" fn vow_coro_new(
     };
     let c = Box::into_raw(Box::new(VowCoro {
         state: AtomicU8::new(SUSPENDED),
+        cancelled: AtomicBool::new(false),
         imp: imp::Coro::empty(),
     }));
     if let Err(code) = imp::init(c, size, entry, arg) {
@@ -140,6 +142,22 @@ pub unsafe extern "C" fn vow_coro_suspend(c: *mut VowCoro, value: u64) -> u64 {
 #[no_mangle]
 pub extern "C" fn vow_coro_current() -> *mut VowCoro {
     CURRENT.with(|cur| cur.get())
+}
+
+/// Request cooperative cancellation. The caller keeps the handle alive.
+#[no_mangle]
+pub unsafe extern "C" fn vow_coro_cancel(c: *mut VowCoro) {
+    if let Some(co) = c.as_ref() {
+        co.cancelled.store(true, Ordering::Release);
+    }
+}
+
+/// Read the running coroutine's cancellation flag, including between park points.
+#[no_mangle]
+pub extern "C" fn vow_coro_cancelled() -> u8 {
+    // CURRENT is installed only while resume holds a live coroutine.
+    unsafe { vow_coro_current().as_ref() }.is_some_and(|co| co.cancelled.load(Ordering::Acquire))
+        as u8
 }
 
 /// 1 once the coroutine has returned.

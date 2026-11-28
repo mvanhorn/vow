@@ -141,6 +141,11 @@ vow_status vow_coro_new(size_t stack_size, vow_coro_entry entry, void *arg, VowC
 vow_status vow_coro_resume(VowCoro *c, uint64_t input, uint64_t *value /* optional */, uint8_t *done /* optional */);
 uint64_t vow_coro_suspend(VowCoro *self, uint64_t value);
 VowCoro *vow_coro_current(void);
+/* A cancellation request is sticky and may come from another worker holding
+ * a live handle. The current coroutine can poll it even without suspending.
+ * On a thread's own stack, vow_coro_cancelled() returns zero. */
+void vow_coro_cancel(VowCoro *c);
+uint8_t vow_coro_cancelled(void);
 uint8_t vow_coro_is_done(VowCoro *c);
 void vow_coro_free(VowCoro *c);
 
