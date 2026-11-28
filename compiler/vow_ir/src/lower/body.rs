@@ -2119,6 +2119,39 @@ impl<'l, 'a> FnCx<'l, 'a> {
     ) -> Operand {
         let stid = self.l.ty(st);
         let btid = self.l.ty(base);
+        // Convert from the receiver's own width and signedness. Going through
+        // Int first loses the upper half of UInt64 even for UInt64.to_uint64().
+        if vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+            && matches!(self.l.p.types.get(stid), Type::Int { .. })
+            && matches!(avs.as_slice(), [Arg::Val(_)])
+        {
+            let method = name
+                .strip_prefix("wrap_")
+                .or_else(|| name.strip_prefix("try_"))
+                .unwrap_or(name);
+            if matches!(
+                method,
+                "to_int"
+                    | "to_int8"
+                    | "to_int16"
+                    | "to_int32"
+                    | "to_int64"
+                    | "to_uint8"
+                    | "to_uint16"
+                    | "to_uint32"
+                    | "to_uint64"
+            ) {
+                if name.starts_with("try_") {
+                    return self.intrinsic("__try_convert", std::slice::from_ref(st), avs, ty, loc);
+                }
+                let op = if name.starts_with("wrap_") {
+                    Intrinsic::Wrap
+                } else {
+                    Intrinsic::Convert
+                };
+                return self.call_intr(op, avs, ty, loc);
+            }
+        }
         // Formatting UInt64 uses all 64 bits, including values above Int.MAX.
         if name == "to_str"
             && matches!(
@@ -2294,7 +2327,21 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let narrowed = self.call_intr(Intrinsic::Wrap, vec![Arg::Val(x.clone())], ti, loc);
         let back = self.call_intr(Intrinsic::Wrap, vec![Arg::Val(narrowed.clone())], fi, loc);
         let bt = self.l.bool_ty();
-        let same = self.call_intr_bin(BinOp::Eq, back, x, bt);
+        let mut same = self.call_intr_bin(BinOp::Eq, back, x.clone(), bt);
+        // A negative signed value can round-trip through unsigned bits (and
+        // vice versa). A fallible conversion must preserve the numeric value.
+        let signed_side = match (self.l.p.types.get(fi), self.l.p.types.get(ti)) {
+            (Type::Int { signed: true, .. }, Type::Int { signed: false, .. }) => Some((x, fi)),
+            (Type::Int { signed: false, .. }, Type::Int { signed: true, .. }) => {
+                Some((narrowed.clone(), ti))
+            }
+            _ => None,
+        };
+        if let Some((v, t)) = signed_side {
+            let nonnegative =
+                self.call_intr_bin(BinOp::Ge, v, Operand::Const(Const::Int(0), t), bt);
+            same = self.call_intr_bin(BinOp::And, same, nonnegative, bt);
+        }
         let yes = self.new_block();
         self.terminate(Terminator::If(same, yes, none));
         self.cur = yes;

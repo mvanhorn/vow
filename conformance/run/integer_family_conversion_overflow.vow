@@ -1,0 +1,6 @@
+// spec: 2.2, 4.4
+// exit: 101
+// stderr: panic: value out of range for Int32
+fn main() uses io {
+    print(UInt64.MAX.to_int32())
+}
