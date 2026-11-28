@@ -213,6 +213,17 @@ extern "C" fn drop_child(child: *mut VowCell) {
 /// freed before the parent's memory goes away, and a deep chain needs no
 /// native stack.
 unsafe fn destroy(c: *mut VowCell) {
+    // A leaf with no finalizer can be freed without starting a graph traversal.
+    // During a traversal, preserve the ordering of deferred releases.
+    if (*c)
+        .ty
+        .as_ref()
+        .is_none_or(|ty| ty.children.is_none() && ty.finalize.is_none())
+        && !DRAINING.with(Cell::get)
+    {
+        free_cell(c);
+        return;
+    }
     WORK.with(|w| w.borrow_mut().push(Frame::release(c)));
     if DRAINING.with(|d| d.replace(true)) {
         // An outer drop on this thread is already draining the work list.
