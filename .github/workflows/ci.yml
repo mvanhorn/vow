@@ -86,6 +86,18 @@ jobs:
           exe=target/debug/vow
           if [ "$RUNNER_OS" = "Windows" ]; then exe=target/debug/vow.exe; fi
           "$exe" --version
+      - name: Test the LLVM release compiler
+        if: runner.os == 'macOS'
+        env:
+          VOW_REQUIRE_NATIVE: "1"
+          VOW_LEAK_CHECK: "1"
+        run: |
+          brew install llvm@23
+          export LLVM_SYS_231_PREFIX="$(brew --prefix llvm@23)"
+          cargo test --locked -p vow_llvm --features llvm
+          cargo test --locked -p vow_cli --features llvm --test native
+          cargo build --locked -p vow_cli --features llvm
+          target/debug/vow-conformance --suite conformance --spec spec --target llvm
       - name: Conformance
         run: |
           runner=target/debug/vow-conformance

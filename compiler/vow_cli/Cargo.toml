@@ -12,7 +12,7 @@ name = "vow"
 path = "src/main.rs"
 
 [features]
-llvm = ["dep:vow_llvm"]
+llvm = ["dep:vow_llvm", "vow_llvm/llvm"]
 
 [dependencies]
 vow_llvm = { path = "../vow_llvm", optional = true }

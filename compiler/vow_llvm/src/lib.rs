@@ -1,4 +1,5 @@
 //! Object emission for the Vow release backend.
+#![cfg(feature = "llvm")]
 
 pub mod abi;
 mod arithmetic;
