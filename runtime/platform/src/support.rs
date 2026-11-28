@@ -659,36 +659,58 @@ unsafe fn trace(fp: *const usize) -> String {
 /// LLVM uses Windows unwind metadata for both supported architectures.
 #[cfg(windows)]
 fn walk_windows_frames(mut visit: impl FnMut(usize) -> bool) {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn RtlCaptureStackBackTrace(skip: u32, count: u32, out: *mut usize, hash: *mut u32) -> u16;
-    }
-    // Skip the leading runtime frames. Stop at the first native caller
-    // beyond the Vow frames, just as the frame-pointer walker does.
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        RtlCaptureContext, RtlLookupFunctionEntry, RtlVirtualUnwind, CONTEXT,
+    };
+
+    #[repr(C, align(16))]
+    struct AlignedContext(CONTEXT);
+
+    #[cfg(target_arch = "x86_64")]
+    let position = |ctx: &CONTEXT| (ctx.Rip, ctx.Rsp);
+    #[cfg(target_arch = "aarch64")]
+    let position = |ctx: &CONTEXT| (ctx.Pc as usize, ctx.Sp as usize);
+
+    let mut context = AlignedContext(CONTEXT::default());
+    // SAFETY: Windows writes this thread's register state into an aligned CONTEXT.
+    unsafe { RtlCaptureContext(&mut context.0) };
     let mut started = false;
-    let mut skip = 0;
-    let mut addresses = vec![0; 64];
     loop {
-        let count = unsafe {
-            RtlCaptureStackBackTrace(
-                skip,
-                addresses.len() as u32,
-                addresses.as_mut_ptr(),
+        let (pc, sp) = position(&context.0);
+        if pc == 0 {
+            break;
+        }
+        if visit(pc as usize) {
+            started = true;
+        } else if started {
+            break;
+        }
+
+        let mut base = 0;
+        // SAFETY: pc comes from the current thread's context. The lookup
+        // supplies the image base and metadata for precisely this frame.
+        let entry = unsafe { RtlLookupFunctionEntry(pc, &mut base, std::ptr::null_mut()) };
+        if entry.is_null() {
+            break;
+        }
+        let mut handler = std::ptr::null_mut();
+        let mut frame = 0;
+        unsafe {
+            RtlVirtualUnwind(
+                0,
+                base,
+                pc,
+                entry,
+                &mut context.0,
+                &mut handler,
+                &mut frame,
                 std::ptr::null_mut(),
-            )
-        } as usize;
-        for &addr in &addresses[..count] {
-            if visit(addr) {
-                started = true;
-            } else if started {
-                return;
-            }
+            );
         }
-        if count < addresses.len() {
-            return;
+        let (next_pc, next_sp) = position(&context.0);
+        if next_sp < sp || (next_sp == sp && next_pc == pc) {
+            break;
         }
-        skip += count as u32;
-        addresses.resize((addresses.len() * 2).min(8192), 0);
     }
 }
 
