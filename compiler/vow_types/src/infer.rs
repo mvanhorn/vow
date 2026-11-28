@@ -64,8 +64,7 @@ pub struct LoopCx {
     /// `loop` (whose value comes from `break`) rather than `for`/`while`.
     pub is_loop: bool,
     pub broke: bool,
-    pub discard_break_value: bool,
-    pub node: SyntaxNode,
+    pub discard_break: Option<SyntaxNode>,
     pub break_scope: bool,
     pub break_star: Option<String>,
     /// Function-typed locals that a spawn in the body sent while they were
@@ -150,6 +149,7 @@ pub struct Infer<'a> {
     /// Variables assigned inside the current conditional branches.
     pub assigned_in_branch: Vec<String>,
     pub body_root: Option<SyntaxNode>,
+    pub discarded_break_leaves: HashMap<(u32, u32), SyntaxNode>,
     pub last_call_discardable: bool,
     /// Bindings already reported as unused.
     pub reported_unused: Vec<Span>,
@@ -240,6 +240,7 @@ impl<'a> Infer<'a> {
             branch_depth: 0,
             assigned_in_branch: Vec::new(),
             body_root: None,
+            discarded_break_leaves: HashMap::new(),
             last_call_discardable: false,
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,

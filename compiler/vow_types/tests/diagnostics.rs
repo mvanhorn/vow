@@ -229,6 +229,32 @@ fn apply_safe_fixes(path: &Path) -> Option<String> {
 }
 
 #[test]
+fn discarded_break_suggestions_preserve_label_and_sibling_break_types() {
+    for body in [
+        "outer: loop { for _ in 0..3 { if b { continue outer } }; break x }",
+        "loop { if b { break loop { break x } }; break number() }",
+        "loop { break match b { true => x, false => x } }",
+        "loop { break select { default => x } }",
+    ] {
+        let src = format!("import task\nfn number() -> Int uses io {{ print(1); 1 }}\nfn f(b: Bool, x: Int) uses task, io {{ let _ = b; {body} }}\nfn main() {{}}");
+        let path = scratch("break.vow", &src);
+        let analysis = analyze(&path).unwrap();
+        let diag = analysis
+            .diagnostics
+            .iter()
+            .find(|d| d.code == "E0310")
+            .expect(body);
+        let edits: Vec<_> = diag.fixes[0]
+            .edits
+            .iter()
+            .map(|e| (e.loc.span, e.text.as_str()))
+            .collect();
+        std::fs::write(&path, vow_diag::fix::apply(&src, &edits).unwrap()).unwrap();
+        assert!(error_codes(&path).is_empty(), "{body}");
+    }
+}
+
+#[test]
 fn safe_fixes_introduce_no_new_errors() {
     let mut files = Vec::new();
     collect_vow(&root().join("conformance/errors"), &mut files);

@@ -6,3 +6,10 @@ fn via_loop(g: fn() -> Int uses *) uses io {
     loop { break touch(fn() => g()) }
 }
 fn main() {}
+fn mixed_breaks(b: Bool, g: fn() -> Int uses *) uses io {
+    loop {
+        if b { break panic("closed") }
+        if b { break if b { touch(fn() => g()) } else { touch(fn() => g()) } }
+        break touch(fn() => g())
+    }
+}

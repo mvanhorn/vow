@@ -14,3 +14,15 @@ fn scoped[X: Keep](x: X) -> fn() -> Int uses task uses task {
 }
 fn pattern[F: fn() -> Int](f @ _: F) -> F { f } // error: E0407 @45-46
 fn main() {}
+interface Equal {
+    fn keep[R, F: fn() -> Int](self, f: F) -> [R] where R == F
+}
+fn hidden[X: Equal](x: X, g: fn() -> Int uses *) -> [fn() -> Int] {
+    x.keep(fn() => g()) // error: E0407 @5-24
+}
+interface Unknown {
+    fn keep[R, F: fn() -> Int uses task](self, f: F) -> R
+}
+fn hidden_scope[X: Unknown](x: X) -> fn() -> Int uses task uses task {
+    task.scope(fn(s) { x.keep(fn() -> Int uses task { s.spawn(fn() => 1).join() }) }) // error: E0903 @5-86
+}

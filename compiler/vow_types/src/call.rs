@@ -758,7 +758,18 @@ impl Infer<'_> {
                     let consumed = (is_star
                         && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
                         || self.parametric_callback(sig, index);
-                    if consumed
+                    // Opaque results of interface calls can carry the callback.
+                    // For those calls expr() records plain data only after the
+                    // instantiated result and the where equalities are resolved.
+                    let implementation_known = self.is_std_item(id)
+                        || (sig.has_body
+                            && sig.owner.is_none_or(|owner| {
+                                info(self.db, owner).is_some_and(|i| i.kind == ItemKind::Impl)
+                                    && impl_def(self.db, owner).generics.eqs.is_empty()
+                            }));
+                    if implementation_known
+                        && sig.generics.eqs.is_empty()
+                        && consumed
                         && !sig.returns_fn_param()
                         && self.data_result_type(&sig.ret, true, &mut Vec::new())
                     {

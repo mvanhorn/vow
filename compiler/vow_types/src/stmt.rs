@@ -84,7 +84,7 @@ impl Infer<'_> {
         self.discarded_at(e, t, None);
     }
 
-    fn discarded_at(&mut self, e: &SyntaxNode, t: &Ty, break_loop: Option<&SyntaxNode>) {
+    pub(super) fn discarded_at(&mut self, e: &SyntaxNode, t: &Ty, break_loop: Option<&SyntaxNode>) {
         if e.kind() == PAREN_EXPR {
             if let Some(inner) = exprs(e).next() {
                 self.discarded_at(&inner, t, break_loop);
@@ -981,8 +981,11 @@ impl Infer<'_> {
             broke: false,
             break_scope: false,
             break_star: None,
-            discard_break_value: discard,
-            node: n.clone(),
+            discard_break: self
+                .discarded_break_leaves
+                .get(&(n.span().start, n.span().end))
+                .cloned()
+                .or_else(|| discard.then(|| n.clone())),
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -1173,6 +1176,34 @@ impl Infer<'_> {
         self.diverged = true;
     }
 
+    fn record_break(&mut self, i: usize, value: Option<Ty>, span: Span) {
+        if value.as_ref().is_some_and(|t| self.is_never(t)) {
+            return;
+        }
+        let lp = &mut self.loops[i];
+        if !lp.broke {
+            lp.broke = true;
+            lp.break_ty = value;
+            return;
+        }
+        match (lp.break_ty.clone(), value) {
+            (Some(previous), Some(found)) => {
+                self.coerce(&found, &previous, span);
+            }
+            (None, None) => {}
+            (previous, _) => {
+                let message = if let Some(previous) = previous {
+                    format!("this `break` has no value, but another `break` of the loop gives it a `{}`", self.show(&previous))
+                } else {
+                    "this `break` gives a value, but another `break` of the loop has none".into()
+                };
+                self.err(Diagnostic::error("E0301",self.loc(span),message)
+                    .label("inconsistent break value")
+                    .note("every reachable break of a loop must agree on whether it gives a value (4.11)"));
+            }
+        }
+    }
+
     pub fn break_expr(&mut self, n: &SyntaxNode) -> Ty {
         // `break n` names a label only when a loop has that label; otherwise
         // `n` is a variable and its value is the loop's value.
@@ -1188,22 +1219,14 @@ impl Infer<'_> {
                     let t = self.use_local(at, l.span());
                     let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
                     if let Some(i) = idx {
-                        self.loops[i].broke = true;
                         self.loops[i].break_scope |= self.local(at).captures_scope;
                         if let Some(name) = self.local(at).captured_star.clone() {
                             self.loops[i].break_star = Some(name);
                         }
-                        if self.loops[i].discard_break_value {
-                            let lp = self.loops[i].node.clone();
+                        if let Some(lp) = self.loops[i].discard_break.clone() {
                             self.discarded_at(&n.child(LABEL).unwrap(), &t, Some(&lp));
                         }
-                        if let Some(p) = self.loops[i].break_ty.clone() {
-                            if !self.unify(&t, &p) {
-                                self.mismatch(&t, &p, l.span());
-                            }
-                        } else {
-                            self.loops[i].break_ty = Some(t);
-                        }
+                        self.record_break(i, Some(t), l.span());
                         if !self.loops[i].is_loop {
                             let d = Diagnostic::error(
                                 "E0301",
@@ -1225,28 +1248,21 @@ impl Infer<'_> {
         let idx = self.find_loop_index(n, "break");
         let value = exprs(n).next();
         if let Some(i) = idx {
-            self.loops[i].broke = true;
             if let Some(v) = &value {
-                if self.loops[i].discard_break_value {
-                    self.discard_tail = matches!(
-                        v.kind(),
-                        IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
-                    );
-                    let prev = self.loops[i].break_ty.clone();
-                    let t = self.expr(v, prev.as_ref());
-                    self.discard_tail = false;
-                    let lp = self.loops[i].node.clone();
-                    self.discarded_at(v, &t, Some(&lp));
-                    if let Some(prev) = prev {
-                        self.coerce(&t, &prev, v.trimmed_span());
-                    } else {
-                        self.loops[i].break_ty = Some(t);
+                // A break operand is always a value. Check discarded leaves
+                // while their own call effects are current, without erasing
+                // their types or leaking discard mode into nested conditions.
+                if let Some(lp) = self.loops[i].discard_break.clone() {
+                    for leaf in value_leaves(v) {
+                        let sp = leaf.span();
+                        self.discarded_break_leaves
+                            .insert((sp.start, sp.end), lp.clone());
                     }
-                } else if let Some(prev) = self.loops[i].break_ty.clone() {
-                    self.check(v, &prev);
-                } else {
-                    let t = self.expr(v, None);
-                    self.loops[i].break_ty = Some(t);
+                }
+                let want = self.loops[i].break_ty.clone();
+                let t = self.expr(v, want.as_ref());
+                if !self.diverged {
+                    self.record_break(i, Some(t), v.trimmed_span());
                 }
                 self.loops[i].break_scope |= self.captures_scope(v);
                 if let Some(name) = self.star_capture(v) {
@@ -1263,20 +1279,7 @@ impl Infer<'_> {
                     self.err(d);
                 }
             } else if self.loops[i].is_loop {
-                let u = Ty::unit();
-                match self.loops[i].break_ty.clone() {
-                    Some(p) => {
-                        if !self.unify(&p, &u) {
-                            // Another `break` gave the loop a value (4.11).
-                            let ps = self.show(&p);
-                            let d = Diagnostic::error("E0301", self.loc(n.trimmed_span()), format!("this `break` has no value, but another `break` of the loop gives it a `{ps}`"))
-                                .label(format!("needs a `{ps}`"))
-                                .note("every `break` of a `loop` used as a value gives it the same type (4.11); write `break value`");
-                            self.err(d);
-                        }
-                    }
-                    None => self.loops[i].break_ty = Some(u),
-                }
+                self.record_break(i, None, n.trimmed_span());
             }
         } else if let Some(v) = &value {
             self.expr(v, None);

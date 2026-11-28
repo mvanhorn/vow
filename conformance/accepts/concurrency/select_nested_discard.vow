@@ -25,6 +25,6 @@ fn nested() uses io, task {
 }
 fn nested_breaks() uses io, task {
     let (tx, _rx) = task.channel[Int](1)
-    loop { break select { send(tx, 1) => {}, default => tx.send(2) } }
-    loop { break if true { effect_int() } else { print("ok") } }
+    loop { break select { send(tx, 1) => effect_int(), default => effect_int() } }
+    loop { break if true { effect_int() } else { effect_int() } }
 }

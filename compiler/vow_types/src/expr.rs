@@ -89,6 +89,9 @@ impl Infer<'_> {
         }
         let t = self.expr_inner(n, want);
         let sp = n.span();
+        if let Some(lp) = self.discarded_break_leaves.remove(&(sp.start, sp.end)) {
+            self.discarded_at(n, &t, Some(&lp));
+        }
         if matches!(n.kind(), CALL_EXPR | METHOD_CALL_EXPR)
             && self.data_result_type(&t, false, &mut Vec::new())
         {

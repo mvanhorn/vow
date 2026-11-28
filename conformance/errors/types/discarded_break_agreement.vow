@@ -14,3 +14,10 @@ fn missing(b: Bool, x: Int) {
     }
 }
 fn main() {}
+fn branches(b: Bool) uses io {
+    loop {
+        if b { break if b { number() } else { number() } }
+        break // error: E0301 @9-14
+    }
+    loop { break if b { number() } else { text() } } // error: E0301 @43-49
+}

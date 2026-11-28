@@ -62,11 +62,6 @@ fn block_inner(p: &mut Parser) {
 fn statement(p: &mut Parser) {
     match p.current() {
         LET_KW | VAR_KW => let_stmt(p),
-        IDENT if p.nth_at(1, COLON) && matches!(p.nth(2), FOR_KW | WHILE_KW | LOOP_KW) => {
-            p.start(EXPR_STMT);
-            loop_expr(p, true);
-            p.finish();
-        }
         FN_KW if p.nth_at(1, IDENT) => nested_item(p),
         k if is_item_keyword(k) => nested_item(p),
         IDENT if FN_HABITS.contains(&p.current_text()) && p.nth_at(1, IDENT) => nested_item(p),
@@ -853,6 +848,9 @@ fn primary(p: &mut Parser) -> Option<SyntaxKind> {
             string(p);
             STRING
         }
+        IDENT if p.nth_at(1, COLON) && matches!(p.nth(2), FOR_KW | WHILE_KW | LOOP_KW) => {
+            loop_expr(p, true)
+        }
         IDENT => return ident_expr(p),
         SELF_KW => {
             p.start(SELF_EXPR);
@@ -919,14 +917,7 @@ fn primary(p: &mut Parser) -> Option<SyntaxKind> {
             match_expr(p);
             MATCH_EXPR
         }
-        WHILE_KW | FOR_KW | LOOP_KW => {
-            loop_expr(p, false);
-            match k {
-                WHILE_KW => WHILE_EXPR,
-                FOR_KW => FOR_EXPR,
-                _ => LOOP_EXPR,
-            }
-        }
+        WHILE_KW | FOR_KW | LOOP_KW => loop_expr(p, false),
         RETURN_KW => {
             p.start(RETURN_EXPR);
             p.bump();
@@ -1475,7 +1466,7 @@ fn match_arm(p: &mut Parser) -> bool {
 }
 
 /// `while`, `for` and `loop`, with an optional label.
-fn loop_expr(p: &mut Parser, labeled: bool) {
+fn loop_expr(p: &mut Parser, labeled: bool) -> SyntaxKind {
     let kind = match p.nth(if labeled { 2 } else { 0 }) {
         WHILE_KW => WHILE_EXPR,
         FOR_KW => FOR_EXPR,
@@ -1512,6 +1503,7 @@ fn loop_expr(p: &mut Parser, labeled: bool) {
         p.expected("`{` and the loop body");
     }
     p.finish();
+    kind
 }
 
 fn select_expr(p: &mut Parser) {
