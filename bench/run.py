@@ -26,6 +26,34 @@ def summary(samples):
     return {"median": statistics.median(samples), "q1": q1, "q3": q3}
 
 
+def cpu_model():
+    """Record the runner CPU alongside timing samples from shared CI pools."""
+    system = platform.system()
+    try:
+        if system == "Linux":
+            first_cpu = Path("/proc/cpuinfo").read_text().split("\n\n", 1)[0]
+            fields = dict(line.split(":", 1) for line in first_cpu.splitlines() if ":" in line)
+            fields = {key.strip(): value.strip() for key, value in fields.items()}
+            if "model name" in fields:
+                return fields["model name"]
+            if "CPU part" in fields:
+                return ", ".join(f"{k} {fields[k]}" for k in
+                                 ("CPU implementer", "CPU part", "CPU revision") if k in fields)
+        elif system == "Darwin":
+            result = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"],
+                                    capture_output=True, text=True)
+            if result.returncode == 0:
+                return result.stdout.strip()
+        elif system == "Windows":
+            import winreg
+            key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as cpu:
+                return winreg.QueryValueEx(cpu, "ProcessorNameString")[0].strip()
+    except OSError:
+        pass
+    return platform.processor() or None
+
+
 def runtime_regressions(report):
     baseline = json.loads(Path(__file__).with_name("baseline.json").read_text())
     host = f"{report['system']}-{report['architecture']}"
@@ -129,6 +157,7 @@ def measure(vow, directory):
     return {
         "system": platform.system(),
         "architecture": platform.machine(),
+        "cpu_model": cpu_model(),
         "trials": TRIALS,
         "samples_seconds": samples,
         "workload_seconds": medians,
