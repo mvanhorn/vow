@@ -1,6 +1,6 @@
 //! Lower monomorphic Vow functions and their control flow.
 
-use crate::abi::{passing, signature, Passing};
+use crate::abi::{passing, signature, storage, Passing};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
@@ -8,8 +8,8 @@ use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, PointerValue};
 use inkwell::IntPredicate;
 use vow_ir::ir::{
-    Arg, BinOp, Callee, Const, Func, Operand, ParamMode, Program, Rvalue, StmtKind, Terminator,
-    Type,
+    Arg, BinOp, Callee, Const, Func, Operand, ParamMode, Place, Program, Proj, Rvalue, StmtKind,
+    Terminator, Type,
 };
 
 /// Declare the entire program first so later lowering can reference forward and recursive calls.
@@ -35,25 +35,32 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         let builder = ctx.create_builder();
         let entry = ctx.append_basic_block(value, "entry");
         builder.position_at_end(entry);
-        if matches!(passing(ctx, &p.types, f.ret)?, Passing::Indirect) {
-            return Err(format!("aggregate return in {} is not implemented", f.name));
-        }
+        let mut args = value.get_param_iter();
+        let output = if matches!(passing(ctx, &p.types, f.ret)?, Passing::Indirect) {
+            Some(
+                args.next()
+                    .ok_or("missing return address")?
+                    .into_pointer_value(),
+            )
+        } else {
+            None
+        };
         let mut slots = Vec::new();
         for local in &f.locals {
-            slots.push(match passing(ctx, &p.types, local.ty)? {
-                Passing::Omitted => None,
-                Passing::Scalar(t) => Some((
-                    t,
-                    builder
-                        .build_alloca(t, &local.name)
-                        .map_err(|e| e.to_string())?,
-                )),
-                Passing::Indirect => {
-                    return Err(format!("aggregate local in {} is not implemented", f.name))
-                }
-            });
+            slots.push(
+                if matches!(passing(ctx, &p.types, local.ty)?, Passing::Omitted) {
+                    None
+                } else {
+                    let ty = storage(ctx, &p.types, local.ty)?;
+                    Some((
+                        ty,
+                        builder
+                            .build_alloca(ty, &local.name)
+                            .map_err(|e| e.to_string())?,
+                    ))
+                },
+            );
         }
-        let mut args = value.get_param_iter();
         for &(local, mode) in &f.params {
             let slot = &mut slots[local.0 as usize];
             if mode == ParamMode::Inout {
@@ -64,9 +71,20 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 if let Some((_, addr)) = slot {
                     *addr = ptr;
                 }
-            } else if let Some((_, addr)) = slot {
+            } else if let Some((ty, addr)) = slot {
+                let arg = args.next().ok_or("missing parameter")?;
+                let value = if matches!(
+                    passing(ctx, &p.types, f.local_ty(local))?,
+                    Passing::Indirect
+                ) {
+                    builder
+                        .build_load(*ty, arg.into_pointer_value(), "parameter")
+                        .map_err(|e| e.to_string())?
+                } else {
+                    arg
+                };
                 builder
-                    .build_store(*addr, args.next().ok_or("missing scalar parameter")?)
+                    .build_store(*addr, value)
                     .map_err(|e| e.to_string())?;
             }
         }
@@ -76,48 +94,146 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         builder
             .build_unconditional_branch(blocks[0])
             .map_err(|e| e.to_string())?;
-        let read = |op: &Operand| operand(ctx, p, &builder, &slots, op);
+        let read = |op: &Operand| operand(ctx, module, p, &builder, &slots, op);
+        let address = |place: &Place| {
+            let mut ty = f.local_ty(place.local);
+            let mut addr = slots[place.local.0 as usize].map(|(_, ptr)| ptr);
+            for proj in &place.proj {
+                let (Type::Struct { fields, .. }, Proj::Field(index)) = (p.types.get(ty), proj)
+                else {
+                    return Err(unsupported(f, proj));
+                };
+                if let Some(ptr) = addr {
+                    let record = storage(ctx, &p.types, ty)?.into_struct_type();
+                    addr = Some(
+                        builder
+                            .build_struct_gep(record, ptr, *index, "field")
+                            .map_err(|e| e.to_string())?,
+                    );
+                }
+                ty = fields.get(*index as usize).ok_or("invalid field index")?.1;
+            }
+            if matches!(passing(ctx, &p.types, ty)?, Passing::Omitted) {
+                addr = None;
+            }
+            Ok((ty, addr))
+        };
+        // Call temporaries live in the entry block, including calls inside loops.
+        let scratch = |ty, name| {
+            let alloc = ctx.create_builder();
+            alloc.position_before(&entry.get_terminator().unwrap());
+            alloc.build_alloca(ty, name).map_err(|e| e.to_string())
+        };
         let call = |id: vow_ir::ir::FuncId, args: &[Arg]| {
             let name = format!("vow_f{}", id.0);
             let callee = module
                 .get_function(&name)
                 .ok_or_else(|| format!("missing definition for {name}"))?;
             let mut values = Vec::new();
-            for arg in args {
+            let signature = p.func(id);
+            if signature.params.len() != args.len() {
+                return Err("wrong argument count".into());
+            }
+            let output = if matches!(passing(ctx, &p.types, signature.ret)?, Passing::Indirect) {
+                let ty = storage(ctx, &p.types, signature.ret)?;
+                let addr = scratch(ty, "call_result")?;
+                values.push(addr.into());
+                Some((ty, addr))
+            } else {
+                None
+            };
+            for (arg, (param, _)) in args.iter().zip(&signature.params) {
                 match arg {
                     Arg::Val(op) | Arg::Borrow(op) => {
                         if let Some(v) = read(op)? {
-                            values.push(v.into());
+                            if matches!(
+                                passing(ctx, &p.types, signature.local_ty(*param))?,
+                                Passing::Indirect
+                            ) {
+                                let addr = scratch(v.get_type(), "call_arg")?;
+                                builder.build_store(addr, v).map_err(|e| e.to_string())?;
+                                values.push(addr.into());
+                            } else {
+                                values.push(v.into());
+                            }
                         }
                     }
-                    Arg::Inout(place) if place.proj.is_empty() => {
-                        let ptr = slots[place.local.0 as usize]
-                            .map(|(_, ptr)| ptr)
+                    Arg::Inout(place) => {
+                        let ptr = address(place)?
+                            .1
                             .unwrap_or_else(|| ctx.ptr_type(Default::default()).const_null());
                         values.push(ptr.into());
                     }
-                    other => return Err(unsupported(f, other)),
                 }
             }
-            builder
+            let result = builder
                 .build_call(callee, &values, "call")
                 .map(|v| v.try_as_basic_value().basic())
-                .map_err(|e| e.to_string())
+                .map_err(|e| e.to_string())?;
+            match output {
+                Some((ty, ptr)) => builder
+                    .build_load(ty, ptr, "returned")
+                    .map(Some)
+                    .map_err(|e| e.to_string()),
+                None => Ok(result),
+            }
+        };
+        let intrinsic = |op, args: &[Arg], discard| {
+            let arg = |i: usize| match args.get(i) {
+                Some(Arg::Borrow(v) | Arg::Val(v)) => {
+                    read(v)?.ok_or_else(|| format!("missing value for {op:?}"))
+                }
+                Some(Arg::Inout(p)) => address(p)?
+                    .1
+                    .map(Into::into)
+                    .ok_or_else(|| format!("missing address for {op:?}")),
+                None => Err(format!("missing argument {i} to {op:?}")),
+            };
+            crate::intrinsics::lower(ctx, module, &builder, op, arg, discard)
         };
         for (i, block) in f.blocks.iter().enumerate() {
             builder.position_at_end(blocks[i]);
             for stmt in &block.stmts {
                 match &stmt.kind {
-                    StmtKind::Assign(place, rhs) if place.proj.is_empty() => {
+                    StmtKind::Assign(place, rhs) => {
+                        let (dest, ptr) = address(place)?;
                         let value = match rhs {
+                            Rvalue::Call(Callee::Intrinsic(op), args) => {
+                                intrinsic(*op, args, false)?
+                            }
                             Rvalue::Call(Callee::Func(id), args) => call(*id, args)?,
                             Rvalue::Use(op) => read(op)?,
-                            Rvalue::Read(src) if src.proj.is_empty() => {
-                                read(&Operand::Copy(src.local))?
+                            Rvalue::Read(src) => {
+                                let (ty, ptr) = address(src)?;
+                                ptr.map(|addr| {
+                                    builder
+                                        .build_load(storage(ctx, &p.types, ty)?, addr, "read")
+                                        .map_err(|e| e.to_string())
+                                })
+                                .transpose()?
+                            }
+                            Rvalue::Struct(fields) => {
+                                let mut record = storage(ctx, &p.types, dest)?
+                                    .into_struct_type()
+                                    .const_zero();
+                                for (index, field) in fields.iter().enumerate() {
+                                    if let Some(v) = read(field)? {
+                                        record = builder
+                                            .build_insert_value(
+                                                record,
+                                                v,
+                                                index as u32,
+                                                "init_field",
+                                            )
+                                            .map_err(|e| e.to_string())?
+                                            .into_struct_value();
+                                    }
+                                }
+                                ptr.map(|_| record.into())
                             }
                             Rvalue::UnOp(op, operand) => {
                                 use vow_ir::ir::UnOp;
-                                let ty = p.types.get(f.local_ty(place.local));
+                                let ty = p.types.get(dest);
                                 let v = match (op, ty, read(operand)?) {
                                     (
                                         UnOp::Neg,
@@ -179,17 +295,60 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                             other => return Err(unsupported(f, other)),
                         };
                         if let Some(v) = value {
-                            let (ty, ptr) = slots[place.local.0 as usize]
-                                .ok_or("assignment into zero-sized local")?;
+                            let ty = storage(ctx, &p.types, dest)?;
+                            let ptr = ptr.ok_or("assignment into zero-sized local")?;
                             if v.get_type() != ty {
                                 return Err(format!("assignment type mismatch in {}", f.name));
                             }
                             builder.build_store(ptr, v).map_err(|e| e.to_string())?;
                         }
                     }
-                    StmtKind::Eval(Rvalue::Call(Callee::Func(id), args)) => {
-                        call(*id, args)?;
+                    StmtKind::Eval(Rvalue::Call(Callee::Intrinsic(op), args)) => {
+                        intrinsic(*op, args, true)?;
                     }
+                    StmtKind::Eval(Rvalue::Call(Callee::Func(id), args)) => {
+                        if let Some(v) = call(*id, args)? {
+                            crate::rc::adjust(
+                                ctx,
+                                module,
+                                &builder,
+                                &p.types,
+                                p.func(*id).ret,
+                                v,
+                                false,
+                            )?;
+                        }
+                    }
+                    StmtKind::Dup(l) | StmtKind::Drop(l) => {
+                        let ty = f.local_ty(*l);
+                        if p.types.managed(ty) {
+                            let v =
+                                read(&Operand::Copy(*l))?.ok_or("managed local has no value")?;
+                            crate::rc::adjust(
+                                ctx,
+                                module,
+                                &builder,
+                                &p.types,
+                                ty,
+                                v,
+                                matches!(stmt.kind, StmtKind::Dup(_)),
+                            )?;
+                        }
+                    }
+                    StmtKind::DropPlace(place) => {
+                        let (ty, ptr) = address(place)?;
+                        if p.types.managed(ty) {
+                            let v = builder
+                                .build_load(
+                                    storage(ctx, &p.types, ty)?,
+                                    ptr.ok_or("missing managed place")?,
+                                    "drop",
+                                )
+                                .map_err(|e| e.to_string())?;
+                            crate::rc::adjust(ctx, module, &builder, &p.types, ty, v, false)?;
+                        }
+                    }
+                    StmtKind::Forget(_) => {}
                     other => return Err(unsupported(f, other)),
                 }
             }
@@ -227,6 +386,12 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                     builder.build_switch(value, blocks[default.0 as usize], &cases)
                 }
                 Terminator::Return(op) => match read(op)? {
+                    Some(v) if output.is_some() => {
+                        builder
+                            .build_store(output.unwrap(), v)
+                            .map_err(|e| e.to_string())?;
+                        builder.build_return(None)
+                    }
                     Some(v) => builder.build_return(Some(&v)),
                     None => builder.build_return(None),
                 },
@@ -247,6 +412,7 @@ fn unsupported(f: &Func, item: &impl std::fmt::Debug) -> String {
 
 fn operand<'ctx>(
     ctx: &'ctx Context,
+    module: &Module<'ctx>,
     p: &Program,
     b: &Builder<'ctx>,
     slots: &[Option<(BasicTypeEnum<'ctx>, PointerValue<'ctx>)>],
@@ -257,6 +423,33 @@ fn operand<'ctx>(
             .map(|(t, ptr)| b.build_load(t, ptr, "load").map_err(|e| e.to_string()))
             .transpose(),
         Operand::Const(Const::Unit, _) => Ok(None),
+        Operand::Const(Const::Str(index), _) => {
+            let data = p
+                .strings
+                .get(*index as usize)
+                .ok_or("invalid string index")?;
+            let name = format!("vow_str{index}");
+            let global = module.get_global(&name).unwrap_or_else(|| {
+                let bytes = ctx.const_string(data, true);
+                let g = module.add_global(bytes.get_type(), None, &name);
+                g.set_initializer(&bytes);
+                g.set_constant(true);
+                g.set_linkage(Linkage::Private);
+                g
+            });
+            let ptr = ctx.ptr_type(Default::default());
+            Ok(Some(
+                ctx.const_struct(
+                    &[
+                        ptr.const_null().into(),
+                        global.as_pointer_value().into(),
+                        ctx.i64_type().const_int(data.len() as u64, false).into(),
+                    ],
+                    false,
+                )
+                .into(),
+            ))
+        }
         Operand::Const(c, id) => {
             let Passing::Scalar(t) = passing(ctx, &p.types, *id)? else {
                 return Err(format!("unsupported constant {c:?}"));

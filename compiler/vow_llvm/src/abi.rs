@@ -46,6 +46,39 @@ pub(crate) fn passing<'ctx>(
     Ok(Passing::Scalar(scalar))
 }
 
+/// LLVM storage type, including zero-sized placeholders so field indices
+/// match the IR for structs with unit fields.
+pub(crate) fn storage<'ctx>(
+    ctx: &'ctx Context,
+    types: &Types,
+    id: TyId,
+) -> Result<BasicTypeEnum<'ctx>, String> {
+    match types.get(id) {
+        Type::Struct { fields, .. } => {
+            let fields = fields
+                .iter()
+                .map(|(_, field)| storage(ctx, types, *field))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ctx.struct_type(&fields, false).into())
+        }
+        Type::Str => {
+            let p = ctx.ptr_type(AddressSpace::default()).into();
+            Ok(ctx
+                .struct_type(&[p, p, ctx.i64_type().into()], false)
+                .into())
+        }
+        Type::Fn { .. } => {
+            let p = ctx.ptr_type(AddressSpace::default()).into();
+            Ok(ctx.struct_type(&[p, p], false).into())
+        }
+        _ => match passing(ctx, types, id)? {
+            Passing::Scalar(t) => Ok(t),
+            Passing::Omitted => Ok(ctx.struct_type(&[], false).into()),
+            Passing::Indirect => Err(format!("unsupported aggregate storage {:?}", types.get(id))),
+        },
+    }
+}
+
 /// Aggregates return through the first pointer argument. A closure call
 /// receives its environment immediately after that pointer, if present.
 pub fn signature<'ctx>(

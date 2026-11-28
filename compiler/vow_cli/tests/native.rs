@@ -354,3 +354,46 @@ fn main() {
         );
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_struct_copies_own_their_strings_and_preserve_inout_fields() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"
+struct Inner { x: Int, label: Str }
+struct Outer { tag: UInt8, payload: Inner }
+fn change(inout n: Int) { n += 2 }
+fn edited(p: Outer) -> Outer {
+    var copy = p
+    change(inout copy.payload.x)
+    copy.payload.label = "new"
+    copy
+}
+fn main() uses io {
+    let label = "Vow"
+    let original = Outer { tag: 7, payload: Inner { x: 40, label: "hello, {label}" } }
+    let updated = edited(original)
+    if original.payload.x == 40 && updated.payload.x == 42 && updated.tag == 7 {
+        print(original.payload.label)
+        print(updated.payload.label)
+    }
+}
+"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend, src.to_str().unwrap()])
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.stdout, b"hello, Vow\nnew\n", "{backend}");
+    }
+}
