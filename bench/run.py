@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 
+from binary_size import measure_sizes
+
 PROGRAMS = Path(__file__).resolve().parent / "programs"
 WORKLOADS = ("fib", "sort", "trees", "words", "string_build")
 LANGUAGES = ("vow", "rust", "go")
@@ -67,7 +69,7 @@ def measure(vow, directory):
         "vow_over_rust": ratios,
         "rust_limit": RUST_LIMIT,
         "missed_rust_limit": [name for name, ratio in ratios.items() if ratio > RUST_LIMIT],
-    }
+    }, programs
 
 
 def main():
@@ -76,12 +78,17 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        report = measure(args.vow.resolve(strict=True), Path(directory))
-    args.output.write_text(json.dumps(report, indent=2) + "\n")
+        report, programs = measure(args.vow.resolve(strict=True), Path(directory))
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
+        sizes = measure_sizes(programs, WORKLOADS, LANGUAGES)
+        report["binary_size"] = sizes
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, ratio in report["vow_over_rust"].items():
         print(f"{name}: {ratio:.2f}x Rust")
-    if report["missed_rust_limit"]:
-        raise SystemExit("Exceeded 1.25x Rust: " + ", ".join(report["missed_rust_limit"]))
+    for lang, ratio in sizes["ratios"].items():
+        print(f"Stripped suite size: {ratio:.3f}x {lang}")
+    if report["missed_rust_limit"] or sizes["missed"]:
+        raise SystemExit(f"Exceeded staged limit: runtime {report['missed_rust_limit']}, size {sizes['missed']}")
 
 
 if __name__ == "__main__":
