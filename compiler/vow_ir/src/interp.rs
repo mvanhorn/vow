@@ -1324,6 +1324,18 @@ impl<'p> Interp<'p> {
                 Ok(self.new_str(input))
             }
             EnvArgCount => Ok(V::Int(self.argv.len() as i128)),
+            FsText => {
+                let path = std::str::from_utf8(self.str_bytes(&a[1])?).expect("Vow Str is UTF-8");
+                let (status, value) = crate::text_file::execute(
+                    Self::int(&a[0])? as i64,
+                    path,
+                    self.str_bytes(&a[2])?,
+                );
+                Ok(V::Struct(vec![
+                    V::Int(status as i128),
+                    self.new_str(value.into_bytes()),
+                ]))
+            }
             EnvArg => {
                 let index = Self::int(&a[0])? as usize;
                 let bytes = self

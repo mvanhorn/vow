@@ -53,6 +53,7 @@ pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> 
         "__read_stdin" => (ReadStdin, &[]),
         "__env_arg_count" => (EnvArgCount, &[]),
         "__env_arg" => (EnvArg, &[]),
+        "__fs_text" => (FsText, &[1, 2]),
         "__panic" => (Panic, &[]),
         "__exit" => (Exit, &[]),
         "__live_cells" => (LiveCells, &[]),

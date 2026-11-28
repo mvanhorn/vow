@@ -97,6 +97,60 @@ fn process_arguments_preserve_order_and_boundaries() {
     }
 }
 
+#[test]
+fn text_files_persist_and_report_typed_errors() {
+    let has_native = native();
+    for backend in ["interp", "cranelift", "llvm"] {
+        if (backend != "interp" && !has_native) || (backend == "llvm" && !cfg!(feature = "llvm")) {
+            continue;
+        }
+        let work = dir();
+        std::fs::write(work.join("invalid"), [0xff]).unwrap();
+        std::fs::write(
+            work.join("main.vow"),
+            r#"
+import fs
+fn main() uses fs, io {
+    fs.append("saved", "created").unwrap()
+    print(fs.read("saved").unwrap())
+    fs.write("saved", "東").unwrap()
+    fs.append("saved", "京").unwrap()
+    print(fs.read("saved").unwrap())
+    match fs.read("invalid") {
+        Err(fs.FsError.InvalidUtf8(path)) => print(path),
+        _ => panic("expected invalid UTF-8"),
+    }
+    match fs.write("missing/child", "data") {
+        Err(fs.FsError.NotFound(path)) => print(path),
+        _ => panic("expected missing parent"),
+    }
+}
+"#,
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend, "main.vow"])
+            .current_dir(&work)
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+            "created\n東京\ninvalid\nmissing/child\n"
+        );
+        assert_eq!(
+            std::fs::read(work.join("saved")).unwrap(),
+            "東京".as_bytes()
+        );
+        std::fs::remove_dir_all(work).unwrap();
+    }
+}
+
 /// Both backends print and exit the same. A program the checker rejects
 /// would pass this vacuously, so a compile error fails it instead.
 fn assert_same(src: &str) {

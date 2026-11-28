@@ -349,6 +349,7 @@ pub enum Intrinsic {
     ReadStdin,
     EnvArgCount,
     EnvArg,
+    FsText,
     /// (msg owned) -> Never
     Panic,
     /// (code) -> Never
