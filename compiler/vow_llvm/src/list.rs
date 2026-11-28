@@ -5,8 +5,8 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::Module;
 use inkwell::types::{BasicType, BasicTypeEnum};
-use inkwell::values::{BasicValueEnum, IntValue, PointerValue};
-use inkwell::IntPredicate;
+use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
+use inkwell::{AtomicOrdering, IntPredicate};
 use vow_ir::ir::{Intrinsic, TyId, Types};
 
 pub(crate) fn allocate<'ctx>(
@@ -130,12 +130,7 @@ impl<'ctx> List<'_, 'ctx> {
             crate::abi::passing(ctx, types, elem)?,
             crate::abi::Passing::Omitted
         );
-        if op == ListGet {
-            let i = int(1)?;
-            check(i, false)?;
-            if discard || omitted {
-                return Ok(None);
-            }
+        let element_at = |i| {
             let data = b
                 .build_load(ptr, field(5)?, "data")
                 .map_err(|e| e.to_string())?
@@ -150,9 +145,16 @@ impl<'ctx> List<'_, 'ctx> {
             let loc = b
                 .build_int_add(base, off, "location")
                 .map_err(|e| e.to_string())?;
-            let at = b
-                .build_int_to_ptr(loc, ptr, "element")
-                .map_err(|e| e.to_string())?;
+            b.build_int_to_ptr(loc, ptr, "element")
+                .map_err(|e| e.to_string())
+        };
+        if op == ListGet {
+            let i = int(1)?;
+            check(i, false)?;
+            if discard || omitted {
+                return Ok(None);
+            }
+            let at = element_at(i)?;
             let value = b.build_load(ty, at, "value").map_err(|e| e.to_string())?;
             crate::rc::adjust(ctx, module, b, types, elem, value, true)?;
             return Ok(Some(value));
@@ -188,6 +190,7 @@ impl<'ctx> List<'_, 'ctx> {
         }
         let mut args: Vec<BasicValueEnum> = vec![slot.ok_or("expected mutable list")?.into()];
         let mut output = None;
+        let mut push_done = None;
         let name = match op {
             ListSet | ListPush | ListInsert => {
                 let value_index = if op == ListPush {
@@ -198,10 +201,62 @@ impl<'ctx> List<'_, 'ctx> {
                     args.push(index.into());
                     2
                 };
-                let element = scratch(ty, "list_element")?;
-                if !omitted {
-                    b.build_store(element, arg(value_index)?)
+                let value = if omitted {
+                    None
+                } else {
+                    Some(arg(value_index)?)
+                };
+                if op == ListPush {
+                    // A local cell with spare capacity can take the moved value
+                    // directly. The runtime handles growth, sharing and immortal cells.
+                    let rc = b
+                        .build_load(ctx.i32_type(), cell, "rc")
                         .map_err(|e| e.to_string())?;
+                    let load = rc.as_instruction_value().unwrap();
+                    load.set_alignment(4).map_err(|e| e.to_string())?;
+                    load.set_atomic_ordering(AtomicOrdering::Monotonic)
+                        .map_err(|e| e.to_string())?;
+                    let unique = b
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            rc.into_int_value(),
+                            ctx.i32_type().const_int(1, false),
+                            "local_unique",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let cap = b
+                        .build_load(word, field(4)?, "capacity")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    let room = b
+                        .build_int_compare(IntPredicate::ULT, len, cap, "has_room")
+                        .map_err(|e| e.to_string())?;
+                    let fast = b
+                        .build_and(unique, room, "can_append")
+                        .map_err(|e| e.to_string())?;
+                    let fun = b.get_insert_block().unwrap().get_parent().unwrap();
+                    let append = ctx.append_basic_block(fun, "append");
+                    let slow = ctx.append_basic_block(fun, "grow_or_detach");
+                    let done = ctx.append_basic_block(fun, "after_push");
+                    b.build_conditional_branch(fast, append, slow)
+                        .map_err(|e| e.to_string())?;
+                    b.position_at_end(append);
+                    if let Some(v) = value {
+                        let at = element_at(len)?;
+                        b.build_store(at, v).map_err(|e| e.to_string())?;
+                    }
+                    let next = b
+                        .build_int_add(len, word.const_int(1, false), "next_len")
+                        .map_err(|e| e.to_string())?;
+                    b.build_store(field(3)?, next).map_err(|e| e.to_string())?;
+                    b.build_unconditional_branch(done)
+                        .map_err(|e| e.to_string())?;
+                    b.position_at_end(slow);
+                    push_done = Some(done);
+                }
+                let element = scratch(ty, "list_element")?;
+                if let Some(v) = value {
+                    b.build_store(element, v).map_err(|e| e.to_string())?;
                 }
                 args.push(element.into());
                 match op {
@@ -245,6 +300,11 @@ impl<'ctx> List<'_, 'ctx> {
         });
         let call_args = args.into_iter().map(Into::into).collect::<Vec<_>>();
         b.build_call(f, &call_args, "").map_err(|e| e.to_string())?;
+        if let Some(done) = push_done {
+            b.build_unconditional_branch(done)
+                .map_err(|e| e.to_string())?;
+            b.position_at_end(done);
+        }
         if let Some(dst) = output.filter(|_| !omitted) {
             let v = b
                 .build_load(ty, dst, "removed_value")
