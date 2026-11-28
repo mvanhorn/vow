@@ -553,8 +553,8 @@ impl<'p> Backend<'p> {
 
     /// The table of code ranges and source locations for traces.
     fn define_trace_table(&mut self) -> Result<(), String> {
-        let locs = self.p.locs.clone();
-        let locs_id = self.locs_data(&locs)?;
+        let locs = &self.p.locs;
+        let locs_id = self.locs_data(locs)?;
         // Ranges: function address and offsets.
         let ranges = std::mem::take(&mut self.ranges);
         let mut rbytes = vec![0u8; ranges.len().max(1) * 24];
@@ -606,20 +606,25 @@ impl<'p> Backend<'p> {
             bytes[b + 24..b + 28].copy_from_slice(&(l.file.len() as u32).to_le_bytes());
             bytes[b + 28..b + 32].copy_from_slice(&l.col.to_le_bytes());
         }
-        let mut names = Vec::new();
-        for l in locs {
-            let f = self.data(l.func.clone().into_bytes(), 1);
-            let p = self.data(l.file.clone().into_bytes(), 1);
-            names.push((f, p));
+        // Locations carry byte lengths, so their names can share one string
+        // table. Reserve byte zero for empty names in the unknown location.
+        let mut pool = vec![0];
+        let mut offsets = HashMap::from([("", 0i64)]);
+        for name in locs.iter().flat_map(|l| [l.func.as_str(), l.file.as_str()]) {
+            offsets.entry(name).or_insert_with(|| {
+                let offset = pool.len() as i64;
+                pool.extend_from_slice(name.as_bytes());
+                offset
+            });
         }
+        let names = self.data(pool, 1);
         let mut d = DataDescription::new();
         d.define(bytes.into_boxed_slice());
         d.set_align(8);
-        for (i, (f, p)) in names.iter().enumerate() {
-            let gf = self.module.declare_data_in_data(*f, &mut d);
-            let gp = self.module.declare_data_in_data(*p, &mut d);
-            d.write_data_addr((i * 32) as u32, gf, 0);
-            d.write_data_addr((i * 32 + 16) as u32, gp, 0);
+        let base = self.module.declare_data_in_data(names, &mut d);
+        for (i, l) in locs.iter().enumerate() {
+            d.write_data_addr((i * 32) as u32, base, offsets[l.func.as_str()]);
+            d.write_data_addr((i * 32 + 16) as u32, base, offsets[l.file.as_str()]);
         }
         let id = self
             .module
