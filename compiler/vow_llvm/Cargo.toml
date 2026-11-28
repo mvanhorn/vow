@@ -12,6 +12,7 @@ vow_ir.workspace = true
 inkwell = { version = "=0.11.0", default-features = false, features = ["llvm23-1-prefer-dynamic", "target-x86", "target-aarch64"] }
 
 [dev-dependencies]
+gimli = { version = "0.33", default-features = false, features = ["read"] }
 object = { version = "0.40", default-features = false, features = ["read"] }
 
 [lints]

@@ -819,6 +819,7 @@ dependencies = [
 name = "vow_llvm"
 version = "0.1.0"
 dependencies = [
+ "gimli",
  "inkwell",
  "object",
  "vow_ir",

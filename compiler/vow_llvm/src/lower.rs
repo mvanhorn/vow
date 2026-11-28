@@ -14,6 +14,7 @@ use vow_ir::ir::{
 
 /// Declare the entire program first so later lowering can reference forward and recursive calls.
 pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Result<(), String> {
+    let debug = crate::debug::DebugInfo::new(ctx, module, p);
     let mut bodies = Vec::new();
     for (i, f) in p
         .funcs
@@ -32,6 +33,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         bodies.push((f, value));
     }
     for (f, value) in bodies {
+        let scope = debug.function(p, f, value);
         let builder = ctx.create_builder();
         let entry = ctx.append_basic_block(value, "entry");
         builder.position_at_end(entry);
@@ -376,7 +378,16 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         };
         for (i, block) in f.blocks.iter().enumerate() {
             builder.position_at_end(blocks[i]);
+            builder.unset_current_debug_location();
             for stmt in &block.stmts {
+                if let Some((scope, file)) = scope {
+                    builder.set_current_debug_location(debug.location(
+                        ctx,
+                        scope,
+                        file,
+                        p.locs.get(stmt.loc as usize),
+                    ));
+                }
                 match &stmt.kind {
                     StmtKind::Assign(place, rhs) => {
                         let (dest, ptr) = address(place, true)?;
@@ -658,6 +669,14 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                     other => return Err(unsupported(f, other)),
                 }
             }
+            if let Some((scope, file)) = scope {
+                builder.set_current_debug_location(debug.location(
+                    ctx,
+                    scope,
+                    file,
+                    p.locs.get(block.term_loc as usize),
+                ));
+            }
             match &block.term {
                 Terminator::Goto(to) => builder.build_unconditional_branch(blocks[to.0 as usize]),
                 Terminator::If(op, yes, no) => {
@@ -706,6 +725,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             .map_err(|e| e.to_string())?;
         }
     }
+    debug.finish();
     module.verify().map_err(|e| e.to_string())
 }
 

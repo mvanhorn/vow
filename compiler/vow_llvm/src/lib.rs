@@ -2,6 +2,7 @@
 
 pub mod abi;
 mod arithmetic;
+mod debug;
 mod entry;
 mod intrinsics;
 mod list;
@@ -69,6 +70,78 @@ mod tests {
     use inkwell::context::Context;
     use object::{Architecture, BinaryFormat, Object, ObjectSymbol};
     use vow_ir::ir::{Type, Types};
+
+    #[test]
+    fn optimized_entry_retains_source_coordinates_on_all_targets() {
+        use gimli::{ColumnType, DebugLine, DebugLineOffset, LittleEndian};
+        use object::ObjectSection;
+        use vow_ir::ir::*;
+
+        let mut program = Program::default();
+        let unit = program.types.intern(Type::Unit);
+        let int = program.types.intern(Type::Int {
+            bits: 32,
+            signed: true,
+        });
+        let source = Loc {
+            file: "exit.vow".into(),
+            line: 7,
+            col: 11,
+            func: "main".into(),
+        };
+        program.locs.extend([
+            Loc {
+                line: 0,
+                ..source.clone()
+            },
+            source,
+        ]);
+        program.main = Some(FuncId(0));
+        program.funcs.push(Func {
+            name: "main".into(),
+            user: true,
+            locals: vec![],
+            params: vec![],
+            ret: unit,
+            env: false,
+            blocks: vec![Block {
+                stmts: vec![Stmt {
+                    loc: 1,
+                    kind: StmtKind::Eval(Rvalue::Call(
+                        Callee::Intrinsic(Intrinsic::Exit),
+                        vec![Arg::Val(Operand::Const(Const::Int(1), int))],
+                    )),
+                }],
+                term: Terminator::Unreachable,
+                term_loc: 0,
+            }],
+        });
+        for arch in ["x86_64", "aarch64"] {
+            for suffix in [
+                "apple-darwin",
+                "unknown-linux-musl",
+                "unknown-linux-gnu",
+                "pc-windows-gnullvm",
+            ] {
+                let target = format!("{arch}-{suffix}");
+                let bytes = compile(&program, &target).unwrap();
+                let obj = object::File::parse(bytes.as_slice()).unwrap();
+                let section = obj.section_by_name(".debug_line").expect(&target);
+                let lines = DebugLine::new(section.data().unwrap(), LittleEndian);
+                let mut rows = lines
+                    .program(DebugLineOffset(0), 8, None, None)
+                    .unwrap()
+                    .rows();
+                let mut found = false;
+                while let Some((_, row)) = rows.next_row().unwrap() {
+                    found |= !row.end_sequence()
+                        && row.line().is_some_and(|n| n.get() == 7)
+                        && matches!(row.column(), ColumnType::Column(n) if n.get() == 11);
+                }
+                assert!(found, "missing source row for {target}");
+            }
+        }
+    }
 
     #[test]
     fn emits_exported_functions_for_all_vow_targets() {
