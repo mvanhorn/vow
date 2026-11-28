@@ -3,7 +3,7 @@
 struct PathParts { root: Str, names: [Str] }
 
 fn parse(p: Str) -> PathParts {
-    var rest = p.replace("\\", "/")
+    var rest = if p.contains("\\") { p.replace("\\", "/") } else { p }
     var root = ""
     let first = rest.char_at(0).or("")
     if first != "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".contains(first) && rest.char_at(1) == Some(":") {
@@ -14,15 +14,28 @@ fn parse(p: Str) -> PathParts {
         root = "/"
     }
     var names: [Str] = []
-    for name in rest.split("/") {
-        if name != "" { names.push(name) }
+    let parts = rest.split("/")
+    var start = 0
+    if root == "/" && parts.len() >= 3 && parts[1] == "" && ordinary(parts[2]) {
+        // Recognize a share only in its original position. An incomplete
+        // server prefix stays rooted, while malformed shares are ordinary
+        // slash-rooted paths and can be normalized lexically.
+        if parts.len() == 3 || (parts.len() == 4 && parts[3] == "") {
+            root = "//" + parts[2] + "/"
+            start = 3
+        } else if ordinary(parts[3]) {
+            root = "//" + parts[2] + "/" + parts[3] + "/"
+            start = 4
+        }
     }
-    if root == "/" && rest.starts_with("//") && !rest.starts_with("///") && names.len() >= 2 {
-        root = "//" + names[0] + "/" + names[1] + "/"
-        names = names[2..names.len()]
+    for i in start..parts.len() {
+        let name = parts[i]
+        if name != "" && (name != "." || (root == "" && i == 0)) { names.push(name) }
     }
     PathParts { root: root, names: names }
 }
+
+fn ordinary(name: Str) -> Bool { name != "" && name != "." && name != ".." }
 
 fn render(path: PathParts) -> Str {
     path.root + path.names.join("/")
@@ -47,8 +60,12 @@ fn cleaned(p: Str) -> PathParts {
 
 pub fn join(base: Str, part: Str) -> Str {
     let child = parse(part)
-    if child.root != "" { return render(child) }
     let path = parse(base)
+    if child.root == "/" && path.root != "" && path.root != "/" {
+        let root = if path.root.ends_with(":") { path.root + "/" } else { path.root }
+        return render(PathParts { root: root, names: child.names })
+    }
+    if child.root != "" { return render(child) }
     render(PathParts { root: path.root, names: path.names + child.names })
 }
 
@@ -60,21 +77,32 @@ pub fn parent(p: Str) -> Str? {
 }
 
 pub fn file_name(p: Str) -> Str? {
-    let path = parse(p)
+    last_name(parse(p))
+}
+
+fn last_name(path: PathParts) -> Str? {
     let name = path.names.last()?
     if name == "." || name == ".." { None } else { Some(name) }
 }
 
 pub fn stem(p: Str) -> Str? {
     let name = file_name(p)?
-    if let Some(ext) = extension(p) {
-        return name.strip_suffix("." + ext)
+    Some(name_stem(name))
+}
+
+fn name_stem(name: Str) -> Str {
+    if let Some(ext) = name_extension(name) {
+        return name[0..name.len() - 1 - ext.len()]
     }
-    Some(name)
+    name
 }
 
 pub fn extension(p: Str) -> Str? {
     let name = file_name(p)?
+    name_extension(name)
+}
+
+fn name_extension(name: Str) -> Str? {
     let pieces = name.split(".")
     if pieces.len() < 2 || (pieces.len() == 2 && pieces[0] == "") { return None }
     pieces.last()
@@ -82,9 +110,10 @@ pub fn extension(p: Str) -> Str? {
 
 pub fn with_extension(p: Str, ext: Str) -> Str {
     var path = parse(p)
-    let Some(name) = stem(p) else { return render(path) }
+    let Some(file) = last_name(path) else { return render(path) }
+    let name = name_stem(file)
     let i = path.names.len() - 1
-    path.names[i] = if ext == "" { name } else { name + "." + ext }
+    path.names[i] = if ext == "" { name } else { name + "." + ext.replace("\\", "/") }
     render(path)
 }
 
@@ -98,7 +127,7 @@ pub fn is_absolute(p: Str) -> Bool { parse(p).root.ends_with("/") }
 pub fn relative_to(p: Str, base: Str) -> Str? {
     let path = cleaned(p)
     let parent = cleaned(base)
-    if path.root != parent.root || path.names.len() < parent.names.len() { return None }
+    if path.root.to_lower() != parent.root.to_lower() || path.names.len() < parent.names.len() { return None }
     for i in 0..parent.names.len() {
         if path.names[i] != parent.names[i] { return None }
     }
