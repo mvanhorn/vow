@@ -411,6 +411,38 @@ impl Infer<'_> {
             }
             FIELD_EXPR => {
                 let name = target.child_tokens().filter(|t| t.kind() == IDENT).last();
+                // Qualified calls with explicit type arguments arrive as a
+                // CALL_EXPR around an INDEX_EXPR. Resolve their receiver the
+                // same way as the corresponding METHOD_CALL_EXPR.
+                if explicit.is_some() {
+                    if let (Some(base), Some(nm)) = (target.children().next(), &name) {
+                        match self.qualifier(&base, None) {
+                            Some(Res::Type(t)) => {
+                                return self.assoc_call(
+                                    t,
+                                    nm.text(),
+                                    (base.trimmed_span(), nm.span()),
+                                    args.as_ref(),
+                                    span,
+                                    want,
+                                    explicit,
+                                )
+                            }
+                            Some(Res::Item(id, ItemKind::Interface)) => {
+                                return self.iface_call(
+                                    id,
+                                    nm.text(),
+                                    nm.span(),
+                                    args.as_ref(),
+                                    span,
+                                    want,
+                                    explicit,
+                                )
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 match (self.qualifier(&target, want), name) {
                     (Some(r), Some(nm)) => Some((r, nm.text().to_string(), nm.span())),
                     _ => None,
