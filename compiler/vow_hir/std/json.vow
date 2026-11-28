@@ -111,6 +111,20 @@ impl Reader {
         self.pos += 1
         true
     }
+    // Leave the next non-whitespace byte unconsumed.
+    fn token(inout self) -> Int {
+        let bytes = self.bytes
+        var i = self.pos
+        while i < bytes.len() {
+            let b = bytes[i]
+            match b {
+                32 | 9 | 10 | 13 => { i += 1 },
+                _ => { self.pos = i; return b.to_int() },
+            }
+        }
+        self.pos = i
+        -1
+    }
     fn space(inout self) {
         while self.pos < self.bytes.len() {
             match self.bytes[self.pos] { 32 | 9 | 10 | 13 => { self.pos += 1 }, _ => break }
@@ -245,11 +259,10 @@ impl Reader {
         }
     }
     fn key(inout self) -> Result[Str, JsonError] {
-        self.space()
-        if self.peek() != 34 { return Err(self.error("expected object key")) }
+        if self.token() != 34 { return Err(self.error("expected object key")) }
         let key = self.string()?
-        self.space()
-        if !self.take(58) { return Err(self.error("expected colon")) }
+        if self.token() != 58 { return Err(self.error("expected colon")) }
+        self.pos += 1
         Ok(key)
     }
     fn scalar(inout self, b: Int) -> Result[Json, JsonError] {
@@ -264,8 +277,7 @@ impl Reader {
     // Keep the common shallow path on the call stack. Deeper input uses the
     // iterative parser so hostile nesting cannot grow the native stack.
     fn shallow(inout self, depth: Int) -> Result[Json, JsonError] {
-        self.space()
-        let b = self.peek()
+        let b = self.token()
         if b != 91 && b != 123 { return self.scalar(b) }
         if depth >= 3 { return self.value(depth) }
         self.pos += 1
@@ -275,9 +287,10 @@ impl Reader {
             if self.take(93) { return Ok(Json.Array(items)) }
             loop {
                 items.push(self.shallow(depth + 1)?)
-                self.space()
-                if self.take(93) { return Ok(Json.Array(items)) }
-                if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
+                let separator = self.token()
+                if separator == 93 { self.pos += 1; return Ok(Json.Array(items)) }
+                if separator != 44 { return Err(self.error("expected comma or closing bracket")) }
+                self.pos += 1
             }
         }
         var fields: Map[Str, Json] = {}
@@ -285,16 +298,16 @@ impl Reader {
         loop {
             let key = self.key()?
             fields.insert(key, self.shallow(depth + 1)?)
-            self.space()
-            if self.take(125) { return Ok(Json.Object(fields)) }
-            if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
+            let separator = self.token()
+            if separator == 125 { self.pos += 1; return Ok(Json.Object(fields)) }
+            if separator != 44 { return Err(self.error("expected comma or closing brace")) }
+            self.pos += 1
         }
     }
     fn value(inout self, outer_depth: Int) -> Result[Json, JsonError] {
         var parents: [Container] = []
         loop {
-            self.space()
-            let b = self.peek()
+            let b = self.token()
             if (b == 91 || b == 123) && parents.len() + outer_depth >= 128 {
                 return Err(self.error("maximum nesting depth exceeded"))
             }
