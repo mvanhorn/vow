@@ -4,4 +4,4 @@ version = "1.0.0"
 vow = "1.0"
 
 [effects]
-allow = ["io"]
+allow = ["io", "fs"]

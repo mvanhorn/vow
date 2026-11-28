@@ -1,6 +1,6 @@
 // spec: 12.7, 8.9
-// The dependency's own `[effects] allow` is narrower than the policy;
-// the stricter of the two wins.
+// The dependency's own `[effects] allow` permits `fs`, but the policy of
+// the package depending on it does not; the stricter of the two wins.
 import kit
 
 fn main() uses io, fs {

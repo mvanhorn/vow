@@ -7,4 +7,4 @@ vow = "1.0"
 "conformance/kit" = { path = "kit" }
 
 [policy]
-"conformance/kit" = ["io", "fs"]
+"conformance/kit" = ["io"]
