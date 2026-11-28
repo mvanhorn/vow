@@ -279,7 +279,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                         crate::rc::adjust(ctx, module, &builder, &p.types, t, v, false)?;
                         return Ok(None);
                     }
-                    return crate::rc::boxed(ctx, module, &builder, &p.types, t, v)
+                    return crate::rc::box_value(ctx, module, &builder, &p.types, t, v)
                         .map(|cell| Some(cell.into()));
                 }
                 let Type::Box(inner) = p.types.get(t) else {

@@ -193,6 +193,83 @@ pub(crate) fn visitor<'ctx>(
     Ok(f.as_global_value().as_pointer_value())
 }
 
+/// Fieldless enum variants carry only a tag. Every box of such a value can
+/// share a static cell with rc = 0. BoxUnique still copies it to writable
+/// storage before a mutation, just as it does for any other non-unique cell.
+pub(crate) fn box_value<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    b: &Builder<'ctx>,
+    types: &Types,
+    inner: TyId,
+    value: BasicValueEnum<'ctx>,
+) -> Result<PointerValue<'ctx>, String> {
+    let Type::Enum { variants, .. } = types.get(inner) else {
+        return boxed(ctx, module, b, types, inner, value);
+    };
+    if !variants.iter().any(|(_, fields)| fields.is_empty()) {
+        return boxed(ctx, module, b, types, inner, value);
+    }
+
+    let start = b.get_insert_block().ok_or("box outside block")?;
+    let func = start.get_parent().ok_or("box outside function")?;
+    let heap = ctx.append_basic_block(func, "box_heap");
+    let done = ctx.append_basic_block(func, "box_ready");
+    let int = ctx.i32_type();
+    // The enum ABI stores the tag in the low 32 bits of word zero on all
+    // supported targets (little endian).
+    let word = b
+        .build_extract_value(value.into_array_value(), 0, "tag_word")
+        .map_err(|e| e.to_string())?
+        .into_int_value();
+    let tag = b
+        .build_int_cast(word, int, "box_tag")
+        .map_err(|e| e.to_string())?;
+    let size = vow_ir::layout::Layouts::default().get(types, inner).size;
+    let padding = ctx.i8_type().array_type(size - 4).const_zero();
+    let header = ctx.i64_type().array_type(2).const_zero();
+    let mut cases = Vec::new();
+    let mut cells = Vec::new();
+    for (index, (_, fields)) in variants.iter().enumerate() {
+        if !fields.is_empty() {
+            continue;
+        }
+        let name = format!("vow_immortal_box_{}_{index}", inner.0);
+        let discriminant = int.const_int(index as u64, false);
+        let global = module.get_global(&name).unwrap_or_else(|| {
+            let init =
+                ctx.const_struct(&[header.into(), discriminant.into(), padding.into()], false);
+            let g = module.add_global(init.get_type(), None, &name);
+            g.set_initializer(&init);
+            g.set_constant(true);
+            g.set_alignment(16);
+            g.set_linkage(Linkage::Internal);
+            g
+        });
+        let arm = ctx.append_basic_block(func, "box_static");
+        cases.push((discriminant, arm));
+        b.position_at_end(arm);
+        b.build_unconditional_branch(done)
+            .map_err(|e| e.to_string())?;
+        cells.push((global.as_pointer_value(), arm));
+    }
+    b.position_at_end(start);
+    b.build_switch(tag, heap, &cases)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(heap);
+    cells.push((boxed(ctx, module, b, types, inner, value)?, heap));
+    b.build_unconditional_branch(done)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(done);
+    let phi = b
+        .build_phi(ctx.ptr_type(Default::default()), "box_cell")
+        .map_err(|e| e.to_string())?;
+    for (cell, block) in &cells {
+        phi.add_incoming(&[(cell, *block)]);
+    }
+    Ok(phi.as_basic_value().into_pointer_value())
+}
+
 /// Allocate an RC cell whose descriptor visits the fields of its payload.
 pub(crate) fn boxed<'ctx>(
     ctx: &'ctx Context,
