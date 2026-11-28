@@ -1,0 +1,11 @@
+fn sum(xs: [Int]) -> Int {
+    var total = 0
+    for i in 0..xs.len() { total += xs[i] }
+    total
+}
+fn main() uses io {
+    let xs = List.repeat(1, 100000)
+    var total = 0
+    for _ in 0..100 { total += sum(xs) }
+    print(total)
+}
