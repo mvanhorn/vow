@@ -9,5 +9,8 @@ pub fn decide(request: Str, snapshot: Str) -> Str {
             _ => {},
         }
     }
+    if fields.len() == 3 && fields[0] == "enqueue" {
+        return queue.enqueue(Some(fields[1]), fields[2], snapshot)
+    }
     "reply\tinvalid"
 }
