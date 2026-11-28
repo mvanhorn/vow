@@ -6,9 +6,11 @@
 //! and `native-static-libs.txt`, the system libraries it needs. It is found
 //! through `VOW_PLATFORM_DIR`, then next to the `vow` executable
 //! (`<prefix>/lib/vow/<target>`), then in a development checkout
-//! (`runtime/platform/target[/<target>]/release`, built by
-//! `scripts/build-platform.sh`). The linker is `VOW_LINKER` when set, else
-//! the system C compiler driver for the target.
+//! (`runtime/platform/target/<target>/release`, built by
+//! `scripts/build-platform.sh`). Next to the library sits `sysroot/`, the
+//! CRT objects and libc stubs the target links against, and the linker is
+//! the bundled LLD (`scripts/build-sysroot.sh` sets both up in a checkout).
+//! `VOW_LINKER` switches to a system C compiler driver instead.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -56,9 +58,6 @@ fn platform_dir(target: &str) -> Result<PathBuf, String> {
     }
     let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/platform/target");
     tried.push(dev.join(target).join("release"));
-    if target == vow_cranelift::host_triple() {
-        tried.push(dev.join("release"));
-    }
     for d in &tried {
         if d.join(lib).is_file() {
             return Ok(d.clone());
@@ -75,49 +74,187 @@ fn platform_dir(target: &str) -> Result<PathBuf, String> {
     ))
 }
 
-/// The linker driver and its target flags.
-fn linker(target: &str) -> (String, Vec<String>) {
-    if let Ok(l) = std::env::var("VOW_LINKER") {
-        let mut words = l.split_whitespace().map(String::from);
-        let first = words.next().unwrap_or_else(|| "cc".into());
-        return (first, words.collect());
+/// The bundled linker: `VOW_LLD`, then `<prefix>/lib/vow/bin/rust-lld`
+/// next to the `vow` executable, then a development checkout's copy in
+/// `runtime/platform/target/bin` (made by `scripts/build-sysroot.sh`).
+fn lld() -> Result<PathBuf, String> {
+    let name = format!("rust-lld{}", std::env::consts::EXE_SUFFIX);
+    if let Some(p) = std::env::var_os("VOW_LLD") {
+        return Ok(PathBuf::from(p));
     }
-    let arch = target.split('-').next().unwrap_or("x86_64");
-    if target.contains("windows") {
-        // The main thread gets the 8 MiB stack it has elsewhere (spec 10.4).
-        return (
-            format!("{arch}-w64-mingw32-clang"),
-            vec!["-Wl,--stack,8388608".into()],
-        );
+    let mut tried = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(prefix) = exe.parent().and_then(|b| b.parent()) {
+            tried.push(prefix.join("lib").join("vow").join("bin").join(&name));
+        }
     }
-    if target.contains("apple") {
-        let a = if arch == "aarch64" { "arm64" } else { arch };
-        return ("cc".into(), vec!["-arch".into(), a.into()]);
-    }
-    ("cc".into(), Vec::new())
+    tried.push(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../runtime/platform/target/bin")
+            .join(&name),
+    );
+    tried.iter().find(|p| p.is_file()).cloned().ok_or_else(|| {
+        format!(
+            "the bundled linker was not found; looked in:\n  {}\n\
+             set it up with `scripts/build-sysroot.sh` or set VOW_LLD",
+            tried
+                .iter()
+                .map(|d| d.display().to_string())
+                .collect::<Vec<_>>()
+                .join("\n  ")
+        )
+    })
 }
 
-/// Linker flags that keep executables small: drop the runtime code a
-/// program never reaches (TLS, networking and the rest), and in release
-/// builds strip symbols. Panic traces come from the compiler's own tables,
-/// so stripping loses nothing they need.
-fn size_flags(target: &str, release: bool) -> Vec<&'static str> {
-    let mut f = Vec::new();
+/// The target's link sysroot, which ships inside its platform package.
+fn sysroot(pkg: &Path, target: &str) -> Result<PathBuf, String> {
+    let s = pkg.join("sysroot");
+    if s.is_dir() {
+        Ok(s)
+    } else {
+        Err(format!(
+            "the link sysroot for {target} was not found at {}; \
+             build it with `scripts/build-sysroot.sh {target}`",
+            s.display()
+        ))
+    }
+}
+
+/// The LLD command line for `target`: everything but the program's own
+/// object, which goes where `{obj}` stands, and the platform libraries,
+/// which go where `{lib}` stands (the inputs' order matters to ELF and
+/// PE links).
+fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
+    let s = |f: &str| sys.join(f).display().to_string();
+    let root = sys.display().to_string();
+    let arch = target.split('-').next().unwrap_or("x86_64");
+    let mut a: Vec<String> = Vec::new();
+    fn add(a: &mut Vec<String>, xs: &[&str]) {
+        a.extend(xs.iter().map(|x| x.to_string()));
+    }
     if target.contains("apple") {
-        f.push("-Wl,-dead_strip");
+        let arch = if arch == "aarch64" { "arm64" } else { arch };
+        add(&mut a, &["-flavor", "darwin", "-arch", arch]);
+        add(&mut a, &["-platform_version", "macos", "11.0", "11.0"]);
+        add(&mut a, &["-syslibroot", &root]);
+        add(&mut a, &["{obj}", "{lib}", "-lSystem", "-dead_strip"]);
         if release {
-            f.extend(["-Wl,-x", "-Wl,-S"]);
+            add(&mut a, &["-x", "-S"]);
+        }
+        return a;
+    }
+    add(&mut a, &["-flavor", "gnu"]);
+    if target.contains("windows") {
+        let m = if arch == "aarch64" {
+            "arm64pe"
+        } else {
+            "i386pep"
+        };
+        add(&mut a, &["-m", m, "--subsystem", "console"]);
+        // The main thread gets the 8 MiB stack it has elsewhere (spec 10.4).
+        add(&mut a, &["--stack", "8388608"]);
+        // The link line llvm-mingw's clang driver uses.
+        add(&mut a, &[&s("crt2.o"), &s("crtbegin.o"), "{obj}", "{lib}"]);
+        add(&mut a, &["-L", &root, "--start-group", "-lmingw32"]);
+        add(&mut a, &["-lclang_rt.builtins", "-lunwind", "-lmoldname"]);
+        add(
+            &mut a,
+            &["-lmingwex", "-lmsvcrt", "-ladvapi32", "-lshell32"],
+        );
+        add(
+            &mut a,
+            &["-luser32", "-lkernel32", "--end-group", &s("crtend.o")],
+        );
+    } else if target.contains("musl") {
+        add(&mut a, &["-static", "--eh-frame-hdr", "-z", "noexecstack"]);
+        add(&mut a, &[&s("crt1.o"), &s("crti.o"), &s("crtbegin.o")]);
+        add(&mut a, &["{obj}", "{lib}", "-L", &root]);
+        add(&mut a, &["--start-group", "-lunwind", "-lc", "--end-group"]);
+        add(&mut a, &[&s("crtend.o"), &s("crtn.o")]);
+    } else {
+        let (multi, loader) = if arch == "aarch64" {
+            ("aarch64-linux-gnu", "/lib/ld-linux-aarch64.so.1")
+        } else {
+            ("x86_64-linux-gnu", "/lib64/ld-linux-x86-64.so.2")
+        };
+        let usr = |f: &str| s(&format!("usr/lib/{multi}/{f}"));
+        add(&mut a, &["-pie", "--eh-frame-hdr", "-z", "noexecstack"]);
+        add(&mut a, &["-z", "relro", "--hash-style=gnu", "--build-id"]);
+        add(&mut a, &["--dynamic-linker", loader]);
+        add(&mut a, &[&format!("--sysroot={root}")]);
+        add(&mut a, &[&usr("Scrt1.o"), &usr("crti.o"), "{obj}", "{lib}"]);
+        add(&mut a, &["-L", &usr(""), "-L", &s(&format!("lib/{multi}"))]);
+        add(&mut a, &["--as-needed", "-lgcc_s", "-lc", "--no-as-needed"]);
+        add(&mut a, &[&usr("crtn.o")]);
+    }
+    a.push("--gc-sections".into());
+    if release {
+        a.push("-s".into());
+    }
+    a
+}
+
+/// System libraries the platform package asks for that the sysroot must
+/// supply, minus those the link line above always passes. On macOS all of
+/// them (`-lc`, `-lm`, `-liconv`) resolve through libSystem, and the
+/// runtime calls no iconv function, so none are passed.
+fn extra_libs(target: &str, flags: &str) -> Vec<String> {
+    if target.contains("apple") {
+        return Vec::new();
+    }
+    let always = [
+        "-lc",
+        "-lunwind",
+        "-lgcc_s",
+        "-lmingw32",
+        "-lmingwex",
+        "-lmsvcrt",
+    ];
+    flags
+        .split_whitespace()
+        .filter(|f| !always.contains(f))
+        .map(String::from)
+        .collect()
+}
+
+/// A system C compiler driver, used only when `VOW_LINKER` is set: the
+/// escape hatch for a platform the bundled sysroots do not cover yet.
+fn driver_cmd(
+    l: &str,
+    target: &str,
+    release: bool,
+    obj: &Path,
+    pkg: &Path,
+    flags: &str,
+) -> Command {
+    let mut words = l.split_whitespace();
+    let mut cmd = Command::new(words.next().unwrap_or("cc"));
+    cmd.args(words).arg(obj).arg(pkg.join("libvow_platform.a"));
+    cmd.arg(format!("-L{}", pkg.display()));
+    cmd.args(flags.split_whitespace());
+    if target.contains("apple") {
+        cmd.arg("-Wl,-dead_strip");
+        if release {
+            cmd.args(["-Wl,-x", "-Wl,-S"]);
         }
     } else {
-        f.push("-Wl,--gc-sections");
+        cmd.arg("-Wl,--gc-sections");
         if release {
-            f.push("-s");
+            cmd.arg("-s");
+        }
+        if target.contains("windows") {
+            cmd.arg("-Wl,--stack,8388608");
         }
     }
-    f
+    cmd
 }
 
-/// Compiles and links `p` into the executable `out`.
+/// Compiles and links `p` into the executable `out` with the bundled LLD
+/// and the target's sysroot, so no system compiler or linker is needed and
+/// any target builds from any host (KTD6). Unused runtime code (TLS,
+/// networking and the rest) is dropped, and release builds are stripped:
+/// panic traces come from the compiler's own tables, so stripping loses
+/// nothing they need.
 pub fn build(
     p: &vow_ir::ir::Program,
     target: &str,
@@ -138,22 +275,37 @@ pub fn build(
     let obj_path = tmp.path().join("main.o");
     std::fs::write(&obj_path, obj).map_err(|e| format!("writing {}: {e}", obj_path.display()))?;
     let flags = std::fs::read_to_string(pkg.join("native-static-libs.txt")).unwrap_or_default();
-    let (cc, pre) = linker(target);
-    let mut cmd = Command::new(&cc);
-    cmd.args(&pre)
-        .arg(&obj_path)
-        .arg(pkg.join("libvow_platform.a"))
-        .arg(format!("-L{}", pkg.display()))
-        .args(flags.split_whitespace())
-        .args(size_flags(target, release))
-        .arg("-o")
-        .arg(out);
+    let mut cmd = if let Ok(l) = std::env::var("VOW_LINKER") {
+        driver_cmd(&l, target, release, &obj_path, &pkg, &flags)
+    } else {
+        let sys = sysroot(&pkg, target)?;
+        let mut cmd = Command::new(lld()?);
+        for a in lld_args(target, &sys, release) {
+            match a.as_str() {
+                "{obj}" => {
+                    cmd.arg(&obj_path);
+                }
+                "{lib}" => {
+                    cmd.arg(pkg.join("libvow_platform.a"))
+                        .arg("-L")
+                        .arg(&pkg)
+                        .args(extra_libs(target, &flags));
+                }
+                _ => {
+                    cmd.arg(a);
+                }
+            }
+        }
+        cmd
+    };
+    cmd.arg("-o").arg(out);
     let r = cmd
         .output()
-        .map_err(|e| format!("running the linker `{cc}`: {e}"))?;
+        .map_err(|e| format!("running the linker {:?}: {e}", cmd.get_program()))?;
     if !r.status.success() {
         return Err(format!(
-            "linking failed ({cc}):\n{}{}",
+            "linking failed ({}):\n{}{}",
+            cmd.get_program().to_string_lossy(),
             String::from_utf8_lossy(&r.stdout),
             String::from_utf8_lossy(&r.stderr)
         ));

@@ -55,8 +55,10 @@ pub fn host_triple() -> &'static str {
         ("aarch64", "macos") => "aarch64-apple-darwin",
         ("x86_64", "windows") => "x86_64-pc-windows-gnullvm",
         ("aarch64", "windows") => "aarch64-pc-windows-gnullvm",
-        ("aarch64", _) => "aarch64-unknown-linux-gnu",
-        _ => "x86_64-unknown-linux-gnu",
+        // Linux programs link statically against musl unless they bind a
+        // system C library (spec 18.8).
+        ("aarch64", _) => "aarch64-unknown-linux-musl",
+        _ => "x86_64-unknown-linux-musl",
     }
 }
 

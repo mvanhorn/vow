@@ -1,8 +1,9 @@
 //! Native builds through the Cranelift backend: `vow run`, `vow build` and
 //! `vow test` agree with the reference interpreter, panic traces included.
 //!
-//! These need the runtime platform library (`scripts/build-platform.sh`).
-//! Without it they are skipped, unless `VOW_REQUIRE_NATIVE` is set, as CI
+//! These need the runtime platform library, its sysroot and the bundled
+//! linker (`scripts/build-platform.sh`, then `scripts/build-sysroot.sh`).
+//! Without them they are skipped, unless `VOW_REQUIRE_NATIVE` is set, as CI
 //! sets it.
 
 use std::path::PathBuf;
@@ -42,7 +43,10 @@ fn native() -> bool {
         return true;
     }
     let err = String::from_utf8_lossy(&o.stderr);
-    if std::env::var_os("VOW_REQUIRE_NATIVE").is_some() || !err.contains("platform library") {
+    let missing = ["platform library", "sysroot", "bundled linker"]
+        .iter()
+        .any(|m| err.contains(m));
+    if std::env::var_os("VOW_REQUIRE_NATIVE").is_some() || !missing {
         panic!("native build failed: {err}");
     }
     eprintln!("skipped: {err}");
@@ -199,4 +203,48 @@ fn native_tests_run_one_process_each() {
         String::from_utf8_lossy(&i.stdout)
     );
     assert_eq!(n.status.code(), Some(1));
+}
+
+#[test]
+fn unknown_targets_list_the_supported_ones() {
+    let p = file("fn main() {\n}\n");
+    let o = vow(&[
+        "build",
+        "--target",
+        "sparc-sun-solaris",
+        p.to_str().unwrap(),
+    ]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    for t in [
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-gnu",
+        "aarch64-apple-darwin",
+        "x86_64-pc-windows-gnullvm",
+    ] {
+        assert!(err.contains(t), "{err}");
+    }
+}
+
+#[test]
+fn a_missing_sysroot_says_how_to_build_it() {
+    let pkg = dir();
+    std::fs::write(pkg.join("libvow_platform.a"), "").unwrap();
+    let p = file("fn main() {\n}\n");
+    let o = Command::new(env!("CARGO_BIN_EXE_vow"))
+        .args([
+            "build",
+            "--target",
+            "x86_64-unknown-linux-musl",
+            p.to_str().unwrap(),
+        ])
+        .env("VOW_PLATFORM_DIR", &pkg)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("scripts/build-sysroot.sh x86_64-unknown-linux-musl"),
+        "{err}"
+    );
 }

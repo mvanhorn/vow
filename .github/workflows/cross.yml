@@ -1,0 +1,199 @@
+name: Cross
+
+# Cross-compiling and linking (plan U15, KTD6): every host builds a smoke
+# program for all eight targets with the bundled LLD and the shipped
+# sysroots, laid out as a release installs them, and with no system C
+# compiler or linker in reach. Every binary is then verified on the
+# runners: its header is checked against its target everywhere, and it is
+# run wherever the runner can (natively, under Rosetta or under qemu-user).
+# Windows on Arm is checked by header only: GitHub has no runner for it
+# that private repositories can use.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  LLVM_MINGW: llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  platform:
+    name: platform (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, tool: zig }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04, tool: zig }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04, tool: zig }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04, tool: zig }
+          - { target: x86_64-apple-darwin, os: macos-15, tool: cargo }
+          - { target: aarch64-apple-darwin, os: macos-15, tool: cargo }
+          - { target: x86_64-pc-windows-gnullvm, os: ubuntu-24.04, tool: llvm-mingw }
+          - { target: aarch64-pc-windows-gnullvm, os: ubuntu-24.04, tool: llvm-mingw }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: runtime/platform
+          key: cross-${{ matrix.target }}
+      - name: Install zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
+      - name: Install cargo-zigbuild
+        if: matrix.tool == 'zig'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild@0.23.0
+      - name: Install llvm-mingw
+        if: matrix.tool == 'llvm-mingw'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/${LLVM_MINGW}.tar.xz" | tar xJ
+          echo "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW" >> "$GITHUB_ENV"
+          var="$(echo "$TARGET" | tr '-' '_')"
+          echo "CC_${var}=${TARGET%%-*}-w64-mingw32-clang" >> "$GITHUB_ENV"
+          echo "AR_${var}=llvm-ar" >> "$GITHUB_ENV"
+      - name: Platform library
+        run: |
+          if [ "${{ matrix.tool }}" = zig ]; then export VOW_CARGO_BUILD=zigbuild; fi
+          scripts/build-platform.sh "$TARGET"
+      - name: Sysroot
+        run: scripts/build-sysroot.sh "$TARGET"
+      - name: Package
+        run: |
+          out="$RUNNER_TEMP/lib/vow/$TARGET"
+          mkdir -p "$out"
+          src="runtime/platform/target/$TARGET/release"
+          cp "$src/libvow_platform.a" "$src/native-static-libs.txt" "$out/"
+          cp "$src"/lib*.a "$out/" 2>/dev/null || true
+          cp -R "$src/sysroot" "$out/"
+          du -sh "$out" "$out/sysroot"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lib-${{ matrix.target }}
+          path: ${{ runner.temp }}/lib/vow/${{ matrix.target }}
+          if-no-files-found: error
+
+  build:
+    name: build on ${{ matrix.os }}
+    needs: platform
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build vow
+        run: cargo build --locked --release -p vow_cli
+      # The install layout: <prefix>/bin/vow, <prefix>/lib/vow/bin/rust-lld
+      # and <prefix>/lib/vow/<target>/ for each target.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lib-*
+          path: ${{ runner.temp }}/prefix/lib/vow
+      - name: Install
+        run: |
+          prefix="$RUNNER_TEMP/prefix"
+          cd "$prefix/lib/vow"
+          for d in lib-*; do mv "$d" "${d#lib-}"; done
+          mkdir -p "$prefix/bin" bin
+          exe=""
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          host="$(rustc -vV | sed -n 's/^host: //p')"
+          cp "$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld$exe" bin/
+          cp "$GITHUB_WORKSPACE/target/release/vow$exe" "$prefix/bin/"
+          ls "$prefix/lib/vow"
+      - name: Build the smoke program for every target, with no C toolchain
+        run: |
+          prefix="$RUNNER_TEMP/prefix"
+          exe=""
+          if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          # No system linker or C compiler may be used: macOS loses the
+          # developer tools, and the Windows runner has no mingw or Visual
+          # Studio on PATH (nothing here installs them). Linux runners ship
+          # gcc in /usr/bin, so there the bundled linker is checked by the
+          # results instead: a musl binary gcc could not have produced.
+          if [ "$RUNNER_OS" = macOS ]; then
+            export DEVELOPER_DIR=/var/empty
+            if cc --version > /dev/null 2>&1; then echo "cc still works"; exit 1; fi
+          fi
+          mkdir -p out
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl \
+                   x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu \
+                   x86_64-apple-darwin aarch64-apple-darwin \
+                   x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm; do
+            suffix=""
+            case "$t" in *windows*) suffix=.exe ;; esac
+            "$prefix/bin/vow$exe" build --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-release$suffix"
+            "$prefix/bin/vow$exe" build --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-debug$suffix"
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smoke-from-${{ matrix.os }}
+          path: out
+          if-no-files-found: error
+
+  verify:
+    name: verify on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            run: x86_64-unknown-linux-musl x86_64-unknown-linux-gnu aarch64-unknown-linux-musl aarch64-unknown-linux-gnu --qemu
+          - os: macos-15
+            run: aarch64-apple-darwin x86_64-apple-darwin
+          - os: windows-2025
+            run: x86_64-pc-windows-gnullvm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install qemu-user and the arm64 glibc loader
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-user libc6-arm64-cross libgcc-s1-arm64-cross > /dev/null
+      - name: Install Rosetta
+        if: runner.os == 'macOS'
+        run: arch -x86_64 /usr/bin/true 2> /dev/null || softwareupdate --install-rosetta --agree-to-license
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: smoke-from-*
+          path: smoke
+      - name: Verify every binary and run what this runner can
+        run: |
+          status=0
+          for d in smoke/*; do
+            echo "== built on ${d#smoke/smoke-from-}"
+            python scripts/cross/check.py "$d" ${{ matrix.run }} || status=1
+          done
+          exit $status

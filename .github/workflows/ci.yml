@@ -37,7 +37,22 @@ jobs:
             .
             runtime/platform
       # Native builds link Cranelift objects with the runtime platform
-      # library. Windows uses the gnullvm target and llvm-mingw's clang.
+      # library through the bundled LLD and the target's sysroot. Linux
+      # programs link statically against musl (spec 18.8); ring's C code
+      # builds with musl-gcc there. Windows uses the gnullvm target, with
+      # llvm-mingw's clang for ring and its CRT for the sysroot. The macOS
+      # sysroot's libSystem stub comes from zig.
+      - name: Install musl-tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq musl-tools > /dev/null
+          rustup target add x86_64-unknown-linux-musl
+      - name: Install zig
+        if: runner.os == 'macOS'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.16.0
       - name: Install llvm-mingw
         if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}
@@ -46,15 +61,13 @@ jobs:
           curl -fsSLo llvm-mingw.zip "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/${LLVM_MINGW}.zip"
           7z x -y llvm-mingw.zip > /dev/null
           cygpath -w "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
+          echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW" >> "$GITHUB_ENV"
           echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang" >> "$GITHUB_ENV"
           echo "AR_x86_64_pc_windows_gnullvm=llvm-ar" >> "$GITHUB_ENV"
-      - name: Runtime platform library
+      - name: Runtime platform library and sysroot
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            scripts/build-platform.sh x86_64-pc-windows-gnullvm
-          else
-            scripts/build-platform.sh
-          fi
+          scripts/build-platform.sh
+          scripts/build-sysroot.sh
       - name: Format
         run: cargo fmt --all --check
       - name: Build
