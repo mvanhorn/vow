@@ -276,7 +276,7 @@ pub(crate) fn lower<'ctx>(
                     .into()
             }
         }
-        Intrinsic::StrBytes | Intrinsic::StrClass | Intrinsic::StrCase => {
+        Intrinsic::StrBytes | Intrinsic::StrHash | Intrinsic::StrClass | Intrinsic::StrCase => {
             let (data, len) = parts(0)?;
             let p = ctx.ptr_type(Default::default());
             let mut params = vec![ptr, word.into()];
@@ -285,6 +285,11 @@ pub(crate) fn lower<'ctx>(
             let mut out = None;
             let (name, signature) = match op {
                 Intrinsic::StrBytes => ("vow_str_bytes", p.fn_type(&params, false)),
+                Intrinsic::StrHash => {
+                    params.push(word.into());
+                    args.push(arg(1)?.into());
+                    ("vow_str_hash", word.fn_type(&params, false))
+                }
                 Intrinsic::StrClass => {
                     params.push(word.into());
                     args.push(arg(1)?.into());

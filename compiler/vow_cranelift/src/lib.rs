@@ -680,6 +680,7 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
         "vow_list_slice" => (&[P, I64, I64], &[P]),
         "vow_bytes_push" => (&[P, P, I64], &[]),
         "vow_str_cmp" => (&[P, I64, P, I64], &[I64]),
+        "vow_str_hash" => (&[P, I64, I64], &[I64]),
         "vow_str_bytes" => (&[P, I64], &[P]),
         "vow_str_case" => (&[P, I64, I8, P], &[]),
         "vow_str_class" => (&[P, I64, I64], &[I8]),

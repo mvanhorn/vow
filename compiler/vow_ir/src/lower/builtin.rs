@@ -14,6 +14,7 @@ pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> 
     Some(match name {
         "__str_len" => (StrLen, &[0]),
         "__str_byte" => (StrByte, &[0]),
+        "__str_hash_from" => (StrHash, &[0]),
         "__str_slice" => (StrSlice, &[0]),
         "__str_eq" => (StrEq, &[0, 1]),
         "__str_cmp" => (StrCmp, &[0, 1]),
@@ -226,6 +227,11 @@ impl FnCx<'_, '_> {
             }
             "__hash" => {
                 let x = val(0)?;
+                if self.l.is_head(&t, self.l.b.str_) {
+                    let hash = self.l.prelude_item("__str_hash")?;
+                    let f = self.l.func(hash, Subst::default());
+                    return Some(self.call_fn(f, vec![Arg::Val(x)], ty, loc));
+                }
                 let hasher = self.l.named_ty("Hasher")?;
                 let ht = Ty::named(hasher, Vec::new());
                 let htid = self.l.ty(&ht);

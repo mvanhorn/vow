@@ -441,6 +441,15 @@ unsafe fn bytes<'a>(p: *const u8, len: u64) -> &'a [u8] {
     }
 }
 
+#[path = "../../../compiler/vow_ir/src/hash.rs"]
+mod hash;
+
+/// Mix the bytes of a string slice and its length into the supplied hash state.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_hash(p: *const u8, n: u64, seed: i64) -> i64 {
+    hash::string(bytes(p, n), seed)
+}
+
 /// Compares two strings by bytes: -1, 0 or 1.
 #[no_mangle]
 pub unsafe extern "C" fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u64) -> i64 {

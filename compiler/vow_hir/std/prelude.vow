@@ -3562,16 +3562,14 @@ impl Hasher {
         self = __hasher_out(s)
     }
     fn __mix_str(inout self, s: Str) {
-        var h = __hasher_in(self).state
-        let n = __str_len(s)
-        var i = 0
-        while i < n {
-            let byte: Int = __convert(__str_byte(s, i))
-            h = __wrapping_mul(h ^ byte, 1099511628211)
-            i += 1
-        }
-        self = __hasher_out(__Hasher { state: __wrapping_mul(h ^ n, 1099511628211) })
+        self = __hasher_out(__Hasher { state: __str_hash_from(s, __hasher_in(self).state) })
     }
+}
+
+fn __str_hash_from(s: Str, seed: Int) -> Int
+
+fn __str_hash(s: Str) -> Int {
+    __str_hash_from(s, __hasher_in(__new_hasher()).state)
 }
 
 fn __checked_add(a: Int, b: Int) -> Int? {

@@ -1238,6 +1238,11 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 let (_, n) = self.str_parts(&args[0]);
                 Val::Scalar(self.int_to(n, t))
             }
+            StrHash => {
+                let (p, n) = self.str_parts(&args[0]);
+                let seed = self.arg_i64(&args[1]);
+                Val::Scalar(self.fx.rt(self.be, "vow_str_hash", &[p, n, seed])[0])
+            }
             StrByte => {
                 let (p, n) = self.str_parts(&args[0]);
                 let k = self.arg_i64(&args[1]);

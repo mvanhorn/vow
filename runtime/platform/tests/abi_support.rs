@@ -27,6 +27,7 @@ extern "C" {
     fn vow_float_math(op: u32, x: f64, y: f64) -> f64;
     fn vow_rt_test_index(argc: i32, argv: *const *const u8) -> i64;
     fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u64) -> i64;
+    fn vow_str_hash(p: *const u8, n: u64, seed: i64) -> i64;
 }
 
 /// Live cells are counted process-wide.
@@ -188,6 +189,21 @@ fn float_math_and_remainder() {
         assert_eq!(vow_float_math(18, 7.5, 2.0), 1.5);
         assert_eq!(vow_float_math(18, -7.5, 2.0), -1.5);
         assert!(vow_float_math(99, 1.0, 1.0).is_nan());
+    }
+}
+
+#[test]
+fn string_hash_preserves_the_seed_bytes_and_length() {
+    unsafe {
+        assert_eq!(
+            vow_str_hash(std::ptr::null(), 0, 2166136261),
+            2062021750465500607
+        );
+        let data = "x宇\0éy".as_bytes();
+        assert_eq!(
+            vow_str_hash(data.as_ptr().add(1), 6, -7),
+            5997608148581290321
+        );
     }
 }
 

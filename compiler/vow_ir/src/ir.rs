@@ -263,6 +263,7 @@ pub enum Intrinsic {
     StrLen,
     /// (s, i) -> UInt8
     StrByte,
+    StrHash,
     /// (s, start, end) -> Str sharing the buffer
     StrSlice,
     StrEq,

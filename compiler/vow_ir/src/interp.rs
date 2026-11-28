@@ -267,10 +267,10 @@ impl<'p> Interp<'p> {
         V::Str(c, 0, len)
     }
 
-    fn str_bytes(&self, v: &V) -> R<Vec<u8>> {
+    fn str_bytes(&self, v: &V) -> R<&[u8]> {
         match v {
             V::Str(c, off, len) => match &self.cell(*c)?.data {
-                CellData::Bytes(b) => Ok(b[*off..*off + *len].to_vec()),
+                CellData::Bytes(b) => Ok(&b[*off..*off + *len]),
                 _ => internal("string cell without bytes"),
             },
             _ => internal(format!("not a string: {v:?}")),
@@ -963,6 +963,12 @@ impl<'p> Interp<'p> {
                 };
                 Ok(V::Int(n as i128))
             }
+            StrHash => {
+                let seed = Self::int(&a[1])? as i64;
+                Ok(V::Int(
+                    crate::hash::string(self.str_bytes(&a[0])?, seed).into(),
+                ))
+            }
             StrByte => {
                 let b = self.str_bytes(&a[0])?;
                 let k = Self::index(b.len(), Self::int(&a[1])?)?;
@@ -986,7 +992,7 @@ impl<'p> Interp<'p> {
             }
             StrEq => Ok(V::Bool(self.str_bytes(&a[0])? == self.str_bytes(&a[1])?)),
             StrCmp => {
-                let o = self.str_bytes(&a[0])?.cmp(&self.str_bytes(&a[1])?);
+                let o = self.str_bytes(&a[0])?.cmp(self.str_bytes(&a[1])?);
                 Ok(V::Int(o as i8 as i128))
             }
             StrFromBytes => {
@@ -1003,7 +1009,7 @@ impl<'p> Interp<'p> {
                 Ok(self.new_str(bytes))
             }
             StrCase => {
-                let t = String::from_utf8(self.str_bytes(&a[0])?).unwrap_or_default();
+                let t = std::str::from_utf8(self.str_bytes(&a[0])?).unwrap_or_default();
                 let up = matches!(a[1], V::Bool(true));
                 let r = if up {
                     t.to_uppercase()
@@ -1013,13 +1019,13 @@ impl<'p> Interp<'p> {
                 Ok(self.new_str(r.into_bytes()))
             }
             StrClass => {
-                let t = String::from_utf8(self.str_bytes(&a[0])?).unwrap_or_default();
+                let t = std::str::from_utf8(self.str_bytes(&a[0])?).unwrap_or_default();
                 let k = Self::int(&a[1])?;
-                Ok(V::Bool(crate::fmt::all_in_class(&t, k as i64)))
+                Ok(V::Bool(crate::fmt::all_in_class(t, k as i64)))
             }
             StrBytes => {
                 let b = self.str_bytes(&a[0])?;
-                let items = b.into_iter().map(|x| V::Int(x as i128)).collect();
+                let items = b.iter().map(|&x| V::Int(x.into())).collect();
                 Ok(V::List(self.alloc(CellData::List(items))))
             }
             SbNew => {
@@ -1029,7 +1035,7 @@ impl<'p> Interp<'p> {
                 ))
             }
             SbPushStr => {
-                let s = self.str_bytes(&a[1])?;
+                let s = self.str_bytes(&a[1])?.to_vec();
                 let c = self.unique_list(&mut a[0])?;
                 self.sb_bytes(c)?.extend_from_slice(&s);
                 Ok(V::Unit)
@@ -1237,8 +1243,8 @@ impl<'p> Interp<'p> {
                 Ok(self.new_str(crate::fmt::fixed(*x, d).into_bytes()))
             }
             StrToFloat | StrIsFloat => {
-                let s = String::from_utf8(self.str_bytes(&a[0])?).unwrap_or_default();
-                let r = crate::fmt::parse_float(&s);
+                let s = std::str::from_utf8(self.str_bytes(&a[0])?).unwrap_or_default();
+                let r = crate::fmt::parse_float(s);
                 Ok(if i == StrIsFloat {
                     V::Bool(r.is_some())
                 } else {
@@ -1278,7 +1284,7 @@ impl<'p> Interp<'p> {
             }
             Write => {
                 let fd = Self::int(&a[0])?;
-                let b = self.str_bytes(&a[1])?;
+                let b = self.str_bytes(&a[1])?.to_vec();
                 if fd == 2 {
                     self.stderr.extend_from_slice(&b);
                 } else {
@@ -1302,7 +1308,7 @@ impl<'p> Interp<'p> {
                 Ok(self.new_str(input))
             }
             Panic => {
-                let msg = String::from_utf8_lossy(&self.str_bytes(&a[0])?).into_owned();
+                let msg = String::from_utf8_lossy(self.str_bytes(&a[0])?).into_owned();
                 let v = std::mem::replace(&mut a[0], V::Undef);
                 self.drop_value(v)?;
                 panic(msg)
