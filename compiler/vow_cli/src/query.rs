@@ -8,8 +8,48 @@ use vow_hir::items::{file_items, ItemKind};
 use vow_syntax::SyntaxKind::{ARG_LIST, CALL_EXPR, CONTRACT, IDENT, METHOD_CALL_EXPR, PATH_EXPR};
 use vow_types::record::{body_kind, typed_body};
 
+/// Read concrete declaration facts after a single whole-workspace check.
+pub(super) fn effects(o: Opts) -> ExitCode {
+    if o.symbols.is_empty() {
+        return usage("query effects requires at least one --symbol");
+    }
+    let analysis = match analyze(&o.path) {
+        Ok(a) => a,
+        Err(code) => return code,
+    };
+    if has_errors(&analysis.diagnostics) {
+        print_diagnostics(&analysis.sources, &analysis.diagnostics, true, o.max);
+        return ExitCode::from(EXIT_ERRORS);
+    }
+    let db = &analysis.db;
+    let ws = Workspace::get(db);
+    let mut declarations: BTreeMap<_, _> = o
+        .symbols
+        .into_iter()
+        .map(|symbol| (symbol, serde_json::Value::Null))
+        .collect();
+    for module in ws.modules(db) {
+        let package = &ws.packages(db)[module.package as usize];
+        if package.is_std {
+            continue;
+        }
+        for item in &file_items(db, module.file).items {
+            if item.kind != ItemKind::Fn {
+                continue;
+            }
+            let id = format!("{}::{}::{}", package.name, module.name, item.id.path(db));
+            if let Some(facts) = declarations.get_mut(&id) {
+                let signature = vow_types::lower::fn_sig(db, item.id);
+                *facts = json!({"names": signature.sig.effects.names(), "polymorphic": signature.sig.star});
+            }
+        }
+    }
+    println!("{}", json!({"schema":1, "declared_effects":declarations}));
+    ExitCode::SUCCESS
+}
+
 pub(super) fn change(o: Opts) -> ExitCode {
-    let Some(target) = o.symbol else {
+    let [target] = o.symbols.as_slice() else {
         return usage("query change requires --symbol PACKAGE::MODULE::ITEM");
     };
     let analysis = match analyze(&o.path) {
@@ -38,6 +78,7 @@ pub(super) fn change(o: Opts) -> ExitCode {
             bodies.insert(id, item.clone());
         }
     }
+    let target = target.clone();
     if !bodies.contains_key(&target) {
         return usage(&format!("unknown workspace symbol {target}"));
     }

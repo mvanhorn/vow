@@ -61,7 +61,10 @@ fn main() -> ExitCode {
         Some("query") if args.get(1).map(String::as_str) == Some("change") => {
             guarded(&args[2..], "query change", query::change)
         }
-        Some("query") => usage("expected vow query change --symbol PACKAGE::MODULE::ITEM [path]"),
+        Some("query") if args.get(1).map(String::as_str) == Some("effects") => {
+            guarded(&args[2..], "query effects", query::effects)
+        }
+        Some("query") => usage("expected vow query change or vow query effects"),
         Some("fix") => guarded(&args[1..], "fix", fix),
         Some("explain") => explain(&args[1..]),
         Some("run") => match build::parse(&args[1..], "run") {
@@ -89,7 +92,7 @@ struct Opts {
     max: usize,
     plan: bool,
     code: Option<String>,
-    symbol: Option<String>,
+    symbols: Vec<String>,
     rename_to: Option<String>,
     path: PathBuf,
 }
@@ -105,7 +108,7 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
         max: render::DEFAULT_MAX,
         plan: false,
         code: None,
-        symbol: None,
+        symbols: Vec::new(),
         rename_to: None,
         path: PathBuf::from("."),
     };
@@ -121,9 +124,9 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
                         .clone(),
                 );
             }
-            "--symbol" if cmd == "query change" => {
+            "--symbol" if matches!(cmd, "query effects" | "query change") => {
                 i += 1;
-                o.symbol = Some(
+                o.symbols.push(
                     args.get(i)
                         .ok_or("--symbol needs an item identity")?
                         .clone(),

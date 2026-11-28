@@ -428,3 +428,34 @@ fn change_query_traces_typed_calls_and_returns_exact_identifier_edits() {
     .unwrap();
     assert_ne!(code(&query("total")), 0);
 }
+
+#[test]
+fn effects_query_reports_requested_declarations_and_missing_symbols() {
+    let path = file("main.vow", "fn main() uses io { print(1) }");
+    let out = vow(&[
+        "query",
+        "effects",
+        "--symbol",
+        "main::main::main",
+        "--symbol",
+        "main::main::absent",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        json(&out)["declared_effects"],
+        serde_json::json!({
+            "main::main::main": {"names":["io"],"polymorphic":false},
+            "main::main::absent": null
+        })
+    );
+    std::fs::write(&path, "fn main() { missing() }").unwrap();
+    let bad = vow(&[
+        "query",
+        "effects",
+        "--symbol",
+        "main::main::main",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code(&bad), 1);
+}
