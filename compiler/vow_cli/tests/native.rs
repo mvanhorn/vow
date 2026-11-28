@@ -479,6 +479,28 @@ fn main() uses io { print("before"); die("something broke") }"#,
 
 #[cfg(feature = "llvm")]
 #[test]
+fn llvm_panic_in_standard_library_keeps_its_frame() {
+    if !native() {
+        return;
+    }
+    let src =
+        file("fn open(x: Int?) -> Int { x.unwrap() }\nfn main() uses io { print(open(None)) }");
+    let path = src.to_str().unwrap();
+    let reference = vow(&["run", "--backend", "interp", path]);
+    assert_eq!(reference.status.code(), Some(101));
+    assert!(
+        String::from_utf8_lossy(&reference.stderr).contains("at Option.unwrap (std/prelude.vow:")
+    );
+    let result = vow(&["run", "--backend", "llvm", path]);
+    assert_eq!(result.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8_lossy(&result.stderr),
+        String::from_utf8_lossy(&reference.stderr)
+    );
+}
+
+#[cfg(feature = "llvm")]
+#[test]
 fn llvm_lists_visit_owned_fields_when_copying_and_dropping() {
     if !native() {
         return;

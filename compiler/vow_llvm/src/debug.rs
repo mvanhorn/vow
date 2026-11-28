@@ -86,9 +86,6 @@ impl<'ctx> DebugInfo<'ctx> {
                 ctx.create_string_attribute(name, setting),
             );
         }
-        if !f.user {
-            return None;
-        }
         let first = first?;
         let file = self.builder.create_file(&first.file, ".");
         let ty = self
