@@ -141,6 +141,49 @@ fn short_byte_buffers_detach_and_grow_without_changing_the_original() {
 }
 
 #[test]
+fn decimal_append_preserves_prefix_and_all_digit_widths() {
+    use std::mem::MaybeUninit;
+    use vow_platform::support::{vow_str_append_int, StrValue};
+
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        for len in 0..=34 {
+            let prefix = "é".repeat(len / 2) + if len % 2 == 1 { "x" } else { "" };
+            let ptr = if prefix.is_empty() {
+                std::ptr::null()
+            } else {
+                prefix.as_ptr()
+            };
+            for power in 0..=19 {
+                let value = 10_u64.pow(power);
+                for unsigned in [false, true] {
+                    let bits = if unsigned {
+                        value as i64
+                    } else {
+                        -(value as i64).saturating_abs()
+                    };
+                    let digits = if unsigned {
+                        value.to_string()
+                    } else {
+                        bits.to_string()
+                    };
+                    let mut out = MaybeUninit::<StrValue>::uninit();
+                    vow_str_append_int(ptr, len as u64, bits, unsigned as u8, out.as_mut_ptr());
+                    let out = out.assume_init();
+                    assert_eq!(
+                        std::slice::from_raw_parts(out.ptr, out.len as usize),
+                        format!("{prefix}{digits}").as_bytes()
+                    );
+                    vow_rt_drop(out.cell);
+                }
+            }
+        }
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
 fn zero_sized_elements_only_count() {
     // Unit and empty structs have size zero, so their lists never allocate
     // a buffer. Every mutator must keep the length right without touching

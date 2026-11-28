@@ -439,14 +439,22 @@ pub unsafe extern "C" fn vow_bytes_push(cell: *mut *mut VowCell, src: *const u8,
     grow(c, n + len);
     let p = &mut *payload(c);
     let dst = p.data.add(p.len as usize);
-    match len {
-        1 => *dst = *src,
-        2..=3 => copy_ends::<2>(src, dst, len as usize),
-        4..=7 => copy_ends::<4>(src, dst, len as usize),
-        8..=16 => copy_ends::<8>(src, dst, len as usize),
-        _ => std::ptr::copy_nonoverlapping(src, dst, len as usize),
-    }
+    copy_bytes(src, dst, len as usize);
     p.len += len;
+}
+
+// Short dynamic copies avoid an out-of-line memcpy on targets where libc
+// does not inline them. A zero-length slice may have a null data pointer.
+#[inline]
+unsafe fn copy_bytes(src: *const u8, dst: *mut u8, len: usize) {
+    match len {
+        0 => (),
+        1 => *dst = *src,
+        2..=3 => copy_ends::<2>(src, dst, len),
+        4..=7 => copy_ends::<4>(src, dst, len),
+        8..=16 => copy_ends::<8>(src, dst, len),
+        _ => std::ptr::copy_nonoverlapping(src, dst, len),
+    }
 }
 
 // Each fixed-size copy stays within the slice. For N <= len <= 2*N
@@ -561,10 +569,8 @@ pub unsafe extern "C" fn vow_str_append_int(
         .unwrap_or_else(|| crate::alloc::vow_panic("out of memory"));
     let cell = vow_list_new(size, 1, 1, None);
     let p = &mut *payload(cell);
-    if len != 0 {
-        std::ptr::copy_nonoverlapping(prefix, p.data, len as usize);
-    }
-    std::ptr::copy_nonoverlapping(digits.as_ptr(), p.data.add(len as usize), digits.len());
+    copy_bytes(prefix, p.data, len as usize);
+    copy_bytes(digits.as_ptr(), p.data.add(len as usize), digits.len());
     p.len = size;
     out.write(StrValue {
         cell,
