@@ -33,4 +33,27 @@ fn main() uses io {
     for i in 0..33 { sum += colliding.get_or(i * 1024, 0) }
     print(sum)
     print(old[1024])
+    indexed_update()
+}
+
+fn resize(inout m: Map[Int, Int]) -> Int {
+    for i in 0..64 { m[i] = i }
+    4
+}
+
+fn indexed_update() uses io {
+    var m: Map[Int, Int] = {}
+    let key = 1024
+    let other = 2048
+    let step = 3
+    m[key] = m.get_or(key, 7) * step
+    let snapshot = m
+    m[key] = m.get_or(key, 9) - step
+    m[other] = m.get_or(key, 0) + 2
+    print(m[key])
+    print(m[other])
+    print(snapshot[key])
+    m[key] = m.get_or(key, 0) + resize(inout m)
+    print(m[key])
+    print(m.len())
 }

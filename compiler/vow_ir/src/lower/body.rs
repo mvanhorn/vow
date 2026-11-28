@@ -831,6 +831,12 @@ impl<'l, 'a> FnCx<'l, 'a> {
             if let (Some(base), Some(k)) = (es2.first(), es2.get(1)) {
                 let bt = self.node_vty(base);
                 if self.l.is_head(&bt, self.l.b.map) {
+                    if self
+                        .map_read_modify_write(&bt, base, k, value, loc)
+                        .is_some()
+                    {
+                        return;
+                    }
                     let pe = self.place_expr(base);
                     let kv = self.expr(k);
                     let vv = self.expr(value);
@@ -906,6 +912,105 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let res = self.binary_values(bin, &tt, cur, rhs, loc);
         self.emit(StmtKind::Assign(place, Rvalue::Use(res)), loc);
         self.close(wbs);
+    }
+
+    /// Reuse the lookup in m[k] = m.get_or(k, default) <op> rhs. Both paths
+    /// must name the same bindings. Only builtin key comparisons and scalar
+    /// operands with no side effects can participate: user code between the
+    /// read and the write could change the table and invalidate the slot.
+    fn map_read_modify_write(
+        &mut self,
+        map_ty: &Ty,
+        base: &SyntaxNode,
+        key_node: &SyntaxNode,
+        value: &SyntaxNode,
+        loc: u32,
+    ) -> Option<()> {
+        let Ty::Named(_, types) = map_ty else {
+            return None;
+        };
+        let [key_ty, val_ty] = types.as_ref() else {
+            return None;
+        };
+        if value.kind() != BIN_EXPR
+            || !self.is_prim_num(val_ty)
+            || !(self.is_prim_scalar(key_ty) || self.l.is_head(key_ty, self.l.b.str_))
+        {
+            return None;
+        }
+        let mut operands = exprs(value);
+        let call = operands.next()?;
+        let rhs = operands.next()?;
+        let simple = |n: &SyntaxNode| n.kind() == LITERAL || self.named_local(n).is_some();
+        if call.kind() != METHOD_CALL_EXPR || !simple(&rhs) {
+            return None;
+        }
+        let op = value
+            .child_tokens()
+            .find(|t| {
+                matches!(
+                    t.kind(),
+                    PLUS | MINUS | STAR | SLASH | PERCENT | AMP | PIPE | CARET | SHL | SHR
+                )
+            })?
+            .kind();
+        let map = self.named_local(base)?;
+        let key = self.named_local(key_node)?;
+        if self.named_local(&call.children().next()?) != Some(map) {
+            return None;
+        }
+        let span = call.trimmed_span();
+        let rec = self.rec.rec.calls.get(&(span.start, span.end))?;
+        let item = rec.item?;
+        if !rec.method
+            || !vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+            || info(self.l.db, item)?.name != "get_or"
+        {
+            return None;
+        }
+        let args = call.child(ARG_LIST)?;
+        let mut args = args.children_of(ARG);
+        let read_key = exprs(&args.next()?).next()?;
+        let default = exprs(&args.next()?).next()?;
+        if self.named_local(&read_key) != Some(key) || !simple(&default) {
+            return None;
+        }
+
+        let find = self.l.prelude_item("__map_find")?;
+        let read = self.l.prelude_item("__map_value_at")?;
+        let write = self.l.prelude_item("__map_store_at")?;
+        let find = self.l.func(find, Subst::default().with(find, types));
+        let read = self.l.func(read, Subst::default().with(read, types));
+        let write = self.l.func(write, Subst::default().with(write, types));
+        let default = self.expr(&default);
+        let map_arg = Arg::Val(Operand::Copy(map));
+        let key_arg = Arg::Val(Operand::Copy(key));
+        let int = self.l.int_ty();
+        let val = self.l.ty(val_ty);
+        let unit = self.l.unit();
+        let read_loc = self.loc_of(&call);
+        let slot = self.call_fn(find, vec![map_arg.clone(), key_arg.clone()], int, read_loc);
+        let old = self.call_fn(
+            read,
+            vec![map_arg, Arg::Val(slot.clone()), Arg::Val(default)],
+            val,
+            read_loc,
+        );
+        let rhs = self.expr(&rhs);
+        let op_loc = self.loc_of(value);
+        let new = self.binary_values(op, val_ty, old, rhs, op_loc);
+        self.call_fn(
+            write,
+            vec![
+                Arg::Inout(Place::local(map)),
+                key_arg,
+                Arg::Val(new),
+                Arg::Val(slot),
+            ],
+            unit,
+            loc,
+        );
+        Some(())
     }
 
     // ----- Places -----

@@ -1892,7 +1892,7 @@ impl[K, V] Map[K, V] {
     pub fn get_or(self, key: K, default: V) -> V {
         let m = __map_in(self)
         let i = __map_find(m, key)
-        if i < 0 { default } else { __list_get(m.vals, i) }
+        __map_value_at(m, i, default)
     }
     pub fn get_or_default(self, key: K) -> V where V: Default {
         let m = __map_in(self)
@@ -3964,8 +3964,16 @@ fn __map_reindex[K, V](inout m: __Map[K, V]) {
     m.index = index
 }
 
+fn __map_value_at[K, V](m: __Map[K, V], i: Int, default: V) -> V {
+    if i < 0 { default } else { __list_get(m.vals, i) }
+}
+
 fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
     let i = __map_find(m, key)
+    __map_store_at(inout m, key, value, i)
+}
+
+fn __map_store_at[K, V](inout m: __Map[K, V], key: K, value: V, i: Int) {
     if i >= 0 {
         __list_set(inout m.vals, i, value)
         return
