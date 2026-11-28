@@ -244,28 +244,34 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then compiler=target/debug/vow.exe; fi
           python bench/run.py "$compiler" --output compute-runtime.json
       - name: Compare regressed workloads with the frozen compiler on this runner
-        if: failure() && runner.os != 'Windows' && steps.compute.outcome == 'failure' && hashFiles('compute-runtime.json') != ''
+        if: failure() && steps.compute.outcome == 'failure' && hashFiles('compute-runtime.json') != ''
         run: |
-          baseline=$(jq -r '.runtime_regressions.commit' compute-runtime.json)
-          workloads=$(jq -r '.runtime_regressions.missed[]' compute-runtime.json)
+          baseline=$(jq -r '.runtime_regressions.commit' compute-runtime.json | tr -d '\r')
+          workloads=$(jq -r '.runtime_regressions.missed[]' compute-runtime.json | tr -d '\r')
           if [ -z "$workloads" ]; then exit 0; fi
           git fetch --depth=1 origin "$baseline"
           git worktree add --detach "$RUNNER_TEMP/base" "$baseline"
-          target=x86_64-unknown-linux-musl
-          if [ "$RUNNER_OS" = macOS ]; then target=$(rustc -vV | sed -n 's/^host: //p'); fi
+          suffix=
+          case "$RUNNER_OS" in
+            Linux) target=x86_64-unknown-linux-musl ;;
+            macOS) target=$(rustc -vV | sed -n 's/^host: //p') ;;
+            Windows) target=x86_64-pc-windows-gnullvm; suffix=.exe ;;
+            *) exit 1 ;;
+          esac
           export VOW_PLATFORM_DIR="$PWD/runtime/platform/target/$target/release"
-          export VOW_LLD="$PWD/runtime/platform/target/bin/rust-lld"
+          export VOW_LLD="$PWD/runtime/platform/target/bin/rust-lld$suffix"
           cargo build --manifest-path "$RUNNER_TEMP/base/Cargo.toml" --target-dir "$RUNNER_TEMP/base-target" --locked --features vow_cli/llvm --bin vow
           "$RUNNER_TEMP/base/scripts/build-platform.sh" "$target"
           "$RUNNER_TEMP/base/scripts/build-sysroot.sh" "$target"
           while IFS= read -r workload; do
             src="bench/programs/$workload/main.vow"
-            target/debug/vow build --release "$src" -o "$RUNNER_TEMP/current"
+            "target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/current$suffix"
             VOW_PLATFORM_DIR="$RUNNER_TEMP/base/runtime/platform/target/$target/release" \
-              VOW_LLD="$RUNNER_TEMP/base/runtime/platform/target/bin/rust-lld" \
-              "$RUNNER_TEMP/base-target/debug/vow" build --release "$src" -o "$RUNNER_TEMP/frozen"
-            python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt"
+              VOW_LLD="$RUNNER_TEMP/base/runtime/platform/target/bin/rust-lld$suffix" \
+              "$RUNNER_TEMP/base-target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/frozen$suffix"
+            python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt" >> compiler-comparison.jsonl
           done <<< "$workloads"
+          cat compiler-comparison.jsonl
       - name: Evaluate measured workloads under the final runtime rule
         if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
         run: |
@@ -279,6 +285,7 @@ jobs:
           path: |
             compute-runtime.json
             runtime-score.json
+            compiler-comparison.jsonl
       - name: Measure release startup
         if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
         run: |
