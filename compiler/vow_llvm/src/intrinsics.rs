@@ -276,7 +276,26 @@ pub(crate) fn lower<'ctx>(
                     .into()
             }
         }
-        Intrinsic::StrBytes | Intrinsic::StrHash | Intrinsic::StrClass | Intrinsic::StrCase => {
+        Intrinsic::StrBytes => {
+            let value = arg(0)?;
+            let slot = scratch(value.get_type(), "string_view")?;
+            b.build_store(slot, value).map_err(|e| e.to_string())?;
+            let fun = module
+                .get_function("vow_str_value_bytes")
+                .unwrap_or_else(|| {
+                    module.add_function(
+                        "vow_str_value_bytes",
+                        ctx.ptr_type(Default::default()).fn_type(&[ptr], false),
+                        None,
+                    )
+                });
+            b.build_call(fun, &[slot.into()], "bytes")
+                .map_err(|e| e.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .unwrap()
+        }
+        Intrinsic::StrHash | Intrinsic::StrClass | Intrinsic::StrCase => {
             let (data, len) = parts(0)?;
             let p = ctx.ptr_type(Default::default());
             let mut params = vec![ptr, word.into()];
@@ -284,7 +303,6 @@ pub(crate) fn lower<'ctx>(
             let string = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
             let mut out = None;
             let (name, signature) = match op {
-                Intrinsic::StrBytes => ("vow_str_bytes", p.fn_type(&params, false)),
                 Intrinsic::StrHash => {
                     params.push(word.into());
                     args.push(arg(1)?.into());

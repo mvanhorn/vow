@@ -374,6 +374,7 @@ void vow_builder_push_int(VowCell **cell, int64_t x, uint8_t unsigned_value);
 int64_t vow_str_cmp(const uint8_t *a, uint64_t alen, const uint8_t *b, uint64_t blen);
 int64_t vow_str_hash(const uint8_t *p, uint64_t len, int64_t seed);
 VowCell *vow_str_bytes(const uint8_t *p, uint64_t len);
+VowCell *vow_str_value_bytes(const vow_str_value *value);
 void vow_str_case(const uint8_t *p, uint64_t len, uint8_t upper, vow_str_value *out);
 uint8_t vow_str_class(const uint8_t *p, uint64_t len, int64_t cls);
 void vow_int_to_str(int64_t x, uint8_t unsigned_value, vow_str_value *out);

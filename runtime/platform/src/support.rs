@@ -485,6 +485,21 @@ pub unsafe extern "C" fn vow_str_bytes(p: *const u8, n: u64) -> *mut VowCell {
     bytes_list(bytes(p, n))
 }
 
+/// Return an owned byte list. A whole buffer can be shared because list
+/// mutation detaches it. Literals and partial windows need their own list.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_value_bytes(value: *const StrValue) -> *mut VowCell {
+    let s = &*value;
+    if !s.cell.is_null() {
+        let buffer = &*payload(s.cell);
+        if buffer.data.cast_const() == s.ptr && buffer.len == s.len {
+            vow_rt_dup(s.cell);
+            return s.cell;
+        }
+    }
+    vow_str_bytes(s.ptr, s.len)
+}
+
 /// Upper- (`upper` nonzero) or lower-case mapping of a string.
 #[no_mangle]
 pub unsafe extern "C" fn vow_str_case(p: *const u8, n: u64, upper: u8, out: *mut StrValue) {

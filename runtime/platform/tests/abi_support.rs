@@ -195,6 +195,28 @@ fn float_math_and_remainder() {
 }
 
 #[test]
+fn byte_extraction_retains_only_a_complete_buffer() {
+    use vow_platform::support::{vow_int_to_str, vow_str_value_bytes, StrValue};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        let mut out = std::mem::MaybeUninit::uninit();
+        vow_int_to_str(123, 0, out.as_mut_ptr());
+        let s = out.assume_init();
+        let whole = vow_str_value_bytes(&s);
+        assert_eq!(whole, s.cell);
+        let partial = vow_str_value_bytes(&StrValue { len: 2, ..s });
+        assert_ne!(partial, whole);
+        vow_rt_drop(s.cell);
+        assert_eq!(len(whole), 3);
+        assert_eq!(len(partial), 2);
+        vow_rt_drop(whole);
+        vow_rt_drop(partial);
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
 fn string_hash_preserves_the_seed_bytes_and_length() {
     unsafe {
         assert_eq!(

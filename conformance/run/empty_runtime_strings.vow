@@ -9,4 +9,20 @@ fn main() uses io {
     print("".to_lower().split(","))
     print("ab".to_upper()[2..2].is_empty())
     print("ab".to_upper().ends_with(""))
+    print(s.bytes().len())
+    let text = "café".to_upper()
+    var whole = text.bytes()
+    var prefix = text[0..2].bytes()
+    var suffix = text[2..5].bytes()
+    whole[0] = 120
+    prefix[0] = 121
+    suffix[0] = 122
+    print(text)
+    print(whole[0])
+    print(prefix)
+    print(suffix)
+    var literal = "ab".bytes()
+    literal[0] = 0
+    print("ab")
+    print(literal)
 }

@@ -1306,8 +1306,8 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 Val::Mem(a)
             }
             StrBytes => {
-                let (p, n) = self.str_parts(&args[0]);
-                Val::Scalar(self.fx.rt(self.be, "vow_str_bytes", &[p, n])[0])
+                let value = self.arg_val(&args[0]).v();
+                Val::Scalar(self.fx.rt(self.be, "vow_str_value_bytes", &[value])[0])
             }
             StrCase => {
                 let (p, n) = self.str_parts(&args[0]);
