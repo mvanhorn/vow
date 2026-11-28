@@ -910,23 +910,33 @@ impl<'l, 'a> FnCx<'l, 'a> {
 
     // ----- Places -----
 
+    fn named_local(&self, n: &SyntaxNode) -> Option<LocalId> {
+        if !matches!(n.kind(), PATH_EXPR | SELF_EXPR) {
+            return None;
+        }
+        let span = n.first_token()?.span();
+        if let Some(local) = self
+            .rec
+            .rec
+            .uses
+            .get(&(span.start, span.end))
+            .and_then(|decl| self.vars.get(decl))
+        {
+            return Some(*local);
+        }
+        if n.kind() == SELF_EXPR {
+            self.self_local()
+        } else {
+            None
+        }
+    }
+
     /// The place an expression denotes, for writing.
     pub fn place_expr(&mut self, n: &SyntaxNode) -> PlaceExpr {
         match n.kind() {
             PATH_EXPR | SELF_EXPR => {
-                let tok = n.first_token();
-                if let Some(t) = tok {
-                    let s = t.span();
-                    if let Some(decl) = self.rec.rec.uses.get(&(s.start, s.end)).copied() {
-                        if let Some(l) = self.vars.get(&decl) {
-                            return PlaceExpr::Direct(Place::local(*l));
-                        }
-                    }
-                    if n.kind() == SELF_EXPR {
-                        if let Some(l) = self.self_local() {
-                            return PlaceExpr::Direct(Place::local(l));
-                        }
-                    }
+                if let Some(local) = self.named_local(n) {
+                    return PlaceExpr::Direct(Place::local(local));
                 }
                 self.temp_place(n)
             }
@@ -2158,10 +2168,17 @@ impl<'l, 'a> FnCx<'l, 'a> {
         };
         let bt = self.node_vty(base);
         let kt = self.node_vty(k);
-        let bv = self.expr(base);
-        let kv = self.expr(k);
         let b = self.l.b.clone();
         if self.l.is_head(&bt, b.list) && self.l.is_head(&kt, b.int) {
+            // An index expression can reassign the list. Borrow its local
+            // directly only when evaluating the index cannot change it.
+            let local = if k.kind() == LITERAL || self.named_local(k).is_some() {
+                self.named_local(base)
+            } else {
+                None
+            };
+            let bv = local.map(Operand::Copy).unwrap_or_else(|| self.expr(base));
+            let kv = self.expr(k);
             return self.call_intr(
                 Intrinsic::ListGet,
                 vec![Arg::Borrow(bv), Arg::Val(kv)],
@@ -2170,6 +2187,8 @@ impl<'l, 'a> FnCx<'l, 'a> {
             );
         }
         // Slicing by a range: a prelude helper, since a list has two `index`es.
+        let bv = self.expr(base);
+        let kv = self.expr(k);
         if self.l.is_head(&kt, b.range) {
             let (helper, sub) = if self.l.is_head(&bt, b.list) {
                 (
