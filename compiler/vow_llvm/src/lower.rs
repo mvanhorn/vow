@@ -4,7 +4,7 @@ use crate::abi::{passing, signature, storage, Passing};
 use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
-use inkwell::types::{BasicType, BasicTypeEnum};
+use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, PointerValue};
 use inkwell::IntPredicate;
 use vow_ir::ir::{
@@ -231,109 +231,55 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 )
                 .map(|v| Some(v.into()));
             }
-            if op == Intrinsic::ListGet {
-                let elem = match &args[0] {
-                    Arg::Borrow(Operand::Copy(l) | Operand::Move(l))
-                    | Arg::Val(Operand::Copy(l) | Operand::Move(l)) => {
-                        match p.types.get(f.local_ty(*l)) {
-                            Type::List(e) => *e,
-                            _ => return Err("expected list receiver".into()),
-                        }
-                    }
-                    _ => return Err("expected list value".into()),
-                };
-                let cell = arg(0)?.into_pointer_value();
-                let index = arg(1)?.into_int_value();
+            use Intrinsic::{
+                ListGet, ListInsert, ListLen, ListPop, ListPush, ListRemove, ListSet, ListSlice,
+                ListSwap, ListTruncate,
+            };
+            if matches!(
+                op,
+                ListGet
+                    | ListPush
+                    | ListSet
+                    | ListInsert
+                    | ListPop
+                    | ListRemove
+                    | ListSlice
+                    | ListTruncate
+                    | ListSwap
+                    | ListLen
+            ) {
                 let ptr = ctx.ptr_type(Default::default());
-                let word = ctx.i64_type();
-                let int = ctx.i32_type();
-                let header = ctx.struct_type(
-                    &[
-                        int.into(),
-                        int.into(),
-                        ptr.into(),
-                        word.into(),
-                        word.into(),
-                        ptr.into(),
-                    ],
-                    false,
-                );
-                let len_addr = builder
-                    .build_struct_gep(header, cell, 3, "len_addr")
-                    .map_err(|e| e.to_string())?;
-                let len = builder
-                    .build_load(word, len_addr, "length")
-                    .map_err(|e| e.to_string())?
-                    .into_int_value();
-                let invalid = builder
-                    .build_int_compare(IntPredicate::UGE, index, len, "invalid_index")
-                    .map_err(|e| e.to_string())?;
-                crate::arithmetic::emit_trap_if(
+                let operand = arg(0)?.into_pointer_value();
+                let (list_ty, cell, slot) = match &args[0] {
+                    Arg::Inout(place) => (
+                        address(place)?.0,
+                        builder
+                            .build_load(ptr, operand, "list")
+                            .map_err(|e| e.to_string())?
+                            .into_pointer_value(),
+                        Some(operand),
+                    ),
+                    Arg::Borrow(v) | Arg::Val(v) => {
+                        let ty = match v {
+                            Operand::Copy(l) | Operand::Move(l) => f.local_ty(*l),
+                            Operand::Const(_, ty) => *ty,
+                        };
+                        (ty, operand, None)
+                    }
+                };
+                let Type::List(elem) = p.types.get(list_ty) else {
+                    return Err("expected list receiver".into());
+                };
+                return crate::list::List {
                     ctx,
                     module,
-                    &builder,
-                    invalid,
-                    3,
-                    None,
-                    Some([index, len, word.const_zero()]),
-                )?;
-                if result.is_none() || matches!(passing(ctx, &p.types, elem)?, Passing::Omitted) {
-                    return Ok(None);
+                    b: &builder,
+                    types: &p.types,
+                    elem: *elem,
+                    cell,
+                    slot,
                 }
-                let data_addr = builder
-                    .build_struct_gep(header, cell, 5, "data_addr")
-                    .map_err(|e| e.to_string())?;
-                let data = builder
-                    .build_load(ptr, data_addr, "data")
-                    .map_err(|e| e.to_string())?
-                    .into_pointer_value();
-                let ty = storage(ctx, &p.types, elem)?;
-                let base = builder
-                    .build_ptr_to_int(data, word, "base")
-                    .map_err(|e| e.to_string())?;
-                let size = ty.size_of().ok_or("unsized list element")?;
-                let offset = builder
-                    .build_int_mul(index, size, "offset")
-                    .map_err(|e| e.to_string())?;
-                let location = builder
-                    .build_int_add(base, offset, "location")
-                    .map_err(|e| e.to_string())?;
-                let at = builder
-                    .build_int_to_ptr(location, ptr, "element")
-                    .map_err(|e| e.to_string())?;
-                let value = builder
-                    .build_load(ty, at, "value")
-                    .map_err(|e| e.to_string())?;
-                crate::rc::adjust(ctx, module, &builder, &p.types, elem, value, true)?;
-                return Ok(Some(value));
-            }
-            if op == Intrinsic::ListPush {
-                let elem = match args.first() {
-                    Some(Arg::Inout(place)) => match p.types.get(address(place)?.0) {
-                        Type::List(elem) => *elem,
-                        _ => return Err("expected list receiver".into()),
-                    },
-                    _ => return Err("expected mutable list receiver".into()),
-                };
-                let ty = storage(ctx, &p.types, elem)?;
-                let slot = scratch(ty, "list_element")?;
-                if !matches!(passing(ctx, &p.types, elem)?, Passing::Omitted) {
-                    builder
-                        .build_store(slot, arg(1)?)
-                        .map_err(|e| e.to_string())?;
-                }
-                let ptr = ctx.ptr_type(Default::default()).into();
-                let fun = module.get_function("vow_list_push").unwrap_or_else(|| {
-                    module.add_function(
-                        "vow_list_push",
-                        ctx.void_type().fn_type(&[ptr, ptr], false),
-                        None,
-                    )
-                });
-                builder
-                    .build_call(fun, &[arg(0)?.into(), slot.into()], "")
-                    .map_err(|e| e.to_string())?;
-                return Ok(None);
+                .lower(op, arg, scratch, result.is_none());
             }
             crate::intrinsics::lower(ctx, module, &builder, op, arg, result.is_none(), scratch)
         };

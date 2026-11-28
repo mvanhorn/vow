@@ -616,3 +616,44 @@ fn main() uses io {
         assert_eq!(run.stdout, b"7:hello Vow:513\ncode 3\nempty\n", "{backend}");
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn native_list_mutations_preserve_aliases_and_transfer_owned_elements() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"fn main() uses io {
+    let who = "Vow"
+    let original = ["first {who}", "second {who}"]
+    var items = original[0..2]
+    items.swap(0, 1)
+    items.insert(2, "third {who}")
+    print(items.remove_at(0))
+    items[0] = "changed {who}"
+    print(items.pop())
+    print(original[0])
+    print(items[0])
+    items.truncate(-1)
+    print(items.len())
+}"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend, src.to_str().unwrap()])
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            "second Vow\nSome(\"third Vow\")\nfirst Vow\nchanged Vow\n0\n",
+            "{backend}"
+        );
+    }
+}

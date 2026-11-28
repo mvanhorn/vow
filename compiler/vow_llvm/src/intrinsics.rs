@@ -82,7 +82,7 @@ pub(crate) fn lower<'ctx>(
                 .map_err(|e| e.to_string())?;
             return Ok(None);
         }
-        Intrinsic::SbLen | Intrinsic::ListLen | Intrinsic::SbFinish | Intrinsic::StrFromBytes => {
+        Intrinsic::SbLen | Intrinsic::SbFinish | Intrinsic::StrFromBytes => {
             let cell = arg(0)?.into_pointer_value();
             let p = ctx.ptr_type(Default::default());
             // VowCell header, then vow_list.len, cap and data (platform ABI).
@@ -103,7 +103,7 @@ pub(crate) fn lower<'ctx>(
             let len = b
                 .build_load(word, len_addr, "length")
                 .map_err(|e| e.to_string())?;
-            if matches!(op, Intrinsic::SbLen | Intrinsic::ListLen) {
+            if op == Intrinsic::SbLen {
                 len
             } else {
                 let data_addr = b
