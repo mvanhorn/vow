@@ -977,10 +977,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
 
         let find = self.l.prelude_item("__map_find")?;
-        let read = self.l.prelude_item("__map_value_at")?;
         let write = self.l.prelude_item("__map_store_at")?;
+        let Type::Struct { fields, .. } = self.l.p.types.get(self.f.local_ty(map)) else {
+            return None;
+        };
+        let field = fields.iter().position(|(name, _)| name == "vals")?;
+        let values = Place {
+            local: map,
+            proj: vec![Proj::Field(field as u32)],
+        };
         let find = self.l.func(find, Subst::default().with(find, types));
-        let read = self.l.func(read, Subst::default().with(read, types));
         let write = self.l.func(write, Subst::default().with(write, types));
         let default = self.expr(&default);
         let map_arg = Arg::Val(Operand::Copy(map));
@@ -989,16 +995,46 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let val = self.l.ty(val_ty);
         let unit = self.l.unit();
         let read_loc = self.loc_of(&call);
-        let slot = self.call_fn(find, vec![map_arg.clone(), key_arg.clone()], int, read_loc);
-        let old = self.call_fn(
-            read,
-            vec![map_arg, Arg::Val(slot.clone()), Arg::Val(default)],
+        let slot = self.call_fn(find, vec![map_arg, key_arg.clone()], int, read_loc);
+        let rhs = self.expr(&rhs);
+        let op_loc = self.loc_of(value);
+        let bool_ty = self.l.bool_ty();
+        let zero = self.int_const(0);
+        let found = self.tmp(
+            bool_ty,
+            Rvalue::BinOp(BinOp::Ge, slot.clone(), zero),
+            read_loc,
+        );
+        let hit = self.new_block();
+        let miss = self.new_block();
+        let done = self.new_block();
+        self.terminate(Terminator::If(found, hit, miss));
+
+        self.cur = hit;
+        // ListSet detaches shared values. Neither the keys nor the hash table
+        // change on a hit, and the lookup key is not stored a second time.
+        let list = self.tmp(
+            self.place_ty(&values),
+            Rvalue::Read(values.clone()),
+            read_loc,
+        );
+        let old = self.call_intr(
+            Intrinsic::ListGet,
+            vec![Arg::Borrow(list), Arg::Val(slot.clone())],
             val,
             read_loc,
         );
-        let rhs = self.expr(&rhs);
-        let op_loc = self.loc_of(value);
-        let new = self.binary_values(op, val_ty, old, rhs, op_loc);
+        let new = self.binary_values(op, val_ty, old, rhs.clone(), op_loc);
+        self.call_intr(
+            Intrinsic::ListSet,
+            vec![Arg::Inout(values), Arg::Val(slot.clone()), Arg::Val(new)],
+            unit,
+            loc,
+        );
+        self.goto_(done);
+
+        self.cur = miss;
+        let new = self.binary_values(op, val_ty, default, rhs, op_loc);
         self.call_fn(
             write,
             vec![
@@ -1010,6 +1046,8 @@ impl<'l, 'a> FnCx<'l, 'a> {
             unit,
             loc,
         );
+        self.goto_(done);
+        self.cur = done;
         Some(())
     }
 
