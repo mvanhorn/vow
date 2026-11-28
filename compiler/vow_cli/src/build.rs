@@ -211,8 +211,10 @@ pub fn test(o: BuildOpts) -> ExitCode {
     for (ti, (name, f)) in p.tests.iter().enumerate() {
         let out = match &native {
             None => {
-                let it = vow_ir::interp::Interp::new(&p);
-                match it.run_entry(*f) {
+                let r = vow_ir::interp::run_on_big_stack(|| {
+                    vow_ir::interp::Interp::new(&p).run_entry(*f)
+                });
+                match r {
                     Ok(out) => TestOut {
                         code: out.code,
                         stdout: out.stdout,
@@ -398,9 +400,12 @@ pub fn run(o: BuildOpts) -> ExitCode {
             }
         };
     }
-    let mut it = vow_ir::interp::Interp::new(&p);
-    it.passthrough = true;
-    match it.run_main() {
+    let r = vow_ir::interp::run_on_big_stack(|| {
+        let mut it = vow_ir::interp::Interp::new(&p);
+        it.passthrough = true;
+        it.run_main()
+    });
+    match r {
         Ok(out) => {
             // A program that panicked or exited early keeps what it held.
             let leak_check = std::env::var_os("VOW_LEAK_CHECK").is_some();

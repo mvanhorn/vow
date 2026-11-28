@@ -59,6 +59,8 @@ A panic stops the program because something that must not happen happened. These
 | memory exhaustion | `out of memory` |
 | more copies of one value than the implementation can count | `reference count overflow` (3.12) |
 
+Stack exhaustion is checked when a function is entered, so deep recursion panics with `stack overflow` instead of crashing. How deep calls can nest depends on the implementation and on the size of each frame: a native program's main thread has an 8 MiB stack on every operating system, and the reference interpreter allows 100,000 nested calls. Either allows at least 10,000 nested calls of any function whose frame is not unusually large. An overflow the entry check cannot see, such as a single frame larger than the space the check keeps in reserve, still panics with `stack overflow` and exits with 101, but its report may have no trace lines.
+
 Panics cannot be caught. The test runner contains each test's panics so that one failing test does not stop the others (14.3), and a task scope propagates a child's panic to its parent (13.7).
 
 ## 10.5 Panic output and exit code
@@ -73,6 +75,8 @@ panic: <message>
 ```
 
 The first line is exactly `panic: ` followed by the message. Each following line names one Vow function on the call stack, innermost first, with the source location of the call or operation in that function. Paths are relative to the package root (11.2) or, for a single-file program, the file's directory; standard library frames show `std/<module>.vow`. Methods are written `Type.method`, closures `<closure in f>`, and test bodies `test "name"`. The trace is produced on every operating system and by both backends (16.12), from line tables the compiler embeds; it does not depend on debug info or a debugger.
+
+A trace of more than 32 frames, such as the trace of a stack overflow, shows the innermost 16 frames, then a line `  ...`, then the outermost 16 frames.
 
 A panic inside a task adds a line `  in task spawned at <file>:<line>:<column>` after the frames of that task, then continues with the frames of the task that started the scope (13.7).
 

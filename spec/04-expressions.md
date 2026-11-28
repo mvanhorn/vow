@@ -69,7 +69,7 @@ On integer types:
 - `&`, `|`, `^` are bitwise and, or and exclusive or. Prefix `!` on an integer is bitwise not. `<<` and `>>` shift; `>>` is arithmetic on signed types and logical on unsigned types. A shift amount that is negative or not less than the type's bit width panics with `shift out of range`.
 - Unary `-` on an unsigned type is rejected (E0303).
 
-Wrapping, checked and saturating arithmetic are methods: `a.wrapping_add(b)`, `a.checked_add(b)` (returns `T?`), `a.saturating_add(b)`, and likewise for `sub`, `mul`, `div`, `rem`, `shl`, `shr`, `neg`.
+Wrapping, checked and saturating arithmetic are methods: `a.wrapping_add(b)`, `a.checked_add(b)` (returns `T?`), `a.saturating_add(b)`, and likewise for `sub`, `mul`, `div`, `rem`, `shl`, `shr`, `neg`. For the shifts, `wrapping_shl(n)` and `wrapping_shr(n)` take `n` modulo the type's bit width (so `Int8(1).wrapping_shl(10)` is 4 and `16.wrapping_shr(-1)` shifts by 63); `checked_shl` and `checked_shr` return `None` when `n` is negative or not less than the bit width, and otherwise shift with bits shifted out lost; `saturating_shl` and `saturating_shr` give 0 (or -1 for a negative value shifted right) when `n` is at least the bit width. `checked_rem` returns `None` for a zero divisor and for `MIN.checked_rem(-1)`, the case where `%` panics.
 
 On float types the operators follow IEEE 754 (2.3); `%` is the IEEE remainder with the sign of the dividend (as C's `fmod`).
 
@@ -87,7 +87,7 @@ On float types the operators follow IEEE 754 (2.3); `%` is the IEEE remainder wi
 
 `xs[i]` reads element `i` of a list, counting from zero, and panics with `index i out of bounds for length n` when `i` is negative or not below the length. `xs.get(i)` returns `T?` instead.
 
-`xs[a..b]` and `xs[a..=b]` return a list holding that part of `xs`. It is an independent value, but it shares storage with `xs` until either is written, so slicing copies no elements, unless the element type contains a handle, in which case the selected elements are copied (3.11). The range must lie within `0..=xs.len()` and must not be decreasing, or the expression panics with `slice a..b out of bounds for length n`.
+`xs[a..b]` and `xs[a..=b]` return a list holding that part of `xs`. It is an independent value, but it shares storage with `xs` until either is written, so slicing copies no elements, unless the element type contains a handle, in which case the selected elements are copied (3.11). The range must lie within `0..=xs.len()` and must not be decreasing, or the expression panics with `slice a..b out of bounds for length n`, the range written as in the expression (`slice 0..=5 out of bounds for length 2` for `xs[0..=5]`). An inclusive range is checked as written, so `xs[0..=Int.MAX]` panics with that message rather than overflowing.
 
 `s[a..b]` on a `Str` slices by byte offset (2.5) with the same bounds rule, and additionally panics with `slice a..b is not on a character boundary` when either end splits a scalar value. `s[i]` with a single integer is rejected (E0318) with a fix suggesting `s.char_at(i)` or `s[i..i + 1]`.
 

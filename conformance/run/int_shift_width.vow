@@ -1,0 +1,22 @@
+// spec: 4.4
+// Wrapping, checked and saturating shifts use the receiver type's bit width.
+fn main() uses io {
+    let one: Int8 = 1
+    let sixteen: Int8 = 16
+    let neg: Int8 = -1
+    let u: UInt8 = 200
+    print(one.wrapping_shl(10))
+    print(sixteen.wrapping_shr(10))
+    print(16.wrapping_shr(-1))
+    print(1.wrapping_shl(65))
+    print(u.wrapping_shl(9))
+    print(u.wrapping_shr(9))
+    print(neg.wrapping_shr(9))
+    print(one.checked_shl(7))
+    print(one.checked_shl(8))
+    print(u.checked_shl(3))
+    print(u.checked_shr(-1))
+    print(one.saturating_shl(9))
+    print(neg.saturating_shr(20))
+    print(u.saturating_shr(20))
+}

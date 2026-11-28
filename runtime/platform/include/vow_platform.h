@@ -51,6 +51,11 @@ uint32_t vow_platform_abi_version(void);
  * process. */
 void vow_rt_init(void);
 
+/* The lowest stack address a compiled function may start at; set by
+ * vow_rt_init, 0 until then. Below it a function panics with "stack
+ * overflow". */
+extern uintptr_t vow_rt_stack_limit;
+
 /* ---- Status codes ---------------------------------------------------- */
 typedef int32_t vow_status;
 #define VOW_OK 0

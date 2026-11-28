@@ -1,0 +1,9 @@
+// spec: 10.4
+// Ten thousand nested calls do not exhaust the stack.
+fn depth(n: Int) -> Int {
+    if n == 0 { 0 } else { depth(n - 1) + 1 }
+}
+
+fn main() uses io {
+    print(depth(10000))
+}

@@ -107,8 +107,8 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | Capability | Rust | Go | Spec | Evidence |
 | --- | --- | --- | --- | --- |
 | One self-contained download per OS | rustup | yes | 16.12 | |
-| Windows, macOS and Linux, native and cross-compiled | yes | yes | 16.12 | |
-| No system C compiler or linker needed | needs linker | yes | 16.12 | |
+| Windows, macOS and Linux, native and cross-compiled | yes | yes | 16.12 | [Cross workflow](.github/workflows/cross.yml): all 8 targets built on Linux, macOS and Windows hosts, headers checked, run on each runner that can (Windows on Arm header-checked only) |
+| No system C compiler or linker needed | needs linker | yes | 16.12 | [Cross workflow](.github/workflows/cross.yml): bundled rust-lld and shipped sysroots; macOS builds with the developer tools hidden, Windows with no mingw or Visual Studio on PATH |
 | Fast development builds (10k lines under 1 s) | no | yes | 16.12 | |
 | Incremental rebuild of a one-function edit under 150 ms | no | partial | 16.12 | |
 | Release runtime geometric mean below Rust's, no benchmark over 1.10x Rust, faster than Go on every benchmark | yes | no | 3.11, 16.12 | |

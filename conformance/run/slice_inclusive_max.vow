@@ -1,0 +1,9 @@
+// spec: 4.7, 10.4
+// exit: 101
+// stderr: panic: slice 0..=9223372036854775807 out of bounds for length 2
+// stderr: slice_inclusive_max.vow:8
+fn main() uses io {
+    let xs = [10, 20]
+    print(xs[0..=1])
+    print(xs[0..=Int.MAX])
+}

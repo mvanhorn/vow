@@ -30,6 +30,7 @@ use crate::rc::{
     VowCellType, VowVisit, VOW_CELL_HEADER,
 };
 use std::ffi::c_void;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -493,15 +494,42 @@ pub extern "C" fn vow_rt_set_trace_table(t: *const TraceTable) {
     TABLE.store(t as *mut TraceTable, Ordering::SeqCst);
 }
 
-unsafe fn lookup(t: &TraceTable, addr: usize) -> Option<&TraceLoc> {
-    let ranges = std::slice::from_raw_parts(t.ranges, t.n_ranges as usize);
-    for r in ranges {
-        let base = r.func as usize;
-        if addr >= base + r.start as usize && addr < base + r.end as usize {
-            return t.locs.add(r.loc as usize).as_ref();
-        }
+/// The trace table's ranges as absolute addresses sorted by start, so a
+/// frame's location is a binary search: an overflow trace walks every frame
+/// of a full stack, and a linear scan per frame is frames x ranges. The
+/// compiler emits each function's located spans (disjoint) and then one
+/// range over the whole function with location 0, which covers what the
+/// spans do not; those go in `funcs`.
+struct Index {
+    spans: Vec<(usize, usize, u32)>,
+    funcs: Vec<(usize, usize, u32)>,
+}
+
+impl Index {
+    unsafe fn new(t: &TraceTable) -> Index {
+        let raw = std::slice::from_raw_parts(t.ranges, t.n_ranges as usize);
+        let (mut spans, mut funcs): (Vec<_>, Vec<_>) = raw
+            .iter()
+            .map(|r| {
+                let base = r.func as usize;
+                (base + r.start as usize, base + r.end as usize, r.loc)
+            })
+            .partition(|r| r.2 != 0);
+        spans.sort_unstable_by_key(|r| r.0);
+        funcs.sort_unstable_by_key(|r| r.0);
+        Index { spans, funcs }
     }
-    None
+
+    fn find(v: &[(usize, usize, u32)], addr: usize) -> Option<u32> {
+        let i = v.partition_point(|r| r.0 <= addr).checked_sub(1)?;
+        let (_, end, loc) = v[i];
+        (addr < end).then_some(loc)
+    }
+
+    unsafe fn lookup<'a>(&self, t: &'a TraceTable, addr: usize) -> Option<&'a TraceLoc> {
+        let loc = Self::find(&self.spans, addr).or_else(|| Self::find(&self.funcs, addr))?;
+        t.locs.add(loc as usize).as_ref()
+    }
 }
 
 unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
@@ -511,30 +539,34 @@ unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
 /// The trace lines for the frames from `fp` up: one per generated frame
 /// whose return address maps to a source location.
 unsafe fn trace(fp: *const usize) -> String {
-    let mut s = String::new();
     let t = TABLE.load(Ordering::SeqCst);
     if t.is_null() || fp.is_null() {
-        return s;
+        return String::new();
     }
     let t = &*t;
+    let index = Index::new(t);
+    let mut frames = Vec::new();
     let mut fp = fp;
     let mut first = true;
-    for _ in 0..100_000 {
+    // Deep recursion repeats a few return addresses.
+    let mut last: Option<(usize, &TraceLoc)> = None;
+    loop {
         let ret = *fp.add(1);
-        let Some(loc) = lookup(t, ret.wrapping_sub(1)) else {
-            break;
+        let loc = match last {
+            Some((a, loc)) if a == ret => loc,
+            _ => {
+                let Some(loc) = index.lookup(t, ret.wrapping_sub(1)) else {
+                    break;
+                };
+                last = Some((ret, loc));
+                loc
+            }
         };
         let file = text(loc.file, loc.file_len);
         if file == "<caller>" && first {
             // A precondition: blame the call site.
         } else if loc.line != 0 {
-            s.push_str(&format!(
-                "  at {} ({}:{}:{})\n",
-                text(loc.func, loc.func_len),
-                file,
-                loc.line,
-                loc.col
-            ));
+            frames.push(loc);
         }
         first = false;
         let next = *fp as *const usize;
@@ -543,7 +575,46 @@ unsafe fn trace(fp: *const usize) -> String {
         }
         fp = next;
     }
+    let mut s = String::new();
+    for (i, loc) in frames.iter().enumerate() {
+        match elide(i, frames.len()) {
+            Elide::Show => {
+                let _ = writeln!(
+                    s,
+                    "  at {} ({}:{}:{})",
+                    text(loc.func, loc.func_len),
+                    text(loc.file, loc.file_len),
+                    loc.line,
+                    loc.col
+                );
+            }
+            Elide::Mark => s.push_str("  ...\n"),
+            Elide::Skip => {}
+        }
+    }
     s
+}
+
+/// Frames kept at each end of a long panic trace (spec 10.5).
+pub const TRACE_KEEP: usize = 16;
+
+/// What happens to frame `i` of a trace of `n` frames: a trace of more than
+/// twice [`TRACE_KEEP`] frames shows the innermost and outermost
+/// `TRACE_KEEP` with one `  ...` line between them.
+pub enum Elide {
+    Show,
+    Mark,
+    Skip,
+}
+
+pub fn elide(i: usize, n: usize) -> Elide {
+    if n <= 2 * TRACE_KEEP || i < TRACE_KEEP || i >= n - TRACE_KEEP {
+        Elide::Show
+    } else if i == TRACE_KEEP {
+        Elide::Mark
+    } else {
+        Elide::Skip
+    }
 }
 
 /// Raises a Vow panic from generated code. `fp` is the frame pointer of the

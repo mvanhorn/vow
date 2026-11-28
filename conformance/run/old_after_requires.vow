@@ -1,0 +1,22 @@
+// spec: 9.2, 9.4, 9.5
+// exit: 101
+// stderr: panic: requires failed: xs.len() > 0
+// stderr: old_after_requires.vow:21
+interface First {
+    fn first(self, xs: [Int]) -> Int
+        requires xs.len() > 0
+        ensures result == old(xs[0])
+}
+
+struct F {}
+
+impl First for F {
+    fn first(self, xs: [Int]) -> Int {
+        xs[0]
+    }
+}
+
+fn main() uses io {
+    print(F {}.first([7]))
+    print(F {}.first([]))
+}

@@ -1,0 +1,25 @@
+// spec: 9.3, 9.5, 10.4
+// exit: 101
+// stderr: panic: requires failed: n > 0
+// stderr: interface_contract_bound.vow:19
+interface Counter {
+    fn step(self, n: Int) -> Int
+        requires n > 0
+}
+
+struct Up {}
+
+impl Counter for Up {
+    fn step(self, k: Int) -> Int {
+        k + 1
+    }
+}
+
+fn twice[T: Counter](c: T, n: Int) -> Int {
+    c.step(c.step(n))
+}
+
+fn main() uses io {
+    print(twice(Up {}, 1))
+    print(twice(Up {}, 0))
+}

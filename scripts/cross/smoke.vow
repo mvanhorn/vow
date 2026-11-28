@@ -1,0 +1,17 @@
+// The program every cross-built target must run: output, recursion, lists,
+// strings and a heap that is freed.
+fn fib(n: Int) -> Int {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn main() uses io {
+    print("hello, world")
+    print(fib(25))
+    var xs = [3, 1, 2]
+    xs.push(4)
+    var total = 0
+    for x in xs {
+        total = total + x
+    }
+    print("sum {total}")
+}

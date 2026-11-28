@@ -3684,12 +3684,33 @@ fn __conv_opt[A, B](x: A?) -> B? {
 
 fn __list_index_range[T](xs: [T], r: Range[Int]) -> [T] {
     let x = __range_in(r)
+    if x.inclusive {
+        __check_inclusive(x.start, x.end, __list_len(xs))
+    }
     __list_slice(xs, x.start, if x.inclusive { x.end + 1 } else { x.end })
 }
 
 fn __str_index_range(s: Str, r: Range[Int]) -> Str {
     let x = __range_in(r)
+    if x.inclusive {
+        __check_inclusive(x.start, x.end, __str_len(s))
+    }
     __str_slice(s, x.start, if x.inclusive { x.end + 1 } else { x.end })
+}
+
+// An inclusive slice range is checked as written, before `end + 1` can
+// overflow (spec 4.7).
+fn __check_inclusive(start: Int, end: Int, n: Int) {
+    if start < 0 || end >= n || start > end {
+        var sb = __sb_new(64)
+        __sb_push_str(inout sb, "slice ")
+        __push(inout sb, start)
+        __sb_push_str(inout sb, "..=")
+        __push(inout sb, end)
+        __sb_push_str(inout sb, " out of bounds for length ")
+        __push(inout sb, n)
+        panic(__sb_finish(sb))
+    }
 }
 
 // The element writeback of `m[k] op= v` and `m[k].f = v`.
@@ -4149,6 +4170,80 @@ fn __int_m_wrap_to_uint64(x: Int) -> UInt64 {
     __wrap(x)
 }
 
+// Shifts and remainders that depend on the receiver's width. A method of
+// `Int` called on a narrower integer type runs in `Int`, so the lowering
+// passes that type's bit width and signedness (spec 4.4).
+
+// `v` truncated to `bits` and sign- or zero-extended back.
+fn __int_f_fit(v: Int, bits: Int, signed: Bool) -> Int {
+    if bits >= 64 {
+        v
+    } else {
+        let m = __wrapping_shl(1, bits)
+        let r = v & (m - 1)
+        if signed && r >= m / 2 { r - m } else { r }
+    }
+}
+
+fn __int_f_wrapping_shl(x: Int, n: Int, bits: Int, signed: Bool) -> Int {
+    __int_f_fit(__wrapping_shl(x, n & (bits - 1)), bits, signed)
+}
+
+fn __int_f_wrapping_shr(x: Int, n: Int, bits: Int, signed: Bool) -> Int {
+    x >> (n & (bits - 1))
+}
+
+fn __int_f_checked_shl(x: Int, n: Int, bits: Int, signed: Bool) -> Int? {
+    if n < 0 || n >= bits { None } else { Some(__int_f_fit(__wrapping_shl(x, n), bits, signed)) }
+}
+
+fn __int_f_checked_shr(x: Int, n: Int, bits: Int, signed: Bool) -> Int? {
+    if n < 0 || n >= bits { None } else { Some(x >> n) }
+}
+
+fn __int_f_saturating_shl(x: Int, n: Int, bits: Int, signed: Bool) -> Int {
+    if n >= bits { 0 } else { __int_f_wrapping_shl(x, n, bits, signed) }
+}
+
+fn __int_f_saturating_shr(x: Int, n: Int, bits: Int, signed: Bool) -> Int {
+    if n >= bits { if x < 0 { -1 } else { 0 } } else { __int_f_wrapping_shr(x, n, bits, signed) }
+}
+
+// `MIN % -1` overflows, as it does for `%`.
+fn __int_f_checked_rem(x: Int, other: Int, bits: Int, signed: Bool) -> Int? {
+    let min = if !signed { 0 } else if bits >= 64 { Int.MIN } else { 0 - __wrapping_shl(1, bits - 1) }
+    if other == 0 || (other == -1 && x == min) { None } else if other == -1 { Some(0) } else { Some(x % other) }
+}
+
+// The same for `Int` itself, without the width arguments.
+fn __int_m_wrapping_shl(x: Int, n: Int) -> Int {
+    __wrapping_shl(x, n & 63)
+}
+
+fn __int_m_wrapping_shr(x: Int, n: Int) -> Int {
+    x >> (n & 63)
+}
+
+fn __int_m_checked_shl(x: Int, n: Int) -> Int? {
+    if n < 0 || n >= 64 { None } else { Some(__wrapping_shl(x, n)) }
+}
+
+fn __int_m_checked_shr(x: Int, n: Int) -> Int? {
+    if n < 0 || n >= 64 { None } else { Some(x >> n) }
+}
+
+fn __int_m_saturating_shl(x: Int, n: Int) -> Int {
+    if n >= 64 { 0 } else { __int_m_wrapping_shl(x, n) }
+}
+
+fn __int_m_saturating_shr(x: Int, n: Int) -> Int {
+    if n >= 64 { if x < 0 { -1 } else { 0 } } else { __int_m_wrapping_shr(x, n) }
+}
+
+fn __int_m_checked_rem(x: Int, other: Int) -> Int? {
+    if other == 0 || (other == -1 && x == Int.MIN) { None } else if other == -1 { Some(0) } else { Some(x % other) }
+}
+
 fn __int_m_wrapping_add(x: Int, other: Int) -> Int {
     __wrapping_add(x, other)
 }
@@ -4169,14 +4264,6 @@ fn __int_m_wrapping_rem(x: Int, other: Int) -> Int {
     if other == -1 { 0 } else { x % other }
 }
 
-fn __int_m_wrapping_shl(x: Int, n: Int) -> Int {
-    __wrapping_shl(x, n)
-}
-
-fn __int_m_wrapping_shr(x: Int, n: Int) -> Int {
-    x >> (n % 64)
-}
-
 fn __int_m_wrapping_neg(x: Int) -> Int {
     __wrapping_sub(0, x)
 }
@@ -4195,18 +4282,6 @@ fn __int_m_checked_mul(x: Int, other: Int) -> Int? {
 
 fn __int_m_checked_div(x: Int, other: Int) -> Int? {
     if other == 0 || (x == Int.MIN && other == -1) { None } else { Some(x / other) }
-}
-
-fn __int_m_checked_rem(x: Int, other: Int) -> Int? {
-    if other == 0 || other == -1 { if other == 0 { None } else { Some(0) } } else { Some(x % other) }
-}
-
-fn __int_m_checked_shl(x: Int, n: Int) -> Int? {
-    if n < 0 || n >= 64 { None } else { Some(__wrapping_shl(x, n)) }
-}
-
-fn __int_m_checked_shr(x: Int, n: Int) -> Int? {
-    if n < 0 || n >= 64 { None } else { Some(x >> n) }
 }
 
 fn __int_m_checked_neg(x: Int) -> Int? {
@@ -4231,14 +4306,6 @@ fn __int_m_saturating_div(x: Int, other: Int) -> Int {
 
 fn __int_m_saturating_rem(x: Int, other: Int) -> Int {
     if other == -1 { 0 } else { x % other }
-}
-
-fn __int_m_saturating_shl(x: Int, n: Int) -> Int {
-    if n >= 64 { 0 } else { __wrapping_shl(x, n) }
-}
-
-fn __int_m_saturating_shr(x: Int, n: Int) -> Int {
-    if n >= 64 { if x < 0 { -1 } else { 0 } } else { x >> n }
 }
 
 fn __int_m_saturating_neg(x: Int) -> Int {
