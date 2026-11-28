@@ -1154,6 +1154,18 @@ pub struct FnSig {
 }
 
 impl FnSig {
+    /// A callback can escape inside a result that mentions its function-bounded type.
+    pub fn returns_fn_param(&self) -> bool {
+        let mut found = false;
+        self.ret.walk(&mut |ty| {
+            found |=
+                self.generics.params.iter().any(|g| {
+                    &g.ty == ty && g.bounds.iter().any(|bound| matches!(bound, Bound::Fn(_)))
+                });
+        });
+        found
+    }
+
     /// The parameters that accept any effects: `uses *` function types and
     /// type parameters with function bounds.
     pub fn star_params(&self) -> Vec<usize> {

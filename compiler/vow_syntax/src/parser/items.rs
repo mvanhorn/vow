@@ -304,6 +304,10 @@ pub(crate) fn effects(p: &mut Parser) {
         if !(p.at(COMMA) && matches!(p.nth(1), STAR | IDENT)) {
             break;
         }
+        // In a callback type the comma may introduce the next named parameter.
+        if p.nth_at(1, IDENT) && matches!(p.nth(2), COLON | AT) {
+            break;
+        }
         p.bump();
     }
     p.finish();

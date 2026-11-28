@@ -52,11 +52,100 @@ pub struct Callee {
     pub inst: crate::record::Inst,
 }
 
+impl Callee {
+    fn add_receiver_argument(&mut self, ty: Ty, inout: bool) {
+        self.params.insert(0, ("self".into(), ty.clone(), inout));
+        for index in self.star.iter_mut().chain(&mut self.bound_star) {
+            *index += 1;
+        }
+        if let Some((_, declared)) = &mut self.decl {
+            declared.insert(0, ty);
+        }
+    }
+}
+
 /// How a capture of a `uses *` parameter is described (8.4).
 const STAR_PARAM: &str = "a `uses *` parameter";
 /// Why a function value whose closure the checker cannot see is not
 /// sendable (3.8).
 pub const UNKNOWN_FN: &str = "a function value whose captures are not known here";
+
+/// A concrete body can establish consumption even when its signature
+/// admits higher-order arguments. Count only direct calls outside closures.
+#[salsa::tracked]
+fn only_invokes_parameter(db: &dyn vow_db::Db, id: ItemId, index: usize) -> bool {
+    let sig = &fn_sig(db, id).sig;
+    let param = &sig.params[index];
+    if !sig.has_body
+        || param.pattern
+        || param.inout
+        || sig
+            .owner
+            .is_some_and(|owner| info(db, owner).is_none_or(|i| i.kind != ItemKind::Impl))
+    {
+        return false;
+    }
+    fn used_only_in_calls(node: &SyntaxNode, name: &str, called: &mut bool) -> bool {
+        let mentions = |t: vow_syntax::SyntaxToken| t.kind() == IDENT && t.text() == name;
+        if node.kind() == CLOSURE_EXPR {
+            return !node.tokens().any(mentions);
+        }
+        if node.child_tokens().any(mentions) {
+            return false;
+        }
+        let mut children = node.children();
+        if node.kind() == CALL_EXPR {
+            if let Some(target) = children.next() {
+                let target = unparenthesized(target);
+                if target.kind() == PATH_EXPR
+                    && target.first_token().is_some_and(|t| t.text() == name)
+                {
+                    *called = true;
+                } else if !used_only_in_calls(&target, name, called) {
+                    return false;
+                }
+            }
+        }
+        children.all(|c| used_only_in_calls(&c, name, called))
+    }
+    crate::lower::syntax(db, id)
+        .and_then(|n| n.child(BLOCK))
+        .is_some_and(|body| {
+            let mut called = false;
+            used_only_in_calls(&body, &param.name, &mut called) && called
+        })
+}
+
+fn unparenthesized(mut expr: SyntaxNode) -> SyntaxNode {
+    while expr.kind() == PAREN_EXPR {
+        let Some(inner) = exprs(&expr).next() else {
+            break;
+        };
+        expr = inner;
+    }
+    expr
+}
+
+/// Values a callback can return, excluding returns owned by nested closures.
+fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
+    fn returns(n: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+        if n.kind() == CLOSURE_EXPR {
+            return;
+        }
+        if n.kind() == RETURN_EXPR {
+            out.extend(exprs(n));
+        }
+        for child in n.children() {
+            returns(&child, out);
+        }
+    }
+    let mut values = Vec::new();
+    if let Some(body) = exprs(arg).last() {
+        returns(&body, &mut values);
+        values.push(body);
+    }
+    values
+}
 
 impl Infer<'_> {
     /// Instantiates the signature of `id`. `m` gives the owner's arguments
@@ -322,6 +411,42 @@ impl Infer<'_> {
             }
             FIELD_EXPR => {
                 let name = target.child_tokens().filter(|t| t.kind() == IDENT).last();
+                // Qualified calls with explicit type arguments arrive as a
+                // CALL_EXPR around an INDEX_EXPR. Resolve their receiver the
+                // same way as the corresponding METHOD_CALL_EXPR.
+                if explicit.is_some() {
+                    if let (Some(base), Some(nm)) = (target.children().next(), &name) {
+                        match self.qualifier(&base, None) {
+                            Some(Res::Type(t)) => {
+                                return self.assoc_call(
+                                    t,
+                                    nm.text(),
+                                    (base.trimmed_span(), nm.span()),
+                                    args.as_ref(),
+                                    span,
+                                    want,
+                                    explicit,
+                                )
+                            }
+                            Some(Res::Item(id, ItemKind::Interface)) => {
+                                return self.iface_call(
+                                    id,
+                                    nm.text(),
+                                    nm.span(),
+                                    args.as_ref(),
+                                    span,
+                                    want,
+                                    explicit,
+                                )
+                            }
+                            Some(Res::Error) => {
+                                self.skip_args(args.as_ref());
+                                return Ty::Error;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 match (self.qualifier(&target, want), name) {
                     (Some(r), Some(nm)) => Some((r, nm.text().to_string(), nm.span())),
                     _ => None,
@@ -707,6 +832,43 @@ impl Infer<'_> {
                 }
                 t
             };
+            if let (Ty::Fn(callback), Some(id)) = (self.resolve(&at), c.item) {
+                let sig = &fn_sig(self.db, id).sig;
+                let offset = c.params.len().saturating_sub(sig.params.len());
+                if let Some(index) = i.checked_sub(offset).filter(|j| *j < sig.params.len()) {
+                    let declared = &sig.params[index].ty;
+                    // Opaque results of interface calls can carry the callback.
+                    // For those calls expr() records plain data only after the
+                    // instantiated result and the where equalities are resolved.
+                    if sig.generics.eqs.is_empty()
+                        && !sig.returns_fn_param()
+                        && self.data_result_type(&sig.ret, true, &mut Vec::new())
+                        && ((self.is_std_item(id)
+                            && is_star
+                            && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
+                            || self.parametric_callback(sig, index)
+                            || *only_invokes_parameter(self.db, id, index))
+                    {
+                        let closure = self.callback_literal(&e);
+                        let path = unparenthesized(e.clone());
+                        let forwarded = path.kind() == PATH_EXPR
+                            && self.find_local(path.text().trim()).is_some_and(|at| {
+                                let local = self.local(at);
+                                local.star && local.captured_star.is_none() && !local.captures_scope
+                            });
+                        if closure.is_some()
+                            || forwarded
+                            || self.data_result_type(&callback.ret, false, &mut Vec::new())
+                        {
+                            let sp = a.span();
+                            self.callback_result_args.insert(
+                                (sp.start, sp.end),
+                                closure.as_ref().map(callback_results).unwrap_or_default(),
+                            );
+                        }
+                    }
+                }
+            }
             self.star_ok = false;
             if let Some((owner, decl)) = &c.decl {
                 if let Some(d) = decl.get(i) {
@@ -861,6 +1023,15 @@ impl Infer<'_> {
             c.discardable || c.self_inout == Some(true) || c.params.iter().any(|p| p.2);
         self.last_call_effects = need;
         let ret = self.normalize(&c.ret);
+        if c.item.is_some_and(|id| {
+            self.is_std_item(id)
+                && info(self.db, id).is_some_and(|item| item.name == "spawn")
+                && fn_sig(self.db, id).sig.owner.is_some_and(|owner| {
+                    matches!(&impl_def(self.db, owner).self_ty, Ty::Named(ty, _) if Some(*ty) == self.b.scope)
+                })
+        }) {
+            self.check_spawn(arg_nodes.get(usize::from(c.inst.self_arg)), &ret);
+        }
         // A channel's element type crosses tasks (13.4).
         if c.item.is_some_and(|i| {
             self.is_std_item(i) && info(self.db, i).is_some_and(|x| x.name == "channel")
@@ -889,13 +1060,17 @@ impl Infer<'_> {
                 });
                 // A closure the body returns that captures the scope.
                 if !leaks {
-                    let body = arg_nodes.first().and_then(|a| exprs(a).next());
-                    if let Some(b) = body.filter(|b| b.kind() == CLOSURE_EXPR) {
+                    let body = arg_nodes
+                        .first()
+                        .and_then(|a| exprs(a).next())
+                        .and_then(|e| self.callback_literal(&e));
+                    if let Some(b) = body {
                         let tail = b
                             .children()
                             .filter(|c| crate::infer::is_expr(c.kind()))
                             .last();
-                        leaks = tail.is_some_and(|t| self.captures_scope(&t));
+                        leaks =
+                            tail.is_some_and(|t| self.captures_scope(&t) || self.returns_scope(&t));
                     }
                 }
                 if leaks {
@@ -1020,7 +1195,7 @@ impl Infer<'_> {
                     explicit,
                 )
             }
-            Some(Res::Variant(..)) | Some(Res::Error) => {
+            Some(Res::Error) => {
                 self.skip_args(args.as_ref());
                 return Ty::Error;
             }
@@ -1127,9 +1302,6 @@ impl Infer<'_> {
                 let saved = self.method_name.replace((name.clone(), nspan, arg));
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 self.method_name = saved;
-                if name == "spawn" && self.is_std_item(m.item) {
-                    self.check_spawn(args.as_ref(), &t);
-                }
                 t
             }
             None => {
@@ -1264,7 +1436,7 @@ impl Infer<'_> {
             self_ty: self_ty.clone(),
         };
         let mut c = self.callee_of(item, Some(&m), explicit);
-        c.params.insert(0, ("self".into(), self_ty.clone(), inout));
+        c.add_receiver_argument(self_ty.clone(), inout);
         c.self_inout = None;
         c.name = format!("{iname}.{name}");
         let t = self.call(c, args, span, None, want);
@@ -1286,11 +1458,11 @@ impl Infer<'_> {
 
     /// `s.spawn(f)`: `f` and everything it captures must be sendable, and
     /// so must the task's result (13.2, 13.3, 13.8).
-    fn check_spawn(&mut self, args: Option<&SyntaxNode>, task: &Ty) {
-        let Some(a) = args.and_then(|a| a.children_of(ARG).next()) else {
+    fn check_spawn(&mut self, arg: Option<&SyntaxNode>, task: &Ty) {
+        let Some(a) = arg else {
             return;
         };
-        let Some(e) = exprs(&a).next() else { return };
+        let Some(e) = exprs(a).next() else { return };
         let bad = self.fn_value_unsendable(&e);
         if let Some((name, ts)) = bad {
             if ts.ends_with(STAR_PARAM) {
@@ -1354,32 +1526,18 @@ impl Infer<'_> {
 
     /// E0407: a returned closure that captures a `uses *` parameter would
     /// outlive the call (8.4).
+    pub(super) fn star_capture(&self, e: &SyntaxNode) -> Option<String> {
+        self.escaping_capture(e, STAR_PARAM)
+    }
+
     pub fn star_escape(&mut self, e: &SyntaxNode) {
         // A closure over a `uses *` parameter that is also `Send` is not
         // unsendable, but it still cannot be returned (8.4).
-        let mut tail = Some(e.clone());
-        while let Some(t) = tail.clone() {
-            match t.kind() {
-                PAREN_EXPR => tail = exprs(&t).next(),
-                BLOCK => tail = crate::stmt::block_tail(&t),
-                _ => break,
-            }
-        }
-        let star = tail.filter(|t| t.kind() == CLOSURE_EXPR).and_then(|t| {
-            let sp = t.trimmed_span();
-            self.closure_star.get(&(sp.start, sp.end)).cloned()
-        });
-        let bad = self
-            .value_unsendable(e)
-            .filter(|(_, why)| why.ends_with(STAR_PARAM))
-            .or(star.map(|name| (name, STAR_PARAM.to_string())));
-        if let Some((name, why)) = bad {
-            if why.ends_with(STAR_PARAM) {
-                let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {why}, which cannot outlive the call"))
-                    .label("escapes the call")
-                    .note("a `uses *` parameter may only be called or passed on during the call (8.4); give the parameter a function type with explicit effects to return a closure over it");
-                self.err(d);
-            }
+        if let Some(name) = self.star_capture(e) {
+            let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {STAR_PARAM}, which cannot outlive the call"))
+                .label("escapes the call")
+                .note("a `uses *` parameter may only be called or passed on during the call (8.4); give the parameter a function type with explicit effects to return a closure over it");
+            self.err(d);
         }
     }
 
@@ -1408,6 +1566,25 @@ impl Infer<'_> {
     }
 
     fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
+        let span = e.span();
+        if let Some(results) = (e.kind() == ARG)
+            .then(|| self.callback_result_args.get(&(span.start, span.end)))
+            .flatten()
+        {
+            return results
+                .iter()
+                .find_map(|r| self.value_unsendable_in(r, false));
+        }
+        if self.plain_call_results.contains(&(span.start, span.end))
+            || self.diverging_values.contains(&(span.start, span.end))
+        {
+            return None;
+        }
+        if e.kind() == PATH_EXPR {
+            if let Some(capture) = self.local_captures.get(&(span.start, span.end)) {
+                return capture.clone();
+            }
+        }
         let unknown = || {
             strict.then(|| {
                 let text: String = e.text().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1480,9 +1657,15 @@ impl Infer<'_> {
                         .last()
                         .and_then(|x| self.value_unsendable_in(&x, strict))
                 }),
+            SELECT_EXPR => e.children_of(SELECT_ARM).find_map(|arm| {
+                exprs(&arm)
+                    .last()
+                    .and_then(|body| self.value_unsendable_in(&body, strict))
+            }),
             // An aggregate carries whatever its elements capture: a tuple,
             // list or struct literal, or a call's arguments such as `Some(f)`.
-            TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST => e
+            TUPLE_EXPR | LIST_EXPR | MAP_EXPR | MAP_ENTRY | STRUCT_LIT | STRUCT_BASE
+            | STRUCT_LIT_FIELD | ARG_LIST | ARG => e
                 .children()
                 .find_map(|c| self.value_unsendable_in(&c, false))
                 .or_else(unknown),
@@ -1502,8 +1685,213 @@ impl Infer<'_> {
             return false;
         };
         let scope = format!("a `{}`", self.show(&Ty::named(sc, vec![])));
-        self.value_unsendable(e)
-            .is_some_and(|(_, why)| why == scope || why.ends_with(&format!(", {scope}")))
+        self.escaping_capture(e, &scope).is_some()
+    }
+
+    /// With unconstrained type parameters, a callee cannot turn its callback
+    /// into an arbitrary result type. Check the receiver and every other
+    /// input for higher-order operations that could perform that conversion.
+    fn parametric_callback(&self, sig: &crate::lower::FnSig, index: usize) -> bool {
+        let unconstrained = |g: &crate::lower::Generics| {
+            g.preds.is_empty() && g.eqs.is_empty() && g.params.iter().all(|p| p.bounds.is_empty())
+        };
+        let data = |ty: &Ty| self.data_result_type(ty, true, &mut Vec::new());
+        let callback = &sig.params[index].ty;
+        let safe_bounds = sig.generics.params.iter().all(|param| {
+            param.bounds.iter().all(|bound| match bound {
+                Bound::Fn(f) if &param.ty == callback => f.params.iter().all(|p| data(&p.ty)),
+                _ => false,
+            })
+        });
+        if !sig.has_body
+            || !sig.generics.eqs.is_empty()
+            || !sig.generics.preds.is_empty()
+            || !safe_bounds
+        {
+            return false;
+        }
+        if let Some(owner) = sig.owner {
+            if info(self.db, owner).is_none_or(|i| i.kind != ItemKind::Impl) {
+                return false;
+            }
+            let imp = impl_def(self.db, owner);
+            if imp.iface.is_some() || !unconstrained(&imp.generics) || !data(&imp.self_ty) {
+                return false;
+            }
+        }
+        sig.params.iter().enumerate().all(|(j, p)| {
+            if j == index {
+                matches!(&p.ty,Ty::Fn(f) if f.params.iter().all(|a|data(&a.ty)))
+                    || sig
+                        .generics
+                        .params
+                        .iter()
+                        .any(|g| g.ty == p.ty && !g.bounds.is_empty())
+            } else {
+                data(&p.ty)
+            }
+        })
+    }
+
+    pub(super) fn callback_literal(&self, e: &SyntaxNode) -> Option<SyntaxNode> {
+        let e = unparenthesized(e.clone());
+        match e.kind() {
+            CLOSURE_EXPR => Some(e),
+            PATH_EXPR => {
+                let span = e.span();
+                let key = self.use_decl.get(&(span.start, span.end))?;
+                self.callback_aliases.get(key).cloned()
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn data_result_type(
+        &self,
+        t: &Ty,
+        rigid_params: bool,
+        visiting: &mut Vec<(ItemId, Ty)>,
+    ) -> bool {
+        match self.shallow(t) {
+            Ty::Param(..) | Ty::Assoc(..) => rigid_params,
+            Ty::Var(v) => matches!(
+                self.kinds[v as usize],
+                crate::infer::VarKind::Int | crate::infer::VarKind::Float
+            ),
+            Ty::Tuple(items) => items
+                .iter()
+                .all(|t| self.data_result_type(t, rigid_params, visiting)),
+            Ty::Named(id, args) => {
+                if self.b.int_kind(id).is_some()
+                    || self.b.is_float(id)
+                    || [self.b.bool_, self.b.str_, self.b.never].contains(&Some(id))
+                {
+                    return true;
+                }
+                if [
+                    self.b.list,
+                    self.b.map,
+                    self.b.set,
+                    self.b.option,
+                    self.b.result,
+                ]
+                .contains(&Some(id))
+                {
+                    return args
+                        .iter()
+                        .all(|t| self.data_result_type(t, rigid_params, visiting));
+                }
+                if self.is_std_item(id) {
+                    let module = id
+                        .file(self.db)
+                        .path(self.db)
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("");
+                    let name = info(self.db, id).map(|i| i.name).unwrap_or_default();
+                    if module == "time.vow" && name == "Duration" {
+                        return true;
+                    }
+                    if module == "task.vow"
+                        && matches!(name.as_str(), "Task" | "Sender" | "Receiver")
+                    {
+                        return args
+                            .iter()
+                            .all(|a| self.data_result_type(a, rigid_params, visiting));
+                    }
+                }
+                if let Some((_, previous)) = visiting.iter().find(|(seen, _)| *seen == id) {
+                    return *previous == Ty::Named(id, args);
+                }
+                if Some(id) == self.b.scope
+                    || !info(self.db, id)
+                        .is_some_and(|x| matches!(x.kind, ItemKind::Struct | ItemKind::Enum))
+                {
+                    return false;
+                }
+                let def = adt_def(self.db, id);
+                // Opaque builtins may carry runtime state absent from the declaration.
+                if def.fields.is_empty() && def.variants.is_empty() {
+                    return crate::lower::syntax(self.db, id)
+                        .is_some_and(|n| n.child(FIELD_LIST).is_some());
+                }
+                visiting.push((id, Ty::Named(id, args.clone())));
+                let plain = def
+                    .fields
+                    .iter()
+                    .map(|field| &field.ty)
+                    .chain(def.variants.iter().flat_map(|v| &v.fields))
+                    .all(|field| {
+                        let field = field.subst(&|owner, index| {
+                            (owner == id)
+                                .then(|| args.get(index as usize).cloned())
+                                .flatten()
+                        });
+                        self.data_result_type(&field, rigid_params, visiting)
+                    });
+                visiting.pop();
+                plain
+            }
+            _ => false,
+        }
+    }
+
+    fn escaping_capture(&self, e: &SyntaxNode, reason: &str) -> Option<String> {
+        for leaf in crate::stmt::value_leaves(e) {
+            let sp = leaf.span();
+            let key = (sp.start, sp.end);
+            if self.plain_call_results.contains(&key) || self.diverging_values.contains(&key) {
+                continue;
+            }
+            if let Some(results) = (leaf.kind() == ARG)
+                .then(|| self.callback_result_args.get(&key))
+                .flatten()
+            {
+                if let Some(name) = results
+                    .iter()
+                    .find_map(|r| self.escaping_capture(r, reason))
+                {
+                    return Some(name);
+                }
+                continue;
+            }
+            if reason != STAR_PARAM && self.scope_values.contains(&key) {
+                return Some(reason.to_owned());
+            }
+            if reason == STAR_PARAM {
+                if let Some(name) = self.value_star.get(&key) {
+                    return Some(name.clone());
+                }
+            }
+            let found = match leaf.kind() {
+                TUPLE_EXPR | LIST_EXPR | MAP_EXPR | MAP_ENTRY | STRUCT_LIT | STRUCT_BASE
+                | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
+                    .children()
+                    .find_map(|c| self.escaping_capture(&c, reason)),
+                METHOD_CALL_EXPR => leaf
+                    .children()
+                    .find_map(|c| self.escaping_capture(&c, reason)),
+                CALL_EXPR => leaf
+                    .children_of(ARG_LIST)
+                    .find_map(|c| self.escaping_capture(&c, reason)),
+                _ => self
+                    .value_unsendable(&leaf)
+                    .filter(|(_, why)| why.ends_with(reason))
+                    .map(|(name, _)| name),
+            };
+            if found.is_some() {
+                return found;
+            }
+        }
+        None
+    }
+
+    fn returns_scope(&self, e: &SyntaxNode) -> bool {
+        match e.kind() {
+            CLOSURE_EXPR => false,
+            RETURN_EXPR => exprs(e).any(|v| self.captures_scope(&v) || self.returns_scope(&v)),
+            _ => e.children().any(|c| self.returns_scope(&c)),
+        }
     }
 
     /// Whether a value of type `t` cannot cross tasks (3.8).
@@ -1701,6 +2089,7 @@ impl Infer<'_> {
         }
         match self.env().method(&r, name) {
             Some(m) => {
+                let has_explicit_args = explicit.is_some();
                 let c = self.callee_of(m.item, Some(&m), explicit);
                 let mut c = c;
                 if fn_sig(self.db, m.item).sig.self_param.is_some() {
@@ -1708,7 +2097,7 @@ impl Infer<'_> {
                     if given == c.params.len() {
                         // `Counter.get()`: the arguments fit the method
                         // without a receiver.
-                        self.no_receiver(&r, name, tspan, span);
+                        self.no_receiver(&r, name, tspan, span, has_explicit_args);
                         self.skip_args(args);
                         return self.normalize(&c.ret);
                     }
@@ -1717,7 +2106,7 @@ impl Infer<'_> {
                     // An `inout self` receiver is an `inout` argument here
                     // (3.4).
                     let inout = fn_sig(self.db, m.item).sig.self_param == Some(true);
-                    c.params.insert(0, ("self".into(), r.clone(), inout));
+                    c.add_receiver_argument(r.clone(), inout);
                     c.inst.self_arg = true;
                 }
                 c.name = format!("{}.{name}", self.show(&r));
@@ -1732,7 +2121,14 @@ impl Infer<'_> {
     }
 
     /// E0230: a method called on its type with no value to work on.
-    fn no_receiver(&mut self, r: &Ty, name: &str, tspan: Span, span: Span) {
+    fn no_receiver(
+        &mut self,
+        r: &Ty,
+        name: &str,
+        tspan: Span,
+        span: Span,
+        has_explicit_args: bool,
+    ) {
         let tn = self.show(r);
         let mut d = Diagnostic::error("E0230", self.loc(span), format!("`{name}` is a method of `{tn}`, so it needs a value: `value.{name}(...)`"))
             .label("no receiver")
@@ -1752,6 +2148,13 @@ impl Infer<'_> {
             }
         }
         match candidates.as_slice() {
+            [one] if has_explicit_args => {
+                // Replacing the qualifier would turn this into a value method
+                // with explicit type arguments, which cannot be resolved.
+                d = d.note(format!(
+                    "pass `{one}` as the first argument to the qualified call"
+                ));
+            }
             [one] => {
                 // The fix reads the variable, so it is not unused.
                 if let Some(at) = self.find_local(one) {
@@ -1936,7 +2339,7 @@ impl Infer<'_> {
                     }
                 };
             }
-            Some(Res::Variant(..)) | Some(Res::Error) => return Ty::Error,
+            Some(Res::Error) => return Ty::Error,
             _ => {}
         }
         let bt = self.expr(&base, None);
@@ -2353,7 +2756,13 @@ impl Infer<'_> {
                     return bt;
                 }
                 self.check(l, &bt);
+                let lhs_diverges = self.diverged;
+                let before = self.assigned_in_branch.len();
+                self.branch_depth += 1;
                 self.check(r, &bt);
+                self.branch_depth -= 1;
+                self.assigned_in_branch.truncate(before);
+                self.diverged = lhs_diverges;
                 bt
             }
             EQ2 | NEQ | LT | LTEQ | GT | GTEQ => {
@@ -2399,7 +2808,10 @@ impl Infer<'_> {
                     self.err(d);
                     return Ty::Error;
                 }
-                if !self.check_operator(span, &lt, op.kind(), op.text()) {
+                let operand_ty = if self.is_never(&lt) { &rt } else { &lt };
+                if !self.is_never(operand_ty)
+                    && !self.check_operator(span, operand_ty, op.kind(), op.text())
+                {
                     return Ty::Error;
                 }
                 lt
@@ -2704,17 +3116,28 @@ impl Infer<'_> {
             })
             .map(|(n, _)| n.clone())
             .collect();
+        if cx.captures.iter().any(|(name, t)| {
+            self.find_local(name)
+                .is_some_and(|at| self.local(at).captures_scope)
+                || matches!(self.shallow(t), Ty::Named(id, _) if Some(id) == self.b.scope)
+        }) {
+            let sp = n.span();
+            self.scope_values.insert((sp.start, sp.end));
+        }
         if let Some(bad) = self.unsendable_capture(&cx.captures) {
             let sp = n.trimmed_span();
             self.closure_unsendable.insert((sp.start, sp.end), bad);
         }
-        if let Some((name, _)) = cx
-            .captures
-            .iter()
-            .find(|(name, _)| self.find_local(name).is_some_and(|at| self.local(at).star))
-        {
-            let sp = n.trimmed_span();
-            self.closure_star.insert((sp.start, sp.end), name.clone());
+        if let Some(name) = cx.captures.iter().find_map(|(name, _)| {
+            let local = self.local(self.find_local(name)?);
+            if local.star {
+                Some(name.clone())
+            } else {
+                local.captured_star.clone()
+            }
+        }) {
+            let sp = n.span();
+            self.value_star.insert((sp.start, sp.end), name);
         }
         let f = FnTy {
             params: ptys,

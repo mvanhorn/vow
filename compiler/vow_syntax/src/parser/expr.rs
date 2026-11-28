@@ -62,11 +62,6 @@ fn block_inner(p: &mut Parser) {
 fn statement(p: &mut Parser) {
     match p.current() {
         LET_KW | VAR_KW => let_stmt(p),
-        IDENT if p.nth_at(1, COLON) && matches!(p.nth(2), FOR_KW | WHILE_KW | LOOP_KW) => {
-            p.start(EXPR_STMT);
-            loop_expr(p, true);
-            p.finish();
-        }
         FN_KW if p.nth_at(1, IDENT) => nested_item(p),
         k if is_item_keyword(k) => nested_item(p),
         IDENT if FN_HABITS.contains(&p.current_text()) && p.nth_at(1, IDENT) => nested_item(p),
@@ -201,7 +196,9 @@ pub(crate) fn let_stmt(p: &mut Parser) {
 }
 
 pub(crate) fn expr(p: &mut Parser) {
+    let key = std::mem::take(&mut p.map_key);
     expr_bp(p, 0);
+    p.map_key = key;
 }
 
 /// Binding power of a binary operator, higher binding tighter (spec 4.3).
@@ -853,6 +850,13 @@ fn primary(p: &mut Parser) -> Option<SyntaxKind> {
             string(p);
             STRING
         }
+        IDENT
+            if !p.map_key
+                && p.nth_at(1, COLON)
+                && matches!(p.nth(2), FOR_KW | WHILE_KW | LOOP_KW) =>
+        {
+            loop_expr(p, true)
+        }
         IDENT => return ident_expr(p),
         SELF_KW => {
             p.start(SELF_EXPR);
@@ -919,14 +923,7 @@ fn primary(p: &mut Parser) -> Option<SyntaxKind> {
             match_expr(p);
             MATCH_EXPR
         }
-        WHILE_KW | FOR_KW | LOOP_KW => {
-            loop_expr(p, false);
-            match k {
-                WHILE_KW => WHILE_EXPR,
-                FOR_KW => FOR_EXPR,
-                _ => LOOP_EXPR,
-            }
-        }
+        WHILE_KW | FOR_KW | LOOP_KW => loop_expr(p, false),
         RETURN_KW => {
             p.start(RETURN_EXPR);
             p.bump();
@@ -1174,7 +1171,11 @@ fn map_literal(p: &mut Parser) {
             break;
         }
         p.start(MAP_ENTRY);
-        expr(p);
+        // At this level the colon after a name separates the key and value.
+        // Nested expressions (for example a parenthesized key) can use labels.
+        let outer_key = std::mem::replace(&mut p.map_key, true);
+        expr_bp(p, 0);
+        p.map_key = outer_key;
         match p.current() {
             COLON => p.bump(),
             FAT_ARROW | EQ => {
@@ -1475,7 +1476,7 @@ fn match_arm(p: &mut Parser) -> bool {
 }
 
 /// `while`, `for` and `loop`, with an optional label.
-fn loop_expr(p: &mut Parser, labeled: bool) {
+fn loop_expr(p: &mut Parser, labeled: bool) -> SyntaxKind {
     let kind = match p.nth(if labeled { 2 } else { 0 }) {
         WHILE_KW => WHILE_EXPR,
         FOR_KW => FOR_EXPR,
@@ -1512,6 +1513,7 @@ fn loop_expr(p: &mut Parser, labeled: bool) {
         p.expected("`{` and the loop body");
     }
     p.finish();
+    kind
 }
 
 fn select_expr(p: &mut Parser) {

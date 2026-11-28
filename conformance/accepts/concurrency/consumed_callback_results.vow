@@ -1,0 +1,74 @@
+// spec: 8.4, 13.2
+// mode: check
+import task
+struct Pair { a: Int, b: Int }
+
+fn nested() uses task {
+    task.scope(fn(s) {
+        task.scope(fn(_inner) { let _ = s.spawn(fn() => 42).join() })
+    })
+}
+fn mapped(xs: [Int], f: fn(Int) -> Int uses *) -> [Pair] {
+    let ys = xs.map(fn(x) => Pair { a: f(x), b: x })
+    ys
+}
+fn sorted(xs: [Int], f: fn(Int) -> Int uses *) -> [Int] {
+    xs.sorted_by_key(fn(x) => f(x))
+}
+fn main() {}
+fn generic_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
+    xs.map(fn(x) => f(x))
+}
+fn nested_result[T: Send](x: T) -> T uses task {
+    task.scope(fn(s) { task.scope(fn(_inner) { s.spawn(fn() => x).join() }) })
+}
+fn ufcs[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
+    List.map(xs, (fn(x) => f(x)))
+}
+fn run_unit[T](x: T, f: fn() uses *) -> T { f(); x }
+fn aliased[T](x: T, g: fn() uses *) -> T {
+    let h = fn() { g() }
+    run_unit(x, h)
+}
+fn iter_fold[I, A](it: I, init: A, f: fn(A, I.Item) -> A uses *) -> A where I: Iterator {
+    it.fold(init, fn(acc, x) => f(acc, x))
+}
+fn call_task[T](f: fn() -> T uses task) -> T uses task { f() }
+fn consumed_task[T: Send](x: T) -> T uses task {
+    task.scope(fn(s) { call_task(fn() -> T uses task { s.spawn(fn() => x).join() }) })
+}
+fn call_pure[T](f: fn() -> T) -> T { f() }
+fn consumed_pure[T, G: fn() -> T + Send](g: G) -> T {
+    call_pure(fn() => g())
+}
+fn aliased_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
+    let h = fn(x: T) => f(x)
+    xs.map(h)
+}
+fn sorted_alias[T](xs: [T], f: fn(T) -> Int uses *) -> [T] {
+    let h = fn(x: T) => f(x)
+    xs.sorted_by_key(h)
+}
+fn find_item[I](it: I, f: fn(I.Item) -> Bool uses *) -> I.Item? where I: Iterator {
+    it.find(fn(x) => f(x))
+}
+fn safe_sibling(g: fn() -> Int uses *) -> Int {
+    let pair = ((fn() => g(), 1), 2)
+    let ((_, x), _) = pair
+    x
+}
+fn direct_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] { List.map(xs, (f)) }
+fn direct_fold[I, A](it: I, init: A, f: fn(A, I.Item) -> A uses *) -> A where I: Iterator {
+    it.fold(init, f)
+}
+fn function_results(xs: [Int], f: fn(Int) -> (fn() -> Int) uses *) -> [fn() -> Int] {
+    xs.map(f)
+}
+fn both[T, U, A: fn() -> T, B: fn() -> U](a: A, b: B) -> (T, U) { (a(), b()) }
+fn use_both[T, U](f: fn() -> T uses *, g: fn() -> U uses *) -> (T, U) {
+    both(f, fn() => g())
+}
+interface Mapper { fn apply[R](self, f: fn() -> R uses *) -> R }
+struct Runner {}
+impl Mapper for Runner { fn apply[R](self, f: fn() -> R uses *) -> R { f() } }
+fn concrete[T](r: Runner, f: fn() -> T uses *) -> T { r.apply(fn() => f()) }

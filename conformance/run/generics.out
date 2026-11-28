@@ -10,3 +10,5 @@ None
 one 1
 Pair { first: "one", second: 1 }
 4
+0 empty
+7

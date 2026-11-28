@@ -1,0 +1,14 @@
+// spec: 13.5, 3.2
+// mode: check
+import task
+
+fn run() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    var x: Int
+    select {
+        send(tx, 1) => { x = 2 },
+        default => return 7,
+    }
+    x
+}
+fn main() uses task, io { print(run()) }

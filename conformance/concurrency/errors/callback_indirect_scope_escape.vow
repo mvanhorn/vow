@@ -1,0 +1,8 @@
+// spec: 13.2
+import task
+fn smuggle[R, F: fn(fn() -> Int uses task) -> R](make: F, f: fn() -> Int uses task) -> R { make(f) }
+fn main() uses task {
+    let _ = task.scope(fn(s) { // error: E0903 @13-7:7
+        smuggle(fn(cb) => cb, fn() -> Int uses task { s.spawn(fn() => 1).join() })
+    })
+}

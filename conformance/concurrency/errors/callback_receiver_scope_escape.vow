@@ -1,0 +1,12 @@
+// spec: 13.2
+import task
+struct Stasher[R] { stash: fn(fn() -> Int uses task) -> R }
+impl[R] Stasher[R] {
+    fn run(self, f: fn() -> Int uses task) -> R { let h = self.stash; h(f) }
+}
+fn main() uses task {
+    let st = Stasher { stash: fn(cb: fn() -> Int uses task) => cb }
+    let _ = task.scope(fn(s) { // error: E0903 @13-11:7
+        st.run(fn() -> Int uses task { s.spawn(fn() => 1).join() })
+    })
+}

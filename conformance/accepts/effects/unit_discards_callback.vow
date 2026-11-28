@@ -1,0 +1,15 @@
+// spec: 4.1, 4.11, 8.4
+// mode: check
+fn touch[T](x: T) -> T uses io { print("called"); x }
+fn direct(g: fn() -> Int uses *) uses io { touch(fn() => g()) }
+fn via_loop(g: fn() -> Int uses *) uses io {
+    loop { break touch(fn() => g()) }
+}
+fn main() {}
+fn mixed_breaks(b: Bool, g: fn() -> Int uses *) uses io {
+    loop {
+        if b { break panic("closed") }
+        if b { break if b { touch(fn() => g()) } else { touch(fn() => g()) } }
+        break touch(fn() => g())
+    }
+}

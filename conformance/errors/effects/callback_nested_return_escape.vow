@@ -1,0 +1,7 @@
+// spec: 8.4
+fn leak(g: fn() -> Int uses *) -> [fn() -> Int] {
+    [1].map(fn(_) { // error: E0407 @5-5:7
+        return if true { return fn() => g() } else { fn() => 0 }
+    })
+}
+fn main() {}

@@ -5,6 +5,7 @@
 // by a closure that is only called during the call, and a function
 // argument bounded by `Send` spawned in a task.
 import task
+import proc
 
 fn twice(f: fn() -> Int uses *) -> Int {
     let g = fn() => f() + f()
@@ -19,6 +20,21 @@ fn run[F: fn() -> Int + Send](f: F) -> Int uses task {
     task.scope(fn(s) {
         s.spawn(fn() => f()).join()
     })
+}
+
+fn joined[T: Send, F: fn() -> T + Send](f: F) -> T uses task {
+    task.scope(fn(s) { s.spawn(fn() => f()).join() })
+}
+
+fn qualified[T: Send, F: fn() -> T + Send](f: F) -> T uses task {
+    task.scope(fn(s) {
+        let t = task.Scope.spawn(s, fn() => f())
+        t.join()
+    })
+}
+
+fn child() uses proc {
+    let _ = proc.spawn("echo", ["hello"], proc.SpawnOptions.new())
 }
 
 fn main() uses io, task {

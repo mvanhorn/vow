@@ -1,0 +1,13 @@
+// spec: 13.2, 13.5
+import task
+fn leak(g: fn() uses task) uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    let later = task.scope(fn(s) { // error: E0903 @17-11:7
+        let chosen = select {
+            send(tx, 1) => g,
+            default => fn() uses task { let _ = s.spawn(fn() => 1) },
+        }
+        chosen
+    })
+    later()
+}

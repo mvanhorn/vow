@@ -1,0 +1,8 @@
+// spec: 8.4
+struct Holder { cb: fn() -> Int }
+impl From[fn() -> Int] for Holder {
+    fn from(value: fn() -> Int) -> Holder { Holder { cb: value } }
+}
+fn convert[R: From[fn() -> Int]](f: fn() -> Int) -> R { R.from(f) }
+fn leak[G: fn() -> Int + Send](g: G) -> Holder { convert(fn() => g()) } // error: E0407 @50-70
+fn main() {}

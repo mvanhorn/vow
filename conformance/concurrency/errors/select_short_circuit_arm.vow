@@ -1,0 +1,11 @@
+// spec: 13.5, 4.5
+import task
+
+fn f(ok: Bool) uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    let _ = select {
+        send(tx, 1) => ok && panic("closed"),
+        default => "open", // error: E0301 @20-26
+    }
+}
+fn main() {}

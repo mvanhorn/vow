@@ -1,0 +1,18 @@
+// spec: 2.6, 13.5
+// mode: check
+import task
+
+fn tuple_value() -> (Int, Bool) { (panic("stop"), true) }
+fn list_value() -> [Int] { [1, panic("stop")] }
+fn masked() -> Int { panic("stop") & 1 }
+fn sum(x: Int) -> Int { x + panic("stop") }
+
+fn choose() -> Str uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select {
+        send(tx, 1) => sum(return "early"),
+        default => "ok",
+    }
+}
+
+fn main() {}
