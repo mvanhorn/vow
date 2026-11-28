@@ -5,9 +5,15 @@ pub fn read_line() -> Str? uses io
 pub fn read_all() -> Str uses io
 // Split as Str.lines().
 pub fn read_lines() -> [Str] uses io
-pub fn read_bytes() -> [Byte] uses io
+// Return the remaining input bytes without decoding UTF-8.
+pub fn read_bytes() -> [Byte] uses io {
+    __read_stdin().bytes()
+}
 // No newline is added.
 pub fn write(s: Str) uses io
 pub fn write_err(s: Str) uses io
 pub fn flush() uses io
 pub fn is_terminal() -> Bool uses io
+
+// Runtime input primitive shared with the prelude.
+fn __read_stdin() -> Str uses io
