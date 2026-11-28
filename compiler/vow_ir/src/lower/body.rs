@@ -3165,7 +3165,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
             let rl = self.into_local(rv, rt);
             let i = self.temp(etid);
             let hi = self.temp(etid);
-            let incl = self.temp(bt);
             self.assign(
                 i,
                 Rvalue::Read(Place {
@@ -3182,41 +3181,50 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 }),
                 loc,
             );
-            self.assign(
-                incl,
-                Rvalue::Read(Place {
-                    local: rl,
-                    proj: vec![Proj::Field(2)],
-                }),
-                loc,
-            );
-            // `done` stops an inclusive range at its end without overflow.
-            let done_flag = self.temp(bt);
-            let f = self.bool_const(false);
-            self.assign(done_flag, Rvalue::Use(f), loc);
-            self.goto_(head);
-            self.cur = head;
+            let exclusive = iter_e.kind() == RANGE_EXPR
+                && iter_e.child_tokens().any(|token| token.kind() == DOT2);
             let body_b = self.new_block();
-            let check = self.new_block();
-            self.terminate(Terminator::If(Operand::Copy(done_flag), brk, check));
-            self.cur = check;
-            let c_incl = self.new_block();
-            let c_excl = self.new_block();
-            self.terminate(Terminator::If(Operand::Copy(incl), c_incl, c_excl));
-            self.cur = c_incl;
-            let le = self.tmp(
-                bt,
-                Rvalue::BinOp(BinOp::Le, Operand::Copy(i), Operand::Copy(hi)),
-                loc,
-            );
-            self.terminate(Terminator::If(le, body_b, brk));
-            self.cur = c_excl;
-            let lt = self.tmp(
+            let done_flag = if exclusive {
+                self.goto_(head);
+                self.cur = head;
+                None
+            } else {
+                let incl = self.temp(bt);
+                self.assign(
+                    incl,
+                    Rvalue::Read(Place {
+                        local: rl,
+                        proj: vec![Proj::Field(2)],
+                    }),
+                    loc,
+                );
+                let done = self.temp(bt);
+                let f = self.bool_const(false);
+                self.assign(done, Rvalue::Use(f), loc);
+                self.goto_(head);
+                self.cur = head;
+                let check = self.new_block();
+                self.terminate(Terminator::If(Operand::Copy(done), brk, check));
+                self.cur = check;
+                let c_incl = self.new_block();
+                let c_excl = self.new_block();
+                self.terminate(Terminator::If(Operand::Copy(incl), c_incl, c_excl));
+                self.cur = c_incl;
+                let le = self.tmp(
+                    bt,
+                    Rvalue::BinOp(BinOp::Le, Operand::Copy(i), Operand::Copy(hi)),
+                    loc,
+                );
+                self.terminate(Terminator::If(le, body_b, brk));
+                self.cur = c_excl;
+                Some(done)
+            };
+            let lt_ = self.tmp(
                 bt,
                 Rvalue::BinOp(BinOp::Lt, Operand::Copy(i), Operand::Copy(hi)),
                 loc,
             );
-            self.terminate(Terminator::If(lt, body_b, brk));
+            self.terminate(Terminator::If(lt_, body_b, brk));
             self.cur = body_b;
             let x = self.temp(etid);
             self.assign(x, Rvalue::Use(Operand::Copy(i)), loc);
@@ -3236,20 +3244,22 @@ impl<'l, 'a> FnCx<'l, 'a> {
             self.loops.pop();
             self.goto_(cont);
             self.cur = cont;
-            // i == hi: stop before incrementing past the end.
-            let at_end = self.tmp(
-                bt,
-                Rvalue::BinOp(BinOp::Eq, Operand::Copy(i), Operand::Copy(hi)),
-                loc,
-            );
-            let stop = self.new_block();
-            let step = self.new_block();
-            self.terminate(Terminator::If(at_end, stop, step));
-            self.cur = stop;
-            let t = self.bool_const(true);
-            self.assign(done_flag, Rvalue::Use(t), loc);
-            self.goto_(head);
-            self.cur = step;
+            if let Some(done_flag) = done_flag {
+                // i == hi: stop before incrementing past the end.
+                let at_end = self.tmp(
+                    bt,
+                    Rvalue::BinOp(BinOp::Eq, Operand::Copy(i), Operand::Copy(hi)),
+                    loc,
+                );
+                let stop = self.new_block();
+                let step = self.new_block();
+                self.terminate(Terminator::If(at_end, stop, step));
+                self.cur = stop;
+                let t = self.bool_const(true);
+                self.assign(done_flag, Rvalue::Use(t), loc);
+                self.goto_(head);
+                self.cur = step;
+            }
             let one = Operand::Const(Const::Int(1), etid);
             self.assign(i, Rvalue::BinOp(BinOp::WAdd, Operand::Copy(i), one), loc);
             self.goto_(head);
