@@ -1186,6 +1186,12 @@ impl<'p> Interp<'p> {
                 Ok(v)
             }
             Cast => Ok(std::mem::replace(&mut a[0], V::Undef)),
+            IntToStr => {
+                let (V::Int(x), V::Bool(unsigned)) = (&a[0], &a[1]) else {
+                    return internal("IntToStr operands");
+                };
+                Ok(self.new_str(crate::fmt::integer(*x as i64, *unsigned, &mut [0; 20]).to_vec()))
+            }
             FloatToStr => {
                 let x = match a[0] {
                     V::Float(x) => x,

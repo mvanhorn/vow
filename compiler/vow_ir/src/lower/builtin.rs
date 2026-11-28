@@ -37,6 +37,7 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__list_remove" => (ListRemove, &[]),
         "__list_truncate" => (ListTruncate, &[]),
         "__list_swap" => (ListSwap, &[]),
+        "__int_to_str" => (IntToStr, &[]),
         "__float_to_str" => (FloatToStr, &[]),
         "__float_fixed" => (FloatFixed, &[]),
         "__str_to_float" => (StrToFloat, &[0]),

@@ -366,6 +366,7 @@ int64_t vow_str_cmp(const uint8_t *a, uint64_t alen, const uint8_t *b, uint64_t 
 VowCell *vow_str_bytes(const uint8_t *p, uint64_t len);
 void vow_str_case(const uint8_t *p, uint64_t len, uint8_t upper, vow_str_value *out);
 uint8_t vow_str_class(const uint8_t *p, uint64_t len, int64_t cls);
+void vow_int_to_str(int64_t x, uint8_t unsigned_value, vow_str_value *out);
 void vow_float_to_str(double x, uint8_t is32, vow_str_value *out);
 void vow_float_fixed(double x, int64_t digits, vow_str_value *out);
 double vow_str_to_float(const uint8_t *p, uint64_t len, uint8_t *ok);

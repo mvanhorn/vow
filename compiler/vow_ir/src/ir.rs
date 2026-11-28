@@ -317,6 +317,8 @@ pub enum Intrinsic {
     /// Reinterprets a box or code pointer: (x) -> y, same bits
     Cast,
     // Numbers.
+    /// (integer bits, unsigned) -> decimal Str
+    IntToStr,
     /// (f) -> Str: shortest round-trip form
     FloatToStr,
     /// (f, digits) -> Str with that many digits after the point

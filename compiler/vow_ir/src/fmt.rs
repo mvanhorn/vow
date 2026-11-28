@@ -1,6 +1,29 @@
 //! Printed forms of floats (spec 2.17) and float parsing, shared by the
 //! interpreter and the compiler's constant folding.
 
+/// Decimal digits of a signed or unsigned 64-bit integer.
+pub fn integer(bits: i64, unsigned: bool, buf: &mut [u8; 20]) -> &[u8] {
+    let mut n = if unsigned {
+        bits as u64
+    } else {
+        bits.unsigned_abs()
+    };
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if !unsigned && bits < 0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    &buf[i..]
+}
+
 /// The shortest decimal that reads back to the same value, always with a `.`
 /// or an exponent; exponent notation outside 1e-7 ..= 1e20.
 pub fn float(x: f64, is32: bool) -> String {

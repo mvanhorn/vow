@@ -390,6 +390,12 @@ pub unsafe extern "C" fn vow_str_class(p: *const u8, n: u64, class: i64) -> u8 {
     fmt::all_in_class(&s, class) as u8
 }
 
+/// Formats the 64-bit bit pattern as a signed or unsigned decimal.
+#[no_mangle]
+pub unsafe extern "C" fn vow_int_to_str(x: i64, unsigned_value: u8, out: *mut StrValue) {
+    out.write(new_str(fmt::integer(x, unsigned_value != 0, &mut [0; 20])));
+}
+
 /// The printed form of a float (spec 2.17).
 #[no_mangle]
 pub unsafe extern "C" fn vow_float_to_str(x: f64, is32: u8, out: *mut StrValue) {

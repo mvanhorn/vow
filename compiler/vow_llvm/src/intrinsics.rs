@@ -367,6 +367,26 @@ pub(crate) fn lower<'ctx>(
             .basic()
             .unwrap()
         }
+        Intrinsic::IntToStr => {
+            let p = ctx.ptr_type(Default::default());
+            let repr = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
+            let slot = scratch(repr.into(), "decimal")?;
+            let unsigned = b
+                .build_int_cast(arg(1)?.into_int_value(), ctx.i8_type(), "unsigned")
+                .map_err(|e| e.to_string())?;
+            let fun = module.get_function("vow_int_to_str").unwrap_or_else(|| {
+                module.add_function(
+                    "vow_int_to_str",
+                    ctx.void_type()
+                        .fn_type(&[word.into(), ctx.i8_type().into(), ptr], false),
+                    None,
+                )
+            });
+            b.build_call(fun, &[arg(0)?.into(), unsigned.into(), slot.into()], "")
+                .map_err(|e| e.to_string())?;
+            b.build_load(repr, slot, "string")
+                .map_err(|e| e.to_string())?
+        }
         Intrinsic::FloatToStr | Intrinsic::FloatFixed => {
             let x = arg(0)?.into_float_value();
             let is32 = x.get_type() == ctx.f32_type();
@@ -487,6 +507,7 @@ pub(crate) fn lower<'ctx>(
             op,
             Intrinsic::SbNew
                 | Intrinsic::SbFinish
+                | Intrinsic::IntToStr
                 | Intrinsic::FloatToStr
                 | Intrinsic::FloatFixed
                 | Intrinsic::StrCase

@@ -1974,6 +1974,26 @@ impl<'l, 'a> FnCx<'l, 'a> {
     ) -> Operand {
         let stid = self.l.ty(st);
         let btid = self.l.ty(base);
+        // Formatting UInt64 uses all 64 bits, including values above Int.MAX.
+        if name == "to_str"
+            && matches!(
+                self.l.p.types.get(stid),
+                Type::Int {
+                    bits: 64,
+                    signed: false
+                }
+            )
+        {
+            if let Some(Arg::Val(v)) = avs.first() {
+                let unsigned = self.bool_const(true);
+                return self.call_intr(
+                    Intrinsic::IntToStr,
+                    vec![Arg::Val(v.clone()), Arg::Val(unsigned)],
+                    ty,
+                    loc,
+                );
+            }
+        }
         // A Float32 prints in its own shortest form, not as the widened Float.
         if name == "to_str" && matches!(self.l.p.types.get(stid), Type::Float { bits: 32 }) {
             if let Some(Arg::Val(v)) = avs.into_iter().next() {

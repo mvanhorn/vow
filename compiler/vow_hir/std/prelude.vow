@@ -3725,36 +3725,7 @@ fn __new_hasher() -> Hasher {
     __hasher_out(__Hasher { state: 2166136261 })
 }
 
-fn __int_to_str(x: Int, unsigned: Bool) -> Str {
-    if x == 0 {
-        return "0"
-    }
-    if unsigned && x < 0 {
-        // A UInt64 above Int.MAX: print the high part and the last digit.
-        let half = (x >> 1) & 9223372036854775807
-        let q = half / 5
-        let r = x - q * 10
-        return "{__int_to_str(q, false)}{__int_to_str(r, false)}"
-    }
-    var digits: [UInt8] = __list_new(20)
-    var n = x
-    while n != 0 {
-        let d = n % 10
-        let dd = if d < 0 { -d } else { d }
-        __list_push(inout digits, __wrap(dd + 48))
-        n = n / 10
-    }
-    var sb = __sb_new(21)
-    if x < 0 {
-        __sb_push_byte(inout sb, 45)
-    }
-    var i = __list_len(digits) - 1
-    while i >= 0 {
-        __sb_push_byte(inout sb, __list_get(digits, i))
-        i -= 1
-    }
-    __sb_finish(sb)
-}
+fn __int_to_str(x: Int, unsigned: Bool) -> Str
 
 fn __parse_int(s: Str) -> Int? {
     let n = __str_len(s)
