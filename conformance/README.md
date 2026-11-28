@@ -43,15 +43,22 @@ Directives are comments of the form `// key: value`, read from anywhere in the t
 | Directive | Meaning |
 | --- | --- |
 | `// spec: 4.3, 10.4` | required: the sections the test checks |
-| `// exit: N` | program and test kinds only: expected exit code (default 0) |
-| `// stderr: text` | program and test kinds only: standard error must contain `text`; repeatable. A test expecting exit code 101 must have one, naming the panic |
+| `// exit: N` | program, test and command kinds only: expected exit code (default 0) |
+| `// stderr: text` | program, test and command kinds only: standard error must contain `text`; repeatable. A test expecting exit code 101 must have one, naming the panic |
 | `// args: ...` | extra compiler arguments |
 | `// mode: test` | run through `vow test` instead of `vow run` |
 | `// mode: check` | only type-check: the test passes when `vow check` reports exactly the `// error:` (and any `// warning:`) directives, none for a program the compiler must accept |
 | `// timeout: N` | seconds before the test is killed (default 60) |
 | `// error: E0404 @9-14` | on the line where the diagnostic's primary span starts: the code, then `@` and the span's first and end columns. A span that ends on a later line is written `@9-12:3` (end line 12, end column 3). Several may be listed with commas. A directive without its span is rejected |
 | `// warning: W0002 @19-22` | the same, for a warning. A test that expects an error and has no `// warning:` directive ignores warnings; a test that expects no error, or has a `// warning:` directive, must list every warning |
+| `// command: args` | run `vow args` in a scratch copy of the test directory instead of the usual invocation (see below) |
+| `// stdout: text` | command tests only: standard output must contain `text`; repeatable |
+| `// unchanged: file` | command tests only: the command must leave `file` as it was; repeatable |
+| `// contains: file text` | command tests only: after the command, `file` must contain `text`; repeatable |
+| `// previous-release: tag dir` | command tests only: before the command runs, the copy becomes a git repository whose commit tagged `tag` holds the contents of `dir`, followed by a commit of the rest of the test |
 | `// message: text` | diagnostics tests only: some reported diagnostic's message must contain `text`; repeatable |
+
+In a package test, a `vow.toml` may hold `# error:` and `# warning:` directives in TOML comments, for diagnostics whose primary location is in the manifest; the columns count from the start of the manifest line.
 
 Sidecar files sit next to the main file with the same stem: `<stem>.out` holds the expected standard output and `<stem>.in` the standard input. Output is compared after converting `\r\n` to `\n`.
 
@@ -63,6 +70,9 @@ Sidecar files sit next to the main file with the same stem: `<stem>.out` holds t
 | test | `// mode: test` | `cranelift`, `llvm` | `vow test --backend <b> [args] <path>` |
 | diagnostics | any `// error:` directive, or `// mode: check` | `check` | `vow check --json [args] <path>` |
 | formatting | under `fmt/` | `fmt` | `vow fmt --print [args] -`, input on standard input |
+| command | a `// command:` directive, in a directory test | `check` | `vow <command>` with the scratch copy as working directory |
+
+A command test checks the toolchain commands of chapter 12 (`vow add`, `vow api`, `vow release`, `vow build --locked`). It passes when the exit code matches, standard output equals the `.out` file when there is one, every `// stdout:` and `// stderr:` fragment appears, every `// unchanged:` file is byte for byte as before, and every `// contains:` text is in its file.
 
 A program or test passes when standard output equals the `.out` file, the exit code matches, and every `// stderr:` fragment appears.
 

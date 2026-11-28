@@ -83,13 +83,17 @@ pub enum Kind {
     Check,
     /// `vow fmt --print -`: compare the formatted text and check idempotence.
     Fmt,
+    /// `// command:`: run another `vow` command (`add`, `api`, `release`)
+    /// inside a scratch copy of the test, and compare exit code, output
+    /// fragments and the files it must leave alone.
+    Command,
 }
 
 impl Kind {
     pub fn targets(self) -> &'static [Target] {
         match self {
             Kind::Run | Kind::Test => &[Target::Cranelift, Target::Llvm, Target::Interp],
-            Kind::Check => &[Target::Check],
+            Kind::Check | Kind::Command => &[Target::Check],
             Kind::Fmt => &[Target::Fmt],
         }
     }
@@ -190,6 +194,18 @@ pub struct ConformanceTest {
     /// `// message:` fragments: each must appear in the message of some
     /// diagnostic a check test reports.
     pub messages: Vec<String>,
+    /// `// command:`: the arguments of the `vow` command a command test runs.
+    pub command: Vec<String>,
+    /// `// stdout:` fragments a command test's standard output must contain.
+    pub stdout: Vec<String>,
+    /// `// unchanged:` files a command test must not modify.
+    pub unchanged: Vec<String>,
+    /// `// contains: FILE TEXT`: after a command test, `FILE` holds `TEXT`.
+    pub contains: Vec<(String, String)>,
+    /// `// previous-release: TAG DIR`: before the command runs, the scratch
+    /// copy becomes a git repository whose commit tagged `TAG` holds the
+    /// contents of `DIR`, followed by a commit of the rest of the test.
+    pub previous_release: Option<(String, String)>,
     pub errors: Vec<ExpectedError>,
     pub args: Vec<String>,
     pub timeout: Duration,
@@ -426,6 +442,11 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
     let mut exit = 0;
     let mut stderr = Vec::new();
     let mut messages = Vec::new();
+    let mut command = Vec::new();
+    let mut stdout_frags = Vec::new();
+    let mut unchanged = Vec::new();
+    let mut contains = Vec::new();
+    let mut previous_release = None;
     let mut exit_given = false;
     let mut args = Vec::new();
     let mut mode_test = false;
@@ -460,6 +481,33 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
         }
         if let Some(v) = directive(line, "message") {
             messages.push(v.to_string());
+        }
+        if let Some(v) = directive(line, "command") {
+            command = v.split_whitespace().map(str::to_string).collect();
+        }
+        if let Some(v) = directive(line, "stdout") {
+            stdout_frags.push(v.to_string());
+        }
+        if let Some(v) = directive(line, "unchanged") {
+            unchanged.push(v.to_string());
+        }
+        if let Some(v) = directive(line, "contains") {
+            match v.split_once(char::is_whitespace) {
+                Some((f, t)) if !t.trim().is_empty() => {
+                    contains.push((f.to_string(), t.trim().to_string()))
+                }
+                _ => problems.push(format!(
+                    "{id}: `// contains: {v}` must be a file and a text"
+                )),
+            }
+        }
+        if let Some(v) = directive(line, "previous-release") {
+            match v.split_whitespace().collect::<Vec<_>>()[..] {
+                [tag, dir] => previous_release = Some((tag.to_string(), dir.to_string())),
+                _ => problems.push(format!(
+                    "{id}: `// previous-release: {v}` must be a tag and a directory"
+                )),
+            }
         }
         if let Some(v) = directive(line, "args") {
             args.extend(v.split_whitespace().map(str::to_string));
@@ -508,9 +556,15 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
         } else {
             file_name(file)
         };
+        let toml = file.extension().is_some_and(|e| e == "toml");
         for (i, line) in src.lines().enumerate() {
             for severity in ["error", "warning"] {
-                if let Some(v) = directive(line, severity) {
+                let found = if toml {
+                    toml_directive(line, severity)
+                } else {
+                    directive(line, severity)
+                };
+                if let Some(v) = found {
                     match parse_expected(v, i as u32 + 1, &rel, severity) {
                         Ok(v) => errors.extend(v),
                         Err(e) => problems.push(format!("{id}: {e}")),
@@ -535,6 +589,18 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
             "{id}: tests under errors/ need at least one `// error: CODE` directive"
         ));
         Kind::Check
+    } else if !command.is_empty() {
+        if !errors.is_empty() || mode_check || mode_test {
+            problems.push(format!(
+                "{id}: a `// command:` test cannot also expect diagnostics or use `// mode:`"
+            ));
+        }
+        if !is_dir {
+            problems.push(format!(
+                "{id}: a `// command:` test must be a directory, which the command runs in"
+            ));
+        }
+        Kind::Command
     } else if !errors.is_empty() || mode_check {
         Kind::Check
     } else if mode_test {
@@ -553,7 +619,7 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
                 ));
             }
         }
-        Kind::Run | Kind::Test => {
+        Kind::Run | Kind::Test | Kind::Command => {
             if !messages.is_empty() {
                 problems.push(format!(
                     "{id}: `// message:` applies only to diagnostics tests; use `// stderr:`"
@@ -568,6 +634,16 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
         }
         Kind::Fmt => {}
     }
+    if kind != Kind::Command
+        && (!stdout_frags.is_empty()
+            || !unchanged.is_empty()
+            || !contains.is_empty()
+            || previous_release.is_some())
+    {
+        problems.push(format!(
+            "{id}: `// stdout:`, `// unchanged:`, `// contains:` and `// previous-release:` apply only to `// command:` tests"
+        ));
+    }
 
     if !problems.is_empty() {
         return Err(problems);
@@ -581,6 +657,11 @@ fn parse_test(suite: &Path, path: &Path, category: &str) -> Result<ConformanceTe
         exit,
         stderr,
         messages,
+        command,
+        stdout: stdout_frags,
+        unchanged,
+        contains,
+        previous_release,
         errors,
         args,
         timeout,
@@ -610,11 +691,20 @@ fn directive<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     Some(line[at + marker.len()..].trim())
 }
 
+/// A directive in a TOML comment: `# error: E0806 @1-5`.
+fn toml_directive<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let marker = format!("# {key}:");
+    let at = line.find(&marker)?;
+    Some(line[at + marker.len()..].trim())
+}
+
+/// The `.vow` sources and `vow.toml` manifests under `dir`, which may hold
+/// expected diagnostics.
 fn vow_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in sorted_entries(dir)? {
         if entry.is_dir() {
             vow_files(&entry, out)?;
-        } else if entry.extension().is_some_and(|e| e == "vow") {
+        } else if entry.extension().is_some_and(|e| e == "vow") || file_name(&entry) == "vow.toml" {
             out.push(entry);
         }
     }
@@ -1223,6 +1313,7 @@ fn evaluate(
                 invoke(a, None)
             })
         }
+        Kind::Command => run_command(test, compiler, cwd),
         Kind::Fmt => {
             let input = fs::read(&test.main_file).map_err(|e| format!("cannot read input: {e}"))?;
             let mut args = vec!["fmt".to_string(), "--print".to_string()];
@@ -1243,6 +1334,154 @@ fn evaluate(
             Ok(())
         }
     }
+}
+
+/// Runs a `// command:` test in a scratch copy of its directory.
+fn run_command(
+    test: &ConformanceTest,
+    compiler: &dyn Compiler,
+    scratch: &Path,
+) -> Result<(), String> {
+    let work = scratch.join("work");
+    copy_dir(&test.path, &work).map_err(|e| format!("cannot copy the test: {e}"))?;
+    if let Some((tag, dir)) = &test.previous_release {
+        previous_release(&work, tag, dir)?;
+    }
+    let inv = Invocation {
+        args: test.command.clone(),
+        stdin: fs::read(test.in_path()).ok(),
+        cwd: work.clone(),
+        timeout: test.timeout,
+    };
+    let out = compiler
+        .invoke(&inv)
+        .map_err(|e| format!("could not start the compiler: {e}"))?;
+    if out.timed_out {
+        return Err(format!(
+            "timed out after {}s\n{}",
+            test.timeout.as_secs(),
+            stderr_note(&out)
+        ));
+    }
+    if out.status != Some(test.exit) {
+        return Err(format!(
+            "`vow {}` exited with {}, want {}\n--- stdout\n{}\n{}",
+            test.command.join(" "),
+            out.status.map_or("a signal".to_string(), |c| c.to_string()),
+            test.exit,
+            truncate_lines(&normalize(&out.stdout), 40),
+            stderr_note(&out)
+        ));
+    }
+    let stdout = normalize(&out.stdout);
+    if let Ok(want) = fs::read(test.out_path()) {
+        let want = normalize(&want);
+        if want != stdout {
+            return Err(format!("stdout differs\n{}", diff(&want, &stdout)));
+        }
+    }
+    for f in &test.stdout {
+        if !stdout.contains(f.as_str()) {
+            return Err(format!(
+                "stdout does not contain `{f}`\n--- stdout\n{}",
+                truncate_lines(&stdout, 40)
+            ));
+        }
+    }
+    let stderr = normalize(&out.stderr);
+    for f in &test.stderr {
+        if !stderr.contains(f.as_str()) {
+            return Err(format!(
+                "stderr does not contain `{f}`\n{}",
+                stderr_note(&out)
+            ));
+        }
+    }
+    for f in &test.unchanged {
+        let before = fs::read(test.path.join(f)).map_err(|e| format!("cannot read `{f}`: {e}"))?;
+        let after = fs::read(work.join(f)).unwrap_or_default();
+        if before != after {
+            return Err(format!(
+                "`vow {}` changed `{f}`, which it must leave alone",
+                test.command.join(" ")
+            ));
+        }
+    }
+    for (f, text) in &test.contains {
+        let got = fs::read_to_string(work.join(f)).unwrap_or_default();
+        if !got.contains(text.as_str()) {
+            return Err(format!(
+                "after `vow {}`, `{f}` does not contain `{text}`\n--- {f}\n{}",
+                test.command.join(" "),
+                truncate_lines(&got, 40)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Turns `work` into a git repository whose commit tagged `tag` holds the
+/// contents of `work/dir`, followed by a commit of the test's own files.
+fn previous_release(work: &Path, tag: &str, dir: &str) -> Result<(), String> {
+    let git = |args: &[&str]| -> Result<(), String> {
+        let out = Command::new("git")
+            .args([
+                "-c",
+                "user.name=conformance",
+                "-c",
+                "user.email=conformance@invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "tag.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(work)
+            .output()
+            .map_err(|e| format!("cannot run git: {e}"))?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "git {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr)
+            ))
+        }
+    };
+    let held = work.with_extension("current");
+    fs::rename(work, &held).map_err(|e| format!("cannot set up the release history: {e}"))?;
+    copy_dir(&held.join(dir), work).map_err(|e| format!("cannot copy `{dir}`: {e}"))?;
+    git(&["init", "-q"])?;
+    git(&["add", "-A"])?;
+    git(&["commit", "-q", "-m", "previous release"])?;
+    git(&["tag", tag])?;
+    for entry in fs::read_dir(work).map_err(|e| e.to_string())?.flatten() {
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        let p = entry.path();
+        let r = if p.is_dir() {
+            fs::remove_dir_all(&p)
+        } else {
+            fs::remove_file(&p)
+        };
+        r.map_err(|e| format!("cannot set up the release history: {e}"))?;
+    }
+    fs::remove_dir_all(held.join(dir)).map_err(|e| e.to_string())?;
+    for entry in fs::read_dir(&held).map_err(|e| e.to_string())?.flatten() {
+        let dest = work.join(entry.file_name());
+        let r = if entry.path().is_dir() {
+            copy_dir(&entry.path(), &dest)
+        } else {
+            fs::copy(entry.path(), &dest).map(|_| ())
+        };
+        r.map_err(|e| format!("cannot set up the release history: {e}"))?;
+    }
+    let _ = fs::remove_dir_all(&held);
+    git(&["add", "-A"])?;
+    git(&["commit", "-q", "-m", "current"])?;
+    Ok(())
 }
 
 fn check_output(test: &ConformanceTest, out: &ProcessOutput, bless: bool) -> Result<(), String> {
@@ -1382,15 +1621,13 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<Chec
         ));
     }
     // 16.5: the counts cover every diagnostic found.
-    if !parsed.truncated {
-        if parsed.errors.is_some_and(|n| n != n_errors)
-            || parsed.warnings.is_some_and(|n| n != n_warnings)
-        {
-            problems.push(format!(
-                "the document counts {:?} errors and {:?} warnings but lists {n_errors} and {n_warnings}",
-                parsed.errors, parsed.warnings
-            ));
-        }
+    let counts_differ = parsed.errors.is_some_and(|n| n != n_errors)
+        || parsed.warnings.is_some_and(|n| n != n_warnings);
+    if !parsed.truncated && counts_differ {
+        problems.push(format!(
+            "the document counts {:?} errors and {:?} warnings but lists {n_errors} and {n_warnings}",
+            parsed.errors, parsed.warnings
+        ));
     }
     for d in &parsed.diagnostics {
         let p = &d.primary;
@@ -1710,6 +1947,11 @@ mod tests {
             exit: 0,
             stderr: Vec::new(),
             messages: Vec::new(),
+            command: Vec::new(),
+            stdout: Vec::new(),
+            unchanged: Vec::new(),
+            contains: Vec::new(),
+            previous_release: None,
             errors,
             args: Vec::new(),
             timeout: DEFAULT_TIMEOUT,
@@ -1781,6 +2023,15 @@ mod tests {
         );
         assert_eq!(directive("// spec: 4.2, 5.1", "spec"), Some("4.2, 5.1"));
         assert_eq!(directive("let s = \"no directive\"", "spec"), None);
+    }
+
+    #[test]
+    fn manifest_directives_are_toml_comments() {
+        assert_eq!(
+            toml_directive("name = \"X\" # error: E0806 @8-11", "error"),
+            Some("E0806 @8-11")
+        );
+        assert_eq!(toml_directive("# warning: W0001 @1-2", "error"), None);
     }
 
     #[test]
