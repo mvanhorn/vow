@@ -1353,6 +1353,29 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
     }
 
+    /// IR stores floats in an f64 slot. Round directly from the source to the
+    /// target width so a binary64 intermediate cannot erase a binary32 tie-break.
+    pub(super) fn numeric_literal(&self, token: &SyntaxToken, ty: TyId, negative: bool) -> Operand {
+        let target = self.l.p.types.get(ty);
+        let value = if token.kind() == INT {
+            let magnitude = int_value(token.text());
+            let n = if negative { -magnitude } else { magnitude };
+            match target {
+                Type::Float { bits: 32 } => Const::Float(f64::from(n as f32)),
+                Type::Float { .. } => Const::Float(n as f64),
+                _ => Const::Int(n),
+            }
+        } else {
+            let digits = token.text().replace('_', "");
+            let n = match target {
+                Type::Float { bits: 32 } => f64::from(digits.parse::<f32>().unwrap_or(0.0)),
+                _ => digits.parse::<f64>().unwrap_or(0.0),
+            };
+            Const::Float(if negative { -n } else { n })
+        };
+        Operand::Const(value, ty)
+    }
+
     fn literal(&mut self, n: &SyntaxNode, ty: TyId) -> Operand {
         let Some(t) = n.first_token() else {
             return self.unit_const();
@@ -1360,18 +1383,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
         match t.kind() {
             TRUE_KW => self.bool_const(true),
             FALSE_KW => self.bool_const(false),
-            INT => {
-                let v = int_value(t.text());
-                match self.l.p.types.get(ty) {
-                    Type::Float { .. } => Operand::Const(Const::Float(v as f64), ty),
-                    _ => Operand::Const(Const::Int(v), ty),
-                }
-            }
-            FLOAT => {
-                let s: String = t.text().chars().filter(|c| *c != '_').collect();
-                let v: f64 = s.parse().unwrap_or(0.0);
-                Operand::Const(Const::Float(v), ty)
-            }
+            INT | FLOAT => self.numeric_literal(&t, ty, false),
             _ => self.unit_const(),
         }
     }
@@ -1612,7 +1624,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             }
             Type::Float { bits } => {
                 let v = match (name.as_str(), bits) {
+                    ("PI", 32) => f64::from(std::f32::consts::PI),
                     ("PI", _) => std::f64::consts::PI,
+                    ("E", 32) => f64::from(std::f32::consts::E),
                     ("E", _) => std::f64::consts::E,
                     ("INFINITY", _) => f64::INFINITY,
                     ("NEG_INFINITY", _) => f64::NEG_INFINITY,
@@ -2386,17 +2400,8 @@ impl<'l, 'a> FnCx<'l, 'a> {
         // `-5` is a literal of the expected type.
         if op == Some(MINUS) && e.kind() == LITERAL {
             if let Some(t) = e.first_token() {
-                if t.kind() == INT {
-                    let v = -int_value(t.text());
-                    return match self.l.p.types.get(ty) {
-                        Type::Float { .. } => Operand::Const(Const::Float(v as f64), ty),
-                        _ => Operand::Const(Const::Int(v), ty),
-                    };
-                }
-                if t.kind() == FLOAT {
-                    let s: String = t.text().chars().filter(|c| *c != '_').collect();
-                    let v: f64 = s.parse().unwrap_or(0.0);
-                    return Operand::Const(Const::Float(-v), ty);
+                if matches!(t.kind(), INT | FLOAT) {
+                    return self.numeric_literal(&t, ty, true);
                 }
             }
         }

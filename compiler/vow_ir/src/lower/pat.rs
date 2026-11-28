@@ -10,7 +10,7 @@ use vow_types::infer::ident;
 use vow_types::record::ValueRec;
 use vow_types::ty::Ty;
 
-use super::body::{int_value, unescape, FnCx};
+use super::body::{unescape, FnCx};
 use crate::ir::*;
 
 fn subs(n: &SyntaxNode) -> Vec<SyntaxNode> {
@@ -393,19 +393,7 @@ impl FnCx<'_, '_> {
         match tok.kind() {
             TRUE_KW => self.bool_const(true),
             FALSE_KW => self.bool_const(false),
-            INT => {
-                let v = int_value(tok.text());
-                let v = if neg { -v } else { v };
-                match self.l.p.types.get(t) {
-                    Type::Float { .. } => Operand::Const(Const::Float(v as f64), t),
-                    _ => Operand::Const(Const::Int(v), t),
-                }
-            }
-            FLOAT => {
-                let s: String = tok.text().chars().filter(|c| *c != '_').collect();
-                let v: f64 = s.parse().unwrap_or(0.0);
-                Operand::Const(Const::Float(if neg { -v } else { v }), t)
-            }
+            INT | FLOAT => self.numeric_literal(&tok, t, neg),
             _ => {
                 // `r#"a"#` is `a`: strip the `r`, then the hashes and quote
                 // on each side, without eating quotes or hashes inside.
