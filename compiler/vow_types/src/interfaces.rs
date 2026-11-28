@@ -22,6 +22,8 @@ pub struct ImplIndex {
     pub other: Vec<ItemId>,
     /// Every impl, in program order.
     pub seq: Vec<ItemId>,
+    /// Each impl's place in `seq`.
+    pub pos: std::collections::BTreeMap<salsa::Id, usize>,
 }
 
 impl ImplIndex {
@@ -63,10 +65,16 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
         .into_iter()
         .map(|h| (h, by_head.remove(&h).unwrap_or_default()))
         .collect();
+    let pos = seq
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (salsa::plumbing::AsId::as_id(x), i))
+        .collect();
     Arc::new(ImplIndex {
         by_head,
         other,
         seq,
+        pos,
     })
 }
 

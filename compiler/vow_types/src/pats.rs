@@ -682,7 +682,6 @@ impl Infer<'_> {
         }
     }
 
-    /// Resolves a variant path without reporting.
     /// The constant a pattern path names, without reporting anything.
     fn pat_const_quiet(&mut self, path: &SyntaxNode, t: &Ty) -> Option<ItemId> {
         let n = self.diags.len();
@@ -694,6 +693,7 @@ impl Infer<'_> {
         r
     }
 
+    /// Resolves a variant path without reporting.
     fn pat_path_quiet(&mut self, path: &SyntaxNode, t: &Ty) -> Option<(ItemId, u32)> {
         let n = self.diags.len();
         let r = match self.pat_path(path, t) {
@@ -1223,6 +1223,19 @@ impl<'a, 'db> Usefulness<'a, 'db> {
         !self.over.get()
     }
 
+    /// Charges the rows a step added, so or-patterns that multiply rows
+    /// spend the budget too. False once the budget is spent.
+    fn grow(&self, before: usize, after: &[Vec<Pat>]) -> bool {
+        if after.len() > before {
+            let n = self.steps.get() + (after.len() - before) as u64;
+            self.steps.set(n);
+            if n > STEP_BUDGET {
+                self.over.set(true);
+            }
+        }
+        !self.over.get()
+    }
+
     /// The constructors to split the first column on, when any row names
     /// one there.
     fn split(&self, t: &Ty, column: &[&Pat]) -> Option<Vec<(Ctor, Vec<Ty>)>> {
@@ -1262,7 +1275,11 @@ impl<'a, 'db> Usefulness<'a, 'db> {
         let Some(ctors) = self.split(t, &column) else {
             // No constructor here, or too many to list: only wildcard rows
             // cover the column.
-            let w = self.witness(&defaults(rows), &tys[1..])?;
+            let d = defaults(rows);
+            if !self.grow(rows.len(), &d) {
+                return None;
+            }
+            let w = self.witness(&d, &tys[1..])?;
             let mut out = vec!["_".to_string()];
             out.extend(w);
             return Some(out);
@@ -1274,7 +1291,11 @@ impl<'a, 'db> Usefulness<'a, 'db> {
                 .any(|r| matches!(r[0], Pat::Ctor(..)) && !specialize(r, c, ftys.len()).is_empty())
         });
         if let Some((mc, mtys)) = missing {
-            let w = self.witness(&defaults(rows), &tys[1..])?;
+            let d = defaults(rows);
+            if !self.grow(rows.len(), &d) {
+                return None;
+            }
+            let w = self.witness(&d, &tys[1..])?;
             let args = vec!["_".to_string(); mtys.len()];
             let mut out = vec![self.cx.show_ctor(t, mc, &args)];
             out.extend(w);
@@ -1282,6 +1303,9 @@ impl<'a, 'db> Usefulness<'a, 'db> {
         }
         for (c, ftys) in &ctors {
             let spec = specialize_all(rows, c, ftys.len());
+            if !self.grow(rows.len(), &spec) {
+                return None;
+            }
             let mut sub = ftys.clone();
             sub.extend_from_slice(&tys[1..]);
             if let Some(w) = self.witness(&spec, &sub) {
@@ -1325,15 +1349,20 @@ impl<'a, 'db> Usefulness<'a, 'db> {
     fn useful_inner(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> bool {
         let t = &tys[0];
         if let Pat::Or(_) = &q[0] {
-            return expand_or(q).iter().any(|a| self.useful(rows, a, tys));
+            return dedup(expand_or(q))
+                .iter()
+                .any(|a| self.useful(rows, a, tys));
         }
         let mut column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
         column.push(&q[0]);
         let into = |c: &Ctor, ftys: &[Ty]| -> bool {
             let spec = specialize_all(rows, c, ftys.len());
+            if !self.grow(rows.len(), &spec) {
+                return true;
+            }
             let mut sub = ftys.to_vec();
             sub.extend_from_slice(&tys[1..]);
-            specialize(q, c, ftys.len())
+            dedup(specialize(q, c, ftys.len()))
                 .iter()
                 .any(|sq| self.useful(&spec, sq, &sub))
         };
@@ -1356,7 +1385,11 @@ impl<'a, 'db> Usefulness<'a, 'db> {
                         return ctors.iter().any(|(c, f)| into(c, f));
                     }
                 }
-                self.useful(&defaults(rows), &q[1..], &tys[1..])
+                let d = defaults(rows);
+                if !self.grow(rows.len(), &d) {
+                    return true;
+                }
+                self.useful(&d, &q[1..], &tys[1..])
             }
         }
     }
@@ -1374,13 +1407,26 @@ fn defaults(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
 }
 
 fn specialize_all(rows: &[Vec<Pat>], c: &Ctor, n: usize) -> Vec<Vec<Pat>> {
-    rows.iter().flat_map(|r| specialize(r, c, n)).collect()
+    dedup(rows.iter().flat_map(|r| specialize(r, c, n)).collect())
 }
 
 /// Every row with any or-pattern in its first column expanded into one row
 /// per alternative.
 fn normalize(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
-    rows.iter().flat_map(|r| expand_or(r)).collect()
+    dedup(rows.iter().flat_map(|r| expand_or(r)).collect())
+}
+
+/// The rows without repeats, in order. Overlapping alternatives such as
+/// `true | _` leave identical rows once specialized; a repeat changes no
+/// answer but would double the work at every column.
+fn dedup(rows: Vec<Vec<Pat>>) -> Vec<Vec<Pat>> {
+    if rows.len() < 2 {
+        return rows;
+    }
+    let mut seen = std::collections::HashSet::new();
+    rows.into_iter()
+        .filter(|r| seen.insert(r.clone()))
+        .collect()
 }
 
 fn expand_or(row: &[Pat]) -> Vec<Vec<Pat>> {

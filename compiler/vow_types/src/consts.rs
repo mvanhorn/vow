@@ -78,14 +78,13 @@ pub fn const_checks(db: &dyn Db, id: ItemId, _refs: &[(ItemId, Span)]) -> Vec<Di
     out
 }
 
-/// Whether constant `id` is a `Float` whose value is NaN, which cannot be a
-/// pattern (5.2).
 /// The value of a `Bool` or integer constant, for exhaustiveness (5.9).
 pub enum ConstValue {
     Bool(bool),
     Int(i128),
 }
 
+/// The value of constant `id` when it is a `Bool` or an integer.
 pub fn const_value(db: &dyn Db, id: ItemId) -> Option<ConstValue> {
     if find_cycle(db, id).is_some() {
         return None;
@@ -105,6 +104,8 @@ pub fn const_value(db: &dyn Db, id: ItemId) -> Option<ConstValue> {
     }
 }
 
+/// Whether constant `id` is a `Float` whose value is NaN, which cannot be a
+/// pattern (5.2).
 pub fn const_is_nan(db: &dyn Db, id: ItemId) -> bool {
     if find_cycle(db, id).is_some() {
         return false;

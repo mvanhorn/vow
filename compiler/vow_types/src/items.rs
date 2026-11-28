@@ -635,8 +635,14 @@ impl Rules<'_> {
         // Impls that could apply to the same types: those with the same head
         // item, and those whose self type has none (a tuple, a function or a
         // type parameter), in program order before this one.
-        let Some(me) = idx.seq.iter().position(|x| *x == self.id) else {
+        let Some(&me) = idx.pos.get(&salsa::plumbing::AsId::as_id(&self.id)) else {
             return;
+        };
+        let rank = |x: &ItemId| {
+            idx.pos
+                .get(&salsa::plumbing::AsId::as_id(x))
+                .copied()
+                .unwrap_or(usize::MAX)
         };
         let mut candidates: Vec<ItemId> = match &d.self_ty {
             Ty::Named(head, _) => idx
@@ -644,20 +650,18 @@ impl Rules<'_> {
                 .iter()
                 .chain(idx.other.iter())
                 .copied()
+                .filter(|x| rank(x) < me)
                 .collect(),
-            Ty::Param(..) => idx.seq.clone(),
-            _ => idx.other.clone(),
+            Ty::Param(..) => idx.seq[..me].to_vec(),
+            _ => idx.other.iter().copied().filter(|x| rank(x) < me).collect(),
         };
-        let rank = |x: &ItemId| idx.seq.iter().position(|y| y == x).unwrap_or(usize::MAX);
-        candidates.retain(|x| rank(x) < me);
+        // Only impls of the same interface, or two inherent impls, can
+        // conflict.
+        let my_iface = d.iface.as_ref().map(|i| i.0);
+        candidates.retain(|x| impl_def(self.db, *x).iface.as_ref().map(|i| i.0) == my_iface);
         candidates.sort_by_key(rank);
         for other in candidates {
             let o = impl_def(self.db, other);
-            // Only impls of the same interface, or two inherent impls, can
-            // conflict.
-            if o.iface.as_ref().map(|i| i.0) != d.iface.as_ref().map(|i| i.0) {
-                continue;
-            }
             // The self type and the interface's arguments must all be equal
             // under one choice of both impls' type arguments.
             let whole = |t: &ImplDef| {
