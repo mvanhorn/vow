@@ -36,12 +36,14 @@ pub extern "C" fn vow_last_os_error() -> i32 {
     LAST_OS_ERROR.with(|c| c.get())
 }
 
-pub(crate) fn set_os_error(code: i32) {
+#[doc(hidden)]
+pub fn set_os_error(code: i32) {
     LAST_OS_ERROR.with(|c| c.set(code));
 }
 
 /// Maps an `io::Error` to a status and records its OS code.
-pub(crate) fn from_io(e: &io::Error) -> VowStatus {
+#[doc(hidden)]
+pub fn from_io(e: &io::Error) -> VowStatus {
     set_os_error(e.raw_os_error().unwrap_or(0));
     use io::ErrorKind as K;
     match e.kind() {
@@ -63,13 +65,15 @@ pub(crate) fn from_io(e: &io::Error) -> VowStatus {
 }
 
 /// A status with no OS error behind it.
-pub(crate) fn status(code: VowStatus) -> VowStatus {
+#[doc(hidden)]
+pub fn status(code: VowStatus) -> VowStatus {
     set_os_error(0);
     code
 }
 
 /// Turns an `io::Result<()>` into a status.
-pub(crate) fn io_status(r: io::Result<()>) -> VowStatus {
+#[doc(hidden)]
+pub fn io_status(r: io::Result<()>) -> VowStatus {
     match r {
         Ok(()) => VOW_OK,
         Err(e) => from_io(&e),

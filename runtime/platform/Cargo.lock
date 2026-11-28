@@ -228,13 +228,22 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "vow_platform"
 version = "0.1.0"
 dependencies = [
- "corosensei",
  "libc",
- "polling",
  "rustls",
  "rustls-pki-types",
  "socket2",
+ "vow_platform_core",
  "webpki-roots",
+]
+
+[[package]]
+name = "vow_platform_core"
+version = "0.1.0"
+dependencies = [
+ "corosensei",
+ "libc",
+ "polling",
+ "socket2",
  "windows-sys 0.61.2",
 ]
 

@@ -19,9 +19,8 @@
 //! those records out and returns `VOW_E_WOULD_BLOCK` while the socket is
 //! full.
 
-use crate::blocking;
 use crate::buf::{
-    free_handle, handle, into_handle, need, put, slice, slice_mut, tri, utf8, VowBuf, VowStr,
+    free_handle, handle, into_handle, need, put, slice, slice_mut, utf8, VowBuf, VowStr,
 };
 use crate::error::{
     from_io, io_status, set_os_error, status, VowStatus, VOW_E_INVALID_INPUT, VOW_E_WOULD_BLOCK,
@@ -29,6 +28,7 @@ use crate::error::{
 };
 use crate::net::VowTcpStream;
 use crate::poll::{VOW_POLL_READ, VOW_POLL_WRITE};
+use crate::{blocking, tri};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use rustls::ServerConnection;
@@ -180,7 +180,7 @@ unsafe fn take_tcp(tcp: *mut VowTcpStream) -> Result<TcpStream, VowStatus> {
     if tcp.is_null() {
         return Err(status(VOW_E_INVALID_INPUT));
     }
-    Ok(Box::from_raw(tcp).0)
+    Ok(Box::from_raw(tcp).into_inner())
 }
 
 unsafe fn client_conn(

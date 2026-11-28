@@ -75,7 +75,8 @@ pub unsafe extern "C" fn vow_buf_free(buf: VowBuf) {
 /// Borrows `(p, len)` as bytes. Every pointer-and-length pair that crosses
 /// the ABI goes through here (or [`slice_mut`]): a null pointer with a
 /// nonzero length, or a length above `isize::MAX`, is `VOW_E_INVALID_INPUT`.
-pub(crate) unsafe fn slice<'a>(p: *const u8, len: usize) -> Result<&'a [u8], VowStatus> {
+#[doc(hidden)]
+pub unsafe fn slice<'a>(p: *const u8, len: usize) -> Result<&'a [u8], VowStatus> {
     if len == 0 {
         return Ok(&[]);
     }
@@ -86,7 +87,8 @@ pub(crate) unsafe fn slice<'a>(p: *const u8, len: usize) -> Result<&'a [u8], Vow
 }
 
 /// Mutable counterpart of [`slice`], for destination buffers.
-pub(crate) unsafe fn slice_mut<'a>(p: *mut u8, len: usize) -> Result<&'a mut [u8], VowStatus> {
+#[doc(hidden)]
+pub unsafe fn slice_mut<'a>(p: *mut u8, len: usize) -> Result<&'a mut [u8], VowStatus> {
     if len == 0 {
         return Ok(&mut []);
     }
@@ -97,13 +99,15 @@ pub(crate) unsafe fn slice_mut<'a>(p: *mut u8, len: usize) -> Result<&'a mut [u8
 }
 
 /// Borrows `(p, len)` as UTF-8, or returns `VOW_E_INVALID_INPUT`.
-pub(crate) unsafe fn utf8<'a>(p: *const u8, len: usize) -> Result<&'a str, VowStatus> {
+#[doc(hidden)]
+pub unsafe fn utf8<'a>(p: *const u8, len: usize) -> Result<&'a str, VowStatus> {
     std::str::from_utf8(slice(p, len)?).map_err(|_| status(VOW_E_INVALID_INPUT))
 }
 
 /// Checks a required out pointer before any resource is acquired, so a null
 /// output never leaks a handle or buffer.
-pub(crate) fn need<T>(out: *mut T) -> Result<(), VowStatus> {
+#[doc(hidden)]
+pub fn need<T>(out: *mut T) -> Result<(), VowStatus> {
     if out.is_null() {
         Err(status(VOW_E_INVALID_INPUT))
     } else {
@@ -113,13 +117,16 @@ pub(crate) fn need<T>(out: *mut T) -> Result<(), VowStatus> {
 
 /// Writes `v` into `*out` if `out` is not null. For required outputs, check
 /// with [`need`] first.
-pub(crate) unsafe fn put<T>(out: *mut T, v: T) {
+#[doc(hidden)]
+pub unsafe fn put<T>(out: *mut T, v: T) {
     if !out.is_null() {
         out.write(v);
     }
 }
 
 /// Early-returns the status from a `Result<T, VowStatus>`.
+#[doc(hidden)]
+#[macro_export]
 macro_rules! tri {
     ($e:expr) => {
         match $e {
@@ -128,7 +135,7 @@ macro_rules! tri {
         }
     };
 }
-pub(crate) use tri;
+pub(crate) use crate::tri;
 
 /// Early-returns the mapped status from an `io::Result<T>`.
 macro_rules! tri_io {
@@ -142,13 +149,15 @@ macro_rules! tri_io {
 pub(crate) use tri_io;
 
 /// Boxes a value as an opaque handle.
-pub(crate) fn into_handle<T>(v: T) -> *mut T {
+#[doc(hidden)]
+pub fn into_handle<T>(v: T) -> *mut T {
     Box::into_raw(Box::new(v))
 }
 
 /// Borrows a handle that only its owner uses (one task at a time), or
 /// returns `VOW_E_INVALID_INPUT` for null.
-pub(crate) unsafe fn handle<'a, T>(h: *mut T) -> Result<&'a mut T, VowStatus> {
+#[doc(hidden)]
+pub unsafe fn handle<'a, T>(h: *mut T) -> Result<&'a mut T, VowStatus> {
     h.as_mut().ok_or_else(|| status(VOW_E_INVALID_INPUT))
 }
 
@@ -159,7 +168,8 @@ pub(crate) unsafe fn shared<'a, T>(h: *const T) -> Result<&'a T, VowStatus> {
 }
 
 /// Drops a handle created by [`into_handle`]. Null is a no-op.
-pub(crate) unsafe fn free_handle<T>(h: *mut T) {
+#[doc(hidden)]
+pub unsafe fn free_handle<T>(h: *mut T) {
     if !h.is_null() {
         drop(Box::from_raw(h));
     }

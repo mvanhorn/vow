@@ -53,7 +53,8 @@ pub extern "C" fn vow_blocking_exit() {
 }
 
 /// Runs `f` between the enter and exit hooks.
-pub(crate) fn run<T>(f: impl FnOnce() -> T) -> T {
+#[doc(hidden)]
+pub fn run<T>(f: impl FnOnce() -> T) -> T {
     struct Guard;
     impl Drop for Guard {
         fn drop(&mut self) {

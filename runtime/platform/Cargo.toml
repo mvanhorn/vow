@@ -12,24 +12,17 @@ publish = false
 # every profile and be cross-built per target without touching the compiler
 # workspace at the repository root.
 [workspace]
+members = ["core"]
 
 [lib]
 name = "vow_platform"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-polling = "3"
+vow_platform_core = { path = "core" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 webpki-roots = "1"
-socket2 = { version = "0.6", features = ["all"] }
-
-[target.'cfg(not(windows))'.dependencies]
-corosensei = "0.3"
-libc = "0.2"
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_Threading"] }
 
 [dev-dependencies]
 socket2 = { version = "0.6", features = ["all"] }
