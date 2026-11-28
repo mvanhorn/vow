@@ -23,9 +23,20 @@ fn ranges(program: &Program, code: &[u8]) -> Result<Vec<Range>, String> {
     let Some(lines) = object.section_by_name(".debug_line") else {
         return Ok(vec![]);
     };
-    let text = object
-        .section_by_name(".text")
-        .ok_or("missing LLVM code section")?;
+    // Relocatable ELF sections may all start at zero. Give each code section
+    // a disjoint address interval while resolving DWARF, including cold code.
+    let mut layout = HashMap::new();
+    let mut next = 0u64;
+    for s in object
+        .sections()
+        .filter(|s| s.kind() == object::SectionKind::Text)
+    {
+        let end = next
+            .checked_add(s.size())
+            .ok_or("LLVM code size overflow")?;
+        layout.insert(s.index(), (next.wrapping_sub(s.address()), end));
+        next = end.checked_add(1).ok_or("LLVM code size overflow")?;
+    }
     let mut data = lines.data().map_err(|e| e.to_string())?.to_vec();
     let reloc = lines.relocation_map().map_err(|e| e.to_string())?;
     for (offset, r) in lines.relocations() {
@@ -36,7 +47,23 @@ fn ranges(program: &Program, code: &[u8]) -> Result<Vec<Range>, String> {
             .get_mut(offset as usize..offset as usize + 8)
             .ok_or("invalid LLVM line relocation")?;
         let value = u64::from_le_bytes((&*bytes).try_into().unwrap());
-        bytes.copy_from_slice(&reloc.relocate(offset, value).to_le_bytes());
+        let section = match r.target() {
+            object::RelocationTarget::Section(s) => Some(s),
+            object::RelocationTarget::Symbol(s) => object
+                .symbol_by_index(s)
+                .map_err(|e| e.to_string())?
+                .section_index(),
+            _ => None,
+        };
+        let (delta, _) = section
+            .and_then(|i| layout.get(&i))
+            .ok_or("line address outside LLVM code")?;
+        bytes.copy_from_slice(
+            &reloc
+                .relocate(offset, value)
+                .wrapping_add(*delta)
+                .to_le_bytes(),
+        );
     }
     let mut functions = Vec::new();
     for s in object
@@ -45,13 +72,9 @@ fn ranges(program: &Program, code: &[u8]) -> Result<Vec<Range>, String> {
     {
         let raw = s.name().map_err(|e| e.to_string())?;
         let name = raw.strip_prefix('_').unwrap_or(raw);
-        if s.section_index() != Some(text.index()) {
-            if name.starts_with("vow_f") {
-                return Err(format!("unexpected code section for {name}"));
-            }
-            continue;
+        if let Some(&(delta, end)) = s.section_index().and_then(|i| layout.get(&i)) {
+            functions.push((s.address().wrapping_add(delta), name, s.size(), end));
         }
-        functions.push((s.address(), name, s.size()));
     }
     functions.sort_unstable();
     let mut by_location = HashMap::new();
@@ -102,7 +125,7 @@ fn ranges(program: &Program, code: &[u8]) -> Result<Vec<Range>, String> {
     }
     intervals.sort_unstable();
     let mut ranges = Vec::new();
-    for (i, &(base, name, size)) in functions.iter().enumerate() {
+    for (i, &(base, name, size, section_end)) in functions.iter().enumerate() {
         let Some(id) = name
             .strip_prefix("vow_f")
             .and_then(|s| s.split('.').next())
@@ -115,7 +138,7 @@ fn ranges(program: &Program, code: &[u8]) -> Result<Vec<Range>, String> {
         } else {
             functions
                 .get(i + 1)
-                .map_or(text.address() + text.size(), |f| f.0)
+                .map_or(section_end, |f| f.0.min(section_end))
         };
         let offset =
             |addr: u64| u32::try_from(addr - base).map_err(|_| "LLVM function exceeds trace range");
