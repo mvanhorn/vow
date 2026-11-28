@@ -110,7 +110,7 @@ fn base_type(p: &mut Parser) {
             p.finish();
             let span = start.cover(Span::at(p.prev_end()));
             let inner_text = p.text_of(p.since(inner)).to_string();
-            p.error("E0118", span, "Vow has no references or pointers")
+            p.error("E0118", span, "references and pointers do not exist in Vow")
                 .label("not a type")
                 .note("every type is a value; to let a function change a caller's variable, declare the parameter `inout` (spec 3.4)")
                 .fix_edit(Safety::Suggestion, format!("write `{inner_text}`"), span, inner_text);

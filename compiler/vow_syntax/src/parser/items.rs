@@ -120,7 +120,7 @@ pub(crate) fn item(p: &mut Parser) -> bool {
             p.error(
                 "E0123",
                 span,
-                "Vow has no classes; declare a `struct` and put its methods in an `impl` block",
+                "classes do not exist in Vow; declare a `struct` and put its methods in an `impl` block",
             )
             .label("write `struct`");
             p.safe_fix("replace with `struct`", span, "struct");

@@ -177,6 +177,32 @@ fix_safety = "none"
 example_kind = "single"
 
 [[entry]]
+code = "E0206"
+title = "`Never` outside a return type"
+sections = ["2.6"]
+summary = "`Never` is written as the type of a parameter, field, variable or type argument."
+explanation = """
+`Never` is the type of expressions that do not produce a value, and it may be written only as a function's return type. A parameter, field or variable of type `Never` could never hold a value, so it is rejected. The diagnostic points at the `Never`.
+"""
+example = """
+fn f(n: Never) -> Int {
+    1
+}
+
+fn main() {}
+"""
+fix = "Remove the parameter or field, or give it the type of the value it holds."
+fixed = """
+fn f() -> Int {
+    1
+}
+
+fn main() {}
+"""
+fix_safety = "none"
+example_kind = "single"
+
+[[entry]]
 code = "E0207"
 title = "interface used as a type"
 sections = ["7.3"]
@@ -976,8 +1002,8 @@ example_kind = "single"
 [[entry]]
 code = "E0232"
 title = "conflicting or orphan implementation"
-sections = ["7.4", "7.7"]
-summary = "An interface is implemented for a type outside the packages that declare them, two implementations of an interface can overlap, or `Send` is implemented by hand."
+sections = ["6.5", "7.4", "7.7"]
+summary = "An interface is implemented for a type outside the packages that declare them, an `impl Type` block is outside the package that declares the type, two implementations of an interface can overlap, or `Send` is implemented by hand."
 explanation = """
 An implementation is allowed only in the package that declares the interface or the package that declares the type, and two implementations of one interface may never apply to the same type. These rules keep the implementation for any type unique, so adding a dependency can never change which code runs. `Send` is derived by the compiler and cannot be implemented. The diagnostic points at the `impl` header.
 """

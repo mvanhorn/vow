@@ -1,0 +1,10 @@
+// spec: 2.6, 4.14
+fn die() -> Never {
+    return // error: E0305 @5-11
+}
+
+fn main() {
+    let f = fn() -> Never { return } // error: E0305 @29-35
+    let _ = f
+    die()
+}

@@ -28,7 +28,7 @@ libs = ["sqlite3"]
 
 | Table | Meaning |
 | --- | --- |
-| `[package]` | `name` (12.2), `version` (semantic version), `vow` (the oldest language version the package needs) |
+| `[package]` | `name` (12.2), `version` (semantic version), `vow` (the oldest language version the package needs); optionally `description`, `license`, `repository` (strings) and `authors` (a list of strings) |
 | `[dependencies]` | dependencies by package name (12.3) |
 | `[dev-dependencies]` | dependencies available only to `test` blocks |
 | `[effects]` | `allow`: the cap on effects for the package's own code (8.9) |

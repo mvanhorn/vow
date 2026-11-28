@@ -12,6 +12,7 @@
 [cranelift]
 sections = ["13", "18"]
 tests = [
+    "run/handle_copies_share_resource.vow",
     "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
@@ -39,6 +40,7 @@ tests = []
 [interp]
 sections = ["13", "18"]
 tests = [
+    "run/handle_copies_share_resource.vow",
     "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
@@ -57,7 +59,18 @@ tests = [
 
 [check]
 sections = []
-tests = []
+tests = [
+    # The package tooling of chapter 12 (`vow build --locked`, `vow add`,
+    # `vow api`, `vow release`) is not built yet.
+    "packages/add_path_dependency",
+    "packages/add_unknown_package",
+    "packages/api_diff_breaking",
+    "packages/api_diff_minor",
+    "packages/lockfile_out_of_date",
+    "packages/lockfile_path_deps_only",
+    "packages/release_bump_too_small",
+    "packages/release_major_bump",
+]
 
 [fmt]
 sections = ["8", "17"]

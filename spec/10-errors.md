@@ -24,7 +24,7 @@ Discarding a `Result` is rejected (E0306, 4.1). The ways to use one are: match o
 `expr?` applies to a value of type `Result[T, E]` or `T?`:
 
 - On `Ok(v)` or `Some(v)` it evaluates to `v`.
-- On `Err(e)` it returns `Err(e2)` from the enclosing function, where `e2` is `e` converted to the function's error type: `e` itself when the types are equal, otherwise `F.from(e)` when the function's error type `F` implements `From[E]` (7.7).
+- On `Err(e)` it returns `Err(e2)` from the enclosing function, where `e2` is `e` converted to the function's error type: `e` itself when the types are equal, otherwise `F.from(e)` when the function's error type `F` implements `From[E]` (7.7); when `F` is a type parameter, only a bound `F: From[E]` shows that (7.2).
 - On `None` it returns `None` from the enclosing function.
 
 `?` on a `Result` requires the enclosing function (or closure) to return a `Result` whose error type is `E` or implements `From[E]`; `?` on an option requires it to return an option. Any other use is rejected (E0309), and the diagnostic suggests `ok_or(...)` to turn an option into a result, or `.ok()` for the reverse.

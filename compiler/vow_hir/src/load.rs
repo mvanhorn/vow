@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use vow_db::{Database, Durability, Module, Package, SourceFile, Workspace};
 use vow_diag::{close_matches, Diagnostic, Safety, Span};
 
+use crate::semver::{is_package_name, Requirement, Version};
 use crate::{Diag, Loc};
 
 /// The effects of 8.1, in their canonical order.
@@ -35,6 +36,10 @@ struct Loader<'a> {
     diagnostics: Vec<Diag>,
     /// Package directories already loaded, to their package index.
     loaded: BTreeMap<PathBuf, u32>,
+    /// The packages being loaded, outermost first, to find cycles (12.4).
+    stack: Vec<(PathBuf, String)>,
+    /// Each loaded package's version, when its manifest gives a valid one.
+    versions: BTreeMap<u32, Version>,
 }
 
 /// Loads the standard library and the program at `path`: a `.vow` file, a
@@ -68,6 +73,8 @@ pub fn load(db: &mut Database, path: &Path) -> Result<Loaded, LoadError> {
         packages: Vec::new(),
         diagnostics: Vec::new(),
         loaded: BTreeMap::new(),
+        stack: Vec::new(),
+        versions: BTreeMap::new(),
     };
     l.load_std();
     let entry = match kind {
@@ -179,7 +186,7 @@ impl Loader<'_> {
             return p;
         }
         let p = self.add_package(String::new());
-        self.loaded.insert(key, p);
+        self.loaded.insert(key.clone(), p);
         let manifest_path = dir.join("vow.toml");
         let Some(manifest) = self.source(&manifest_path) else {
             return p;
@@ -221,7 +228,7 @@ impl Loader<'_> {
                 let close = close_matches(k, TABLES);
                 let mut d = Diagnostic::error(
                     "E0806",
-                    Loc::abs(manifest, find(&format!("[{k}"))),
+                    Loc::abs(manifest, find(&format!("[{k}]"))),
                     format!("unknown table `[{k}]` in vow.toml"),
                 )
                 .label("unknown table");
@@ -231,9 +238,37 @@ impl Loader<'_> {
                 self.diagnostics.push(d);
             }
         }
+        self.check_shapes(manifest, &text, &value);
         if let Some(pkg) = value.get("package").and_then(|v| v.as_table()) {
             if let Some(n) = pkg.get("name").and_then(|v| v.as_str()) {
                 self.packages[p as usize].name = n.to_string();
+                if !is_package_name(n) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E0806",
+                            Loc::abs(manifest, find(&format!("\"{n}\""))),
+                            format!("`{n}` is not a package name"),
+                        )
+                        .label("not `owner/name`")
+                        .note("a package name is `owner/name`: two segments of lowercase ASCII letters, digits and `-`, each starting with a letter (12.2)"),
+                    );
+                }
+            }
+            if let Some(v) = pkg.get("version").and_then(|v| v.as_str()) {
+                match Version::parse(v) {
+                    Some(ver) => {
+                        self.versions.insert(p, ver);
+                    }
+                    None => self.diagnostics.push(
+                        Diagnostic::error(
+                            "E0806",
+                            Loc::abs(manifest, find(&format!("\"{v}\""))),
+                            format!("`{v}` is not a semantic version"),
+                        )
+                        .label("not `MAJOR.MINOR.PATCH`")
+                        .note("a package version is `MAJOR.MINOR.PATCH` with an optional `-pre` suffix, such as `1.4.0` or `2.0.0-beta.1` (12.2)"),
+                    ),
+                }
             }
             for k in pkg.keys() {
                 if ![
@@ -262,7 +297,35 @@ impl Loader<'_> {
         // dependencies' in the module list.
         self.load_sources(p, &dir.join("src"));
         if let Some(deps) = value.get("dependencies").and_then(|v| v.as_table()) {
+            let here = self.packages[p as usize].name.clone();
+            self.stack.push((key.clone(), here.clone()));
             for (name, spec) in deps {
+                if !is_package_name(name) {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E0806",
+                            Loc::abs(manifest, find(&format!("\"{name}\""))),
+                            format!("dependency `{name}` is not a package name"),
+                        )
+                        .label("not `owner/name`")
+                        .note("a package name is `owner/name`: two segments of lowercase ASCII letters, digits and `-`, each starting with a letter (12.2)"),
+                    );
+                }
+                let req = spec.get("version").and_then(|v| v.as_str()).and_then(|r| {
+                    let parsed = Requirement::parse(r);
+                    if parsed.is_none() {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E0806",
+                                Loc::abs(manifest, find(&format!("\"{r}\""))),
+                                format!("`{r}` is not a version requirement"),
+                            )
+                            .label("not a requirement")
+                            .note("a requirement is `^1.2.3`, `~1.2.3`, `=1.2.3` or comparisons such as `>=1.2, <1.5` (12.2)"),
+                        );
+                    }
+                    parsed.map(|q| (r.to_string(), q))
+                });
                 let local = spec
                     .get("as")
                     .and_then(|v| v.as_str())
@@ -283,9 +346,42 @@ impl Loader<'_> {
                     );
                     continue;
                 }
+                let dep_key = dep_dir.canonicalize().unwrap_or(dep_dir.clone());
+                if let Some(at) = self.stack.iter().position(|(k, _)| *k == dep_key) {
+                    let mut path: Vec<String> = self.stack[at..]
+                        .iter()
+                        .map(|(_, n)| format!("`{n}`"))
+                        .collect();
+                    path.push(format!("`{}`", self.stack[at].1));
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E0805",
+                            Loc::abs(manifest, find(&format!("\"{name}\""))),
+                            format!("dependency cycle between packages: {}", path.join(" -> ")),
+                        )
+                        .label("closes the cycle")
+                        .note("packages may not depend on each other in a cycle (12.4); move the shared code into a package both can depend on"),
+                    );
+                    continue;
+                }
                 let d = self.load_package(&dep_dir);
+                if let (Some((text_req, req)), Some(ver)) = (&req, self.versions.get(&d)) {
+                    if !req.matches(ver) {
+                        let dn = self.packages[d as usize].name.clone();
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                "E0811",
+                                Loc::abs(manifest, find(&format!("\"{text_req}\""))),
+                                format!("no version of `{dn}` satisfies `{text_req}`, required by `{here}`: the package at `{dep_path}` is version {}", self.versions[&d]),
+                            )
+                            .label("unsatisfiable requirement")
+                            .note("only one version of each package is in a build, and it must satisfy every requirement on it (12.4)"),
+                        );
+                    }
+                }
                 self.packages[p as usize].deps.push((local, d));
             }
+            self.stack.pop();
         }
         if let Some(eff) = value.get("effects").and_then(|v| v.as_table()) {
             if let Some(list) = eff.get("allow").and_then(|v| v.as_array()) {
@@ -318,6 +414,193 @@ impl Loader<'_> {
             }
         }
         p
+    }
+
+    /// E0806 for values of the wrong shape and unknown keys in the tables
+    /// whose keys are fixed (12.1, 12.3, 12.8).
+    fn check_shapes(&mut self, manifest: SourceFile, text: &str, value: &toml::Table) {
+        // The span of `needle` after the `[table]` header, or of the header.
+        let at = |table: &str, needle: &str| -> Span {
+            let header = format!("[{table}]");
+            let from = text.find(&header).unwrap_or(0);
+            match text[from..].find(needle) {
+                Some(i) => Span::new((from + i) as u32, (from + i + needle.len()) as u32),
+                None => Span::new(
+                    from as u32,
+                    (from + header.len().min(text.len() - from)) as u32,
+                ),
+            }
+        };
+        let bad = |this: &mut Self, span: Span, msg: String, label: &str| {
+            this.diagnostics.push(
+                Diagnostic::error("E0806", Loc::abs(manifest, span), msg).label(label.to_string()),
+            );
+        };
+        let strings = |v: &toml::Value| v.as_array().is_some_and(|a| a.iter().all(|x| x.is_str()));
+        if let Some(pkg) = value.get("package").and_then(|v| v.as_table()) {
+            for (k, v) in pkg {
+                let ok = match k.as_str() {
+                    "authors" => strings(v),
+                    "name" | "version" | "vow" | "description" | "license" | "repository" => {
+                        v.is_str()
+                    }
+                    _ => true,
+                };
+                if !ok {
+                    bad(
+                        self,
+                        at("package", k),
+                        format!("`{k}` in `[package]` has the wrong type"),
+                        "invalid value",
+                    );
+                }
+            }
+        }
+        for table in [
+            "package",
+            "dependencies",
+            "dev-dependencies",
+            "policy",
+            "test",
+        ] {
+            if value.get(table).is_some_and(|t| !t.is_table()) {
+                bad(
+                    self,
+                    at(table, table),
+                    format!("`{table}` must be a table"),
+                    "not a table",
+                );
+            }
+        }
+        for (table, key) in [("native", "libs"), ("effects", "allow")] {
+            let Some(t) = value.get(table) else { continue };
+            let Some(t) = t.as_table() else {
+                bad(
+                    self,
+                    at(table, table),
+                    format!("`{table}` must be a table"),
+                    "not a table",
+                );
+                continue;
+            };
+            for (k, v) in t {
+                if k != key {
+                    bad(
+                        self,
+                        at(table, k),
+                        format!("unknown key `{k}` in `[{table}]`"),
+                        "unknown key",
+                    );
+                } else if !strings(v) {
+                    bad(
+                        self,
+                        at(table, k),
+                        format!("`{key}` in `[{table}]` must be a list of strings"),
+                        "not a list of strings",
+                    );
+                }
+            }
+        }
+        if let Some(pol) = value.get("policy").and_then(|v| v.as_table()) {
+            for (k, v) in pol {
+                if !strings(v) {
+                    bad(
+                        self,
+                        at("policy", &format!("\"{k}\"")),
+                        format!("the policy for `{k}` must be a list of effects"),
+                        "not a list of effects",
+                    );
+                }
+            }
+        }
+        // Local names are shared by both tables: `test` blocks see both (12.3).
+        let mut locals: Vec<String> = Vec::new();
+        for table in ["dependencies", "dev-dependencies"] {
+            let Some(deps) = value.get(table).and_then(|v| v.as_table()) else {
+                continue;
+            };
+            for (name, spec) in deps {
+                let span = at(table, &format!("\"{name}\""));
+                let Some(spec) = spec.as_table() else {
+                    bad(
+                        self,
+                        span,
+                        format!("dependency `{name}` must be a table naming its source"),
+                        "not a table",
+                    );
+                    continue;
+                };
+                for (k, v) in spec {
+                    if !["git", "url", "path", "version", "as"].contains(&k.as_str()) {
+                        bad(
+                            self,
+                            at(table, k),
+                            format!("unknown key `{k}` in dependency `{name}`"),
+                            "unknown key",
+                        );
+                    } else if !v.is_str() {
+                        bad(
+                            self,
+                            at(table, k),
+                            format!("`{k}` in dependency `{name}` must be a string"),
+                            "not a string",
+                        );
+                    }
+                }
+                // `[dependencies]` names and requirements are checked as
+                // they load; `[dev-dependencies]` are checked here.
+                if table == "dev-dependencies" {
+                    if !is_package_name(name) {
+                        bad(
+                            self,
+                            span,
+                            format!("dependency `{name}` is not a package name"),
+                            "not `owner/name`",
+                        );
+                    }
+                    if let Some(r) = spec.get("version").and_then(|v| v.as_str()) {
+                        if Requirement::parse(r).is_none() {
+                            bad(
+                                self,
+                                at(table, &format!("\"{r}\"")),
+                                format!("`{r}` is not a version requirement"),
+                                "not a requirement",
+                            );
+                        }
+                    }
+                }
+                let sources = ["git", "url", "path"]
+                    .iter()
+                    .filter(|k| spec.contains_key(**k))
+                    .count();
+                if sources != 1 {
+                    bad(self, span, format!("dependency `{name}` must name exactly one source: `git`, `url` or `path`"), "one source");
+                }
+                if spec.contains_key("url")
+                    && !spec
+                        .get("version")
+                        .and_then(|v| v.as_str())
+                        .and_then(|v| v.trim().strip_prefix('='))
+                        .is_some_and(|v| Version::parse(v.trim()).is_some())
+                {
+                    bad(self, span, format!("dependency `{name}` comes from an archive, so its requirement must be exact (`=1.2.3`)"), "needs `version = \"=...\"`");
+                }
+                let local = spec
+                    .get("as")
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| name.rsplit('/').next().unwrap_or(name).to_string());
+                if locals.contains(&local) {
+                    bad(
+                        self,
+                        span,
+                        format!("two dependencies have the local name `{local}`"),
+                        "same local name",
+                    );
+                }
+                locals.push(local);
+            }
+        }
     }
 
     fn effect_list(

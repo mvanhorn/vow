@@ -1,0 +1,19 @@
+// spec: 2.11, 7.4, 8.4
+interface Mapper {
+    fn apply(self, f: fn(Int) -> Int uses *) -> Int
+    fn named(self, f: fn(a: Int) -> Int) -> Int
+}
+
+struct S {}
+
+impl Mapper for S {
+    fn apply(self, f: fn(Int) -> Int) -> Int { // error: E0218 @8-13
+        f(1)
+    }
+
+    fn named(self, f: fn(b: Int) -> Int) -> Int { // error: E0218 @8-13
+        f(b: 1)
+    }
+}
+
+fn main() {}

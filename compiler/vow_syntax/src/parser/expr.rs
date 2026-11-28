@@ -113,9 +113,13 @@ fn increment_error(p: &mut Parser, op: SyntaxKind, span: Span, target: &str) {
         ("--", "-=")
     };
     let fixed = format!("{target} {good} 1");
-    p.error("E0120", span, format!("Vow has no `{bad}` operator"))
-        .label(format!("write `{fixed}`"))
-        .fix_edit(Safety::Safe, format!("write `{fixed}`"), span, fixed);
+    p.error(
+        "E0120",
+        span,
+        format!("the `{bad}` operator does not exist in Vow"),
+    )
+    .label(format!("write `{fixed}`"))
+    .fix_edit(Safety::Safe, format!("write `{fixed}`"), span, fixed);
 }
 
 /// An item written inside a block. Functions and types live at the top
@@ -258,7 +262,7 @@ fn expr_bp_inner(p: &mut Parser, min: u8) {
                 break;
             }
             let span = p.current_span();
-            p.error("E0122", span, format!("Vow writes `{sym}`, not `{word}`"))
+            p.error("E0122", span, format!("`{word}` is written `{sym}` in Vow"))
                 .label(format!("write `{sym}`"))
                 .fix_edit(Safety::Safe, format!("replace with `{sym}`"), span, sym);
             p.start_at(cp, BIN_EXPR);
@@ -365,7 +369,7 @@ fn as_habit(p: &mut Parser, cp: crate::tree::Checkpoint, start: u32) {
     let before = p.text_of(Span::new(start, as_span.start));
     let trailing = (before.len() - before.trim_end().len()) as u32;
     let fix_span = Span::new(as_span.start - trailing, span.end);
-    p.error("E0123", span, format!("Vow has no `as` casts; convert with `.{method}()`"))
+    p.error("E0123", span, format!("`as` casts do not exist in Vow; convert with `.{method}()`"))
         .label(format!("write `.{method}()`"))
         .note("conversions are explicit methods: `to_float()`, `to_int()`, `to_int32()` and so on (spec 2.2)")
         .fix_edit(Safety::Safe, format!("write `.{method}()`"), fix_span, format!(".{method}()"));
@@ -409,7 +413,7 @@ fn unary(p: &mut Parser) -> bool {
             expr_bp(p, 11);
             p.finish();
             let span = Span::new(start.start, inner);
-            p.error("E0118", start.cover(Span::at(p.prev_end())), "Vow has no references or pointers")
+            p.error("E0118", start.cover(Span::at(p.prev_end())), "references and pointers do not exist in Vow")
                 .label("values are passed by value")
                 .note("to let a function change a caller's variable, declare the parameter `inout` and pass `inout x` (spec 3.4)")
                 .fix_edit(Safety::Suggestion, "remove the operator", span, "");
@@ -418,7 +422,7 @@ fn unary(p: &mut Parser) -> bool {
         IDENT if p.current_text() == "not" && starts_expr(p.nth(1)) && !p.nth_at(1, L_PAREN) => {
             let span = p.current_span();
             let fix = Span::new(span.start, p.nth_span(1).start);
-            p.error("E0122", span, "Vow writes `!`, not `not`")
+            p.error("E0122", span, "`not` is written `!` in Vow")
                 .label("write `!`")
                 .fix_edit(Safety::Safe, "replace with `!`", fix, "!");
             p.start(PREFIX_EXPR);
@@ -1096,13 +1100,15 @@ fn ident_expr(p: &mut Parser) -> Option<SyntaxKind> {
         p.error(
             "E0123",
             span,
-            format!("Vow has no `{text}`; an absent value is `None` of an option type `T?`"),
+            format!(
+                "`{text}` does not exist in Vow; an absent value is `None` of an option type `T?`"
+            ),
         )
         .label("write `None`")
         .fix_edit(Safety::Safe, "replace with `None`", span, "None");
     } else if text == "new" && p.nth_at(1, IDENT) {
         let ty_name = p.nth_text(1).to_string();
-        p.error("E0123", span.cover(p.nth_span(1)), format!("Vow has no `new` operator; build a value with `{ty_name} {{ ... }}` or call a constructor like `{ty_name}.new()`"))
+        p.error("E0123", span.cover(p.nth_span(1)), format!("the `new` operator does not exist in Vow; build a value with `{ty_name} {{ ... }}` or call a constructor like `{ty_name}.new()`"))
             .label("no `new`");
         p.start(PATH_EXPR);
         p.bump_as(ERROR_TOKEN);
@@ -1364,9 +1370,13 @@ fn if_expr(p: &mut Parser) {
         }
     } else if p.at_word("elif") || (p.at_word("elsif")) {
         let span = p.current_span();
-        p.error("E0123", span, "Vow writes `else if`")
-            .label("write `else if`")
-            .fix_edit(Safety::Safe, "replace with `else if`", span, "else if");
+        p.error(
+            "E0123",
+            span,
+            "`elif` and `elsif` are written `else if` in Vow",
+        )
+        .label("write `else if`")
+        .fix_edit(Safety::Safe, "replace with `else if`", span, "else if");
         p.bump_as(ELSE_KW);
         if_expr_tail(p);
     }

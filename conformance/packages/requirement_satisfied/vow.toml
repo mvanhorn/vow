@@ -1,0 +1,8 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"conformance/kit" = { path = "kit", version = "^1.2" }
+"conformance/util" = { path = "util", version = "^0.2.3" }

@@ -1,0 +1,8 @@
+// spec: 4.3, 7.2
+fn add[T](a: T, b: T) -> T {
+    a + b // error: E0307 @5-10
+}
+
+fn main() uses io {
+    print(add(1, 2))
+}

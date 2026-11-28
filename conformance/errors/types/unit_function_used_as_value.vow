@@ -1,0 +1,9 @@
+// spec: 6.2, 2.6
+fn log(msg: Str) uses io {
+    print(msg)
+}
+
+fn main() uses io {
+    let n: Int = log("x") // error: E0301 @18-26
+    print(n)
+}

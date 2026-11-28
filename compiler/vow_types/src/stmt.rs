@@ -322,6 +322,22 @@ impl Infer<'_> {
             let vt = self.expr(value, Some(&tt));
             if !self.unify(&tt, &vt) {
                 self.mismatch(&vt, &tt, value.trimmed_span());
+            } else if let Some(o) = &op {
+                // `x op= v` needs what `x op v` needs (3.3, 4.3).
+                let bin = match o.kind() {
+                    PLUSEQ => PLUS,
+                    MINUSEQ => MINUS,
+                    STAREQ => STAR,
+                    SLASHEQ => SLASH,
+                    PERCENTEQ => PERCENT,
+                    AMPEQ => AMP,
+                    PIPEEQ => PIPE,
+                    CARETEQ => CARET,
+                    SHLEQ => SHL,
+                    _ => SHR,
+                };
+                let text = o.text().trim_end_matches('=').to_string();
+                self.check_operator(s.trimmed_span(), &tt, bin, &text);
             }
         } else {
             self.check(value, &tt);
@@ -728,8 +744,9 @@ impl Infer<'_> {
         let mut first_ty: Option<Ty> = None;
         self.branch_depth += 1;
         let before = self.assigned_in_branch.len();
-        let mut per_arm: Vec<Vec<String>> = Vec::new();
+        let mut per_arm: Vec<(Vec<String>, bool)> = Vec::new();
         for arm in &arms {
+            let mut arm_div = false;
             self.push_scope();
             let pat = arm.children().find(|c| crate::pats::is_pattern(c.kind()));
             if let Some(p) = &pat {
@@ -760,6 +777,7 @@ impl Infer<'_> {
                 };
                 self.discard_tail = false;
                 let div = self.diverged || self.is_never(&t);
+                arm_div = div;
                 all_div &= div;
                 if !self.is_never(&t) {
                     match &result {
@@ -783,13 +801,16 @@ impl Infer<'_> {
                     }
                 }
             }
-            per_arm.push(self.assigned_in_branch.drain(before..).collect());
+            per_arm.push((self.assigned_in_branch.drain(before..).collect(), arm_div));
             self.pop_scope();
         }
         self.branch_depth -= 1;
-        if let Some(first) = per_arm.first() {
-            for name in first.clone() {
-                if per_arm.iter().all(|a| a.contains(&name)) {
+        // Assigned on every arm that finishes; an arm that returns, breaks
+        // or panics does not reach the code after the `match` (3.2).
+        let live: Vec<&Vec<String>> = per_arm.iter().filter(|(_, d)| !d).map(|(a, _)| a).collect();
+        if let Some(first) = live.first() {
+            for name in (*first).clone() {
+                if live.iter().all(|a| a.contains(&name)) {
                     self.mark_init(&name);
                 }
             }
@@ -1106,7 +1127,14 @@ impl Infer<'_> {
                 let u = Ty::unit();
                 match self.loops[i].break_ty.clone() {
                     Some(p) => {
-                        self.unify(&p, &u);
+                        if !self.unify(&p, &u) {
+                            // Another `break` gave the loop a value (4.11).
+                            let ps = self.show(&p);
+                            let d = Diagnostic::error("E0301", self.loc(n.trimmed_span()), format!("this `break` has no value, but another `break` of the loop gives it a `{ps}`"))
+                                .label(format!("needs a `{ps}`"))
+                                .note("every `break` of a `loop` used as a value gives it the same type (4.11); write `break value`");
+                            self.err(d);
+                        }
                     }
                     None => self.loops[i].break_ty = Some(u),
                 }
@@ -1128,12 +1156,31 @@ impl Infer<'_> {
             return self.never_ty();
         }
         let mut result = want.cloned();
+        let mut default_seen: Option<Span> = None;
         for arm in arms {
             self.push_scope();
             let kw = arm
                 .first_token()
                 .map(|t| t.text().to_string())
                 .unwrap_or_default();
+            if kw == "default" {
+                let here = arm
+                    .first_token()
+                    .map(|t| t.span())
+                    .unwrap_or(arm.trimmed_span());
+                if let Some(first) = default_seen {
+                    let d = Diagnostic::error(
+                        "E0902",
+                        self.loc(here),
+                        "`select` has two `default` arms",
+                    )
+                    .label("second `default`")
+                    .secondary(self.loc(first), "first `default` here")
+                    .note("only one arm can run when no other is ready (13.5); remove one of them");
+                    self.err(d);
+                }
+                default_seen = Some(here);
+            }
             let args: Vec<SyntaxNode> = arm
                 .child(ARG_LIST)
                 .map(|a| {
@@ -1142,7 +1189,106 @@ impl Infer<'_> {
                         .collect()
                 })
                 .unwrap_or_default();
-            let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a, None)).collect();
+            // `send(tx, value)` checks the value against the channel's
+            // element type, so `{}` can be a set (2.9).
+            let mut arg_tys: Vec<Ty> = Vec::new();
+            for (i, a) in args.iter().enumerate() {
+                let elem = match (kw.as_str(), i, arg_tys.first()) {
+                    ("send", 1, Some(t)) => match self.resolve(t) {
+                        Ty::Named(_, ta) if ta.len() == 1 => Some(ta[0].clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let t = self.expr(a, elem.as_ref());
+                arg_tys.push(t);
+            }
+            let arity = match kw.as_str() {
+                "recv" | "after" => Some(1),
+                "send" => Some(2),
+                "default" => Some(0),
+                _ => None,
+            };
+            if arity != Some(args.len()) {
+                let here = arm
+                    .first_token()
+                    .map(|t| t.span())
+                    .unwrap_or(arm.trimmed_span());
+                let msg = match arity {
+                    Some(k) => format!(
+                        "`{kw}` takes {k} argument{}, found {}",
+                        if k == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                    None => format!("`{kw}` is not a `select` arm"),
+                };
+                let d = Diagnostic::error("E0902", self.loc(here), msg)
+                    .label("malformed arm")
+                    .note("the arms of `select` are `recv(rx) -> pattern`, `send(tx, value)`, `after(duration)` and `default` (13.5)");
+                self.err(d);
+            }
+            // `recv(rx)` takes a `Receiver[T]`, `send(tx, v)` a `Sender[T]`
+            // and a `T`, and `after(d)` a `Duration` and the `clock` effect
+            // (13.5).
+            let std_named = |cx: &Self, t: &Ty, want: &str| -> Option<Vec<Ty>> {
+                match cx.resolve(t) {
+                    Ty::Named(h, a)
+                        if cx.is_std_item(h)
+                            && crate::lower::info(cx.db, h).is_some_and(|i| i.name == want) =>
+                    {
+                        Some(a.to_vec())
+                    }
+                    _ => None,
+                }
+            };
+            let expect = |cx: &mut Self, i: usize, what: &str| {
+                if let (Some(a), Some(t)) = (args.get(i), arg_tys.get(i)) {
+                    let r = cx.literal_defaults(&cx.resolve(t));
+                    if !matches!(r, Ty::Error | Ty::Var(_)) {
+                        let ts = cx.show(&r);
+                        let d = Diagnostic::error("E0301", cx.loc(a.trimmed_span()), format!("`{kw}` takes {what}, found `{ts}`"))
+                            .label(format!("this is `{ts}`"))
+                            .note("the arms of `select` are `recv(rx) -> pattern`, `send(tx, value)`, `after(duration)` and `default` (13.5)");
+                        cx.err(d);
+                    }
+                }
+            };
+            match kw.as_str() {
+                "recv" => {
+                    if arg_tys
+                        .first()
+                        .is_some_and(|t| std_named(self, t, "Receiver").is_none())
+                    {
+                        expect(self, 0, "a `Receiver`");
+                    }
+                }
+                "send" => match arg_tys.first().and_then(|t| std_named(self, t, "Sender")) {
+                    Some(a) => {
+                        if let (Some(v), Some(elem)) = (args.get(1), a.first()) {
+                            let vt = arg_tys[1].clone();
+                            self.coerce(&vt, elem, v.trimmed_span());
+                        }
+                    }
+                    None if !arg_tys.is_empty() => expect(self, 0, "a `Sender`"),
+                    None => {}
+                },
+                "after" => {
+                    if arg_tys
+                        .first()
+                        .is_some_and(|t| std_named(self, t, "Duration").is_none())
+                    {
+                        expect(self, 0, "a `Duration`");
+                    }
+                    if let Some(clock) = crate::ty::Effects::of("clock") {
+                        let sp = arm
+                            .first_token()
+                            .map(|t| t.span())
+                            .unwrap_or(arm.trimmed_span());
+                        self.perform(clock, sp, "after");
+                    }
+                }
+                _ => {}
+            }
             if kw == "recv" {
                 let item = match arg_tys.first().map(|t| self.resolve(t)) {
                     Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),

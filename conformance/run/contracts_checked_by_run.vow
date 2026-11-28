@@ -1,0 +1,13 @@
+// spec: 9.6
+// exit: 101
+// stderr: panic: requires failed: d != 0
+fn div(n: Int, d: Int) -> Int
+    requires d != 0
+{
+    n / d
+}
+
+fn main() uses io {
+    print(div(6, 3))
+    print(div(1, 0))
+}

@@ -1,0 +1,3 @@
+pub struct Matrix {
+    pub n: Int,
+}

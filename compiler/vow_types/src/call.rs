@@ -7,7 +7,7 @@ use vow_db::Workspace;
 use vow_diag::{close_matches, Diagnostic, Safety, Span};
 use vow_hir::items::ItemKind;
 use vow_hir::ItemId;
-use vow_syntax::{SyntaxKind::*, SyntaxNode};
+use vow_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::expr::Res;
 use crate::infer::{exprs, ident, ClosureCx, Infer};
@@ -1118,7 +1118,15 @@ impl Infer<'_> {
                     // Through `any I`, a call has the interface method's
                     // declared effects (8.6).
                 }
+                // Only the standard library's methods have hints (4.8).
+                let arg = args
+                    .as_ref()
+                    .filter(|_| self.is_std_item(m.item))
+                    .and_then(|a| a.children().next())
+                    .map(|a| a.trimmed_span());
+                let saved = self.method_name.replace((name.clone(), nspan, arg));
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
+                self.method_name = saved;
                 if name == "spawn" && self.is_std_item(m.item) {
                     self.check_spawn(args.as_ref(), &t);
                 }
@@ -1581,7 +1589,7 @@ impl Infer<'_> {
             d = d
                 .label(format!("Vow calls this `{to}`"))
                 .note(format!(
-                    "`{name}` is what other languages call `{to}` (15.1)"
+                    "other languages call this `{name}`; Vow spells it `{to}` (15.1)"
                 ))
                 .fix_edit(Safety::Safe, format!("write `{to}`"), self.loc(span), to);
             self.err(d);
@@ -2169,6 +2177,60 @@ impl Infer<'_> {
                 // `?` converts the error with `From` (10.3).
                 let ok = match (self.b.from, self.resolve(&e2)) {
                     (Some(from), Ty::Named(h, _)) => self.has_from(h, &e1, from),
+                    // A type parameter converts only through a `From` bound
+                    // in its signature (7.2, 10.3).
+                    (Some(from), p @ Ty::Param(..)) => {
+                        let e1r = self.resolve(&e1);
+                        let mut work: Vec<crate::lower::Bound> = self
+                            .generics
+                            .iter()
+                            .filter(|g| g.ty == p)
+                            .flat_map(|g| g.bounds.iter().cloned())
+                            .chain(
+                                self.preds
+                                    .iter()
+                                    .filter(|(t, _)| *t == p)
+                                    .map(|(_, b)| b.clone()),
+                            )
+                            .collect();
+                        // `From` arguments the bounds give, directly or
+                        // through an interface's supertraits (7.2, 7.3).
+                        let mut froms: Vec<Ty> = Vec::new();
+                        let mut seen: Vec<ItemId> = Vec::new();
+                        while let Some(b) = work.pop() {
+                            let crate::lower::Bound::Iface { iface, args, .. } = b else {
+                                continue;
+                            };
+                            if iface == from {
+                                froms.extend(args.first().cloned());
+                            } else if !seen.contains(&iface) {
+                                seen.push(iface);
+                                let def = crate::lower::interface_def(self.db, iface);
+                                for sup in def.supers.iter() {
+                                    match sup {
+                                        // A supertrait argument that names the
+                                        // interface's own parameters is not
+                                        // substituted here; accept it.
+                                        crate::lower::Bound::Iface {
+                                            iface: si,
+                                            args: sa,
+                                            ..
+                                        } if *si == from
+                                            && sa.iter().any(|t| {
+                                                let mut p = false;
+                                                t.walk(&mut |x| p |= matches!(x, Ty::Param(..)));
+                                                p
+                                            }) =>
+                                        {
+                                            froms.push(e1r.clone())
+                                        }
+                                        _ => work.push(sup.clone()),
+                                    }
+                                }
+                            }
+                        }
+                        e1r.has_unknowns() || froms.iter().any(|a| self.unify_probe(&e1r, a))
+                    }
                     _ => true,
                 };
                 if !ok {
@@ -2337,37 +2399,8 @@ impl Infer<'_> {
                     self.err(d);
                     return Ty::Error;
                 }
-                let t = self.resolve(&lt);
-                if let Ty::Named(h, _) = &t {
-                    let int = self.b.int_kind(*h).is_some()
-                        || crate::interfaces::is_ffi_int(self.db, &self.b, *h);
-                    let float = self.b.is_float(*h);
-                    let bits = matches!(op.kind(), AMP | PIPE | CARET | SHL | SHR);
-                    let ok = if bits {
-                        int
-                    } else if int || float || (op.kind() == PLUS && Some(*h) == self.b.str_) {
-                        true
-                    } else {
-                        let iface = match op.kind() {
-                            PLUS => self.b.add,
-                            MINUS => self.b.sub,
-                            STAR => self.b.mul,
-                            SLASH => self.b.div,
-                            _ => self.b.rem,
-                        };
-                        iface.is_some_and(|i| self.env().implements(&t, i))
-                    };
-                    if !ok {
-                        let s = self.show(&t);
-                        let d = Diagnostic::error(
-                            "E0307",
-                            self.loc(span),
-                            format!("`{s}` does not support `{}`", op.text()),
-                        )
-                        .label("unsupported operator");
-                        self.err(d);
-                        return Ty::Error;
-                    }
+                if !self.check_operator(span, &lt, op.kind(), op.text()) {
+                    return Ty::Error;
                 }
                 lt
             }
@@ -2377,6 +2410,56 @@ impl Infer<'_> {
                 Ty::Error
             }
         }
+    }
+
+    /// Whether values of type `t` support the arithmetic or bitwise
+    /// operator `op` (4.3), reporting E0307 when they do not. Numbers do;
+    /// `+` joins strings; other types need the operator's interface, which a
+    /// type parameter has only through a bound.
+    pub fn check_operator(&mut self, span: Span, t: &Ty, op: SyntaxKind, text: &str) -> bool {
+        let t = self.resolve(t);
+        if matches!(t, Ty::Var(_) | Ty::Error) {
+            return true;
+        }
+        let bits = matches!(op, AMP | PIPE | CARET | SHL | SHR);
+        let iface = match op {
+            PLUS => self.b.add,
+            MINUS => self.b.sub,
+            STAR => self.b.mul,
+            SLASH => self.b.div,
+            PERCENT => self.b.rem,
+            _ => None,
+        };
+        let ok = match &t {
+            Ty::Named(h, _) => {
+                let int = self.b.int_kind(*h).is_some()
+                    || crate::interfaces::is_ffi_int(self.db, &self.b, *h);
+                let float = self.b.is_float(*h);
+                if bits {
+                    int
+                } else {
+                    int || float
+                        || (op == PLUS && Some(*h) == self.b.str_)
+                        || iface.is_some_and(|i| self.env().implements(&t, i))
+                }
+            }
+            _ => !bits && iface.is_some_and(|i| self.env().implements(&t, i)),
+        };
+        if !ok {
+            let s = self.show(&t);
+            let mut d = Diagnostic::error(
+                "E0307",
+                self.loc(span),
+                format!("`{s}` does not support `{text}`"),
+            )
+            .label("unsupported operator");
+            if let (Ty::Param(_, _, pn), Some(i)) = (&t, iface) {
+                let iname = info(self.db, i).map(|x| x.name).unwrap_or_default();
+                d = d.note(format!("a type parameter supports `{text}` only with a bound: add `{pn}: {iname}` (4.3, 7.2)"));
+            }
+            self.err(d);
+        }
+        ok
     }
 
     pub fn compare_check(&mut self, span: Span, t: &Ty, iface: ItemId, ordering: bool) {
@@ -2452,7 +2535,7 @@ impl Infer<'_> {
         let ret_ann = n
             .child(RET_TYPE)
             .and_then(|r| r.children().next())
-            .map(|t| self.lower.ty(&t));
+            .map(|t| self.lower.ret_ty(&t));
         let ret = match (&ret_ann, &want) {
             (Some(t), _) => t.clone(),
             (None, Some(w)) => w.ret.clone(),
@@ -2849,6 +2932,8 @@ const METHOD_ALIASES: &[(&str, &str)] = &[
     ("isEmpty", "is_empty"),
     ("empty", "is_empty"),
     ("indexOf", "index_of"),
+    ("unwrap_or", "or"),
+    ("get_or", "or"),
 ];
 
 /// An associated constant's type, with `Self` the type it was read from.

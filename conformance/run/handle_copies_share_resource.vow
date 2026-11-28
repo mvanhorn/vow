@@ -1,0 +1,16 @@
+// spec: 3.7, 2.17
+import fs
+
+fn main() uses io, fs {
+    let f = fs.open("handle.txt", fs.OpenMode.Write).unwrap()
+    let g = f
+    print(f)
+    f.write("one ").unwrap()
+    g.write("two").unwrap()
+    g.close().unwrap()
+    match f.write("three") {
+        Ok(_) => print("wrote to a closed file"),
+        Err(e) => print(e.kind()),
+    }
+    print(fs.read("handle.txt").unwrap())
+}

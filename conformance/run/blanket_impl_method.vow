@@ -1,0 +1,13 @@
+// spec: 7.4
+interface Tag {
+    fn tag(self) -> Str {
+        "tagged"
+    }
+}
+
+impl[T] Tag for T {}
+
+fn main() uses io {
+    print(3.tag())
+    print("s".tag())
+}

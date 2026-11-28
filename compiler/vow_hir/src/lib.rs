@@ -8,6 +8,7 @@
 pub mod items;
 pub mod load;
 pub mod modules;
+pub mod semver;
 
 pub use items::{file_items, item_syntax, parse_file, FileItems, ItemEntry, ItemId, ItemKind};
 pub use modules::{module_scope, workspace_diagnostics, Def, ModuleScope};

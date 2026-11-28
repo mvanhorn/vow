@@ -1,0 +1,13 @@
+// spec: 2.14, 6.5
+type Meters = Int
+
+impl Meters {
+    fn double(self) -> Int {
+        self * 2
+    }
+}
+
+fn main() uses io {
+    let m: Meters = 3
+    print(m.double())
+}

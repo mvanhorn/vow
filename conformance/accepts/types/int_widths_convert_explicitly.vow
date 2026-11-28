@@ -1,0 +1,11 @@
+// spec: 2.2
+// mode: check
+fn narrow(x: Int) -> Int32 {
+    let b: Byte = 255
+    let u: UInt8 = b
+    let w: Int64 = x
+    let _ = (u, w)
+    x.to_int32()
+}
+
+fn main() {}

@@ -1,0 +1,32 @@
+// spec: 4.2.1
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+const LIMIT: Int = 3
+
+fn main() uses io {
+    let x = 1
+    let y = 2
+    let p = Point { x: 1, y: 2 }
+    if p == (Point { x, y }) {
+        print("shorthand in parentheses")
+    }
+    if p == Point { x: 1, y: 2 } {
+        print("labelled fields")
+    }
+    if p == Point { ..p } {
+        print("update")
+    }
+    if x < LIMIT {
+        print("a name before a block")
+    }
+    match p == Point { x: 0, y: 2 } {
+        true => print("unexpected"),
+        false => print("match scrutinee"),
+    }
+    for q in [Point { x: 5, y: 6 }] {
+        print(q.x)
+    }
+}

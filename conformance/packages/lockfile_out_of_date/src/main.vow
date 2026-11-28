@@ -1,0 +1,7 @@
+// spec: 12.5
+// command: build --locked
+// exit: 1
+// stderr: E0813
+// unchanged: vow.lock
+// unchanged: vow.toml
+fn main() {}

@@ -1,0 +1,12 @@
+// spec: 2.9, 13.5
+// mode: check
+import task
+
+fn main() uses task {
+    let (tx, rx) = task.channel[Set[Int]](1)
+    let r = select {
+        send(tx, {}) => 1,
+        default => 0,
+    }
+    let _ = (r, rx)
+}

@@ -1,0 +1,10 @@
+// spec: 2.6
+struct S {
+    n: Never, // error: E0206 @8-13
+}
+
+fn f(n: Never) -> Int { // error: E0206 @9-14
+    1
+}
+
+fn main() {}

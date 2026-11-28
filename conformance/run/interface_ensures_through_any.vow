@@ -1,0 +1,21 @@
+// spec: 9.5, 7.10
+// exit: 101
+// stderr: panic: ensures failed: result <= n
+interface Store {
+    fn take(self, n: Int) -> Int
+        ensures result <= n
+}
+
+struct Greedy {}
+
+impl Store for Greedy {
+    fn take(self, n: Int) -> Int {
+        if n > 5 { n + 1 } else { n }
+    }
+}
+
+fn main() uses io {
+    let s: any Store = Greedy {}
+    print(s.take(4))
+    print(s.take(9))
+}

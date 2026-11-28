@@ -1,0 +1,8 @@
+// spec: 4.13
+// mode: check
+fn twice(x: Int?) -> Int? {
+    let y = x?
+    Some(y * 2)
+}
+
+fn main() {}

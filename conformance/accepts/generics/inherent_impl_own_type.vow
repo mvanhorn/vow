@@ -1,0 +1,15 @@
+// spec: 6.5
+// mode: check
+struct Meters {
+    n: Int,
+}
+
+impl Meters {
+    fn twice(self) -> Meters {
+        Meters { n: self.n * 2 }
+    }
+}
+
+fn main() uses io {
+    print(Meters { n: 3 }.twice().n)
+}

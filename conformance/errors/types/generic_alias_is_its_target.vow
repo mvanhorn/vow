@@ -1,0 +1,8 @@
+// spec: 2.14
+type Pair[T] = (T, T)
+
+fn names(p: Pair[Int]) -> (Str, Str) {
+    p // error: E0301 @5-6
+}
+
+fn main() {}

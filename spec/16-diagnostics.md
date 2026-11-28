@@ -163,6 +163,7 @@ Codes carried over from the prototype keep their numbers. `fix` names the safety
 | E0203 | private field | 2.12, 11.4 | suggestion |
 | E0204 | `Self` outside impl | 6.5 | |
 | E0205 | type parameter with arguments | 2.16 | |
+| E0206 | `Never` outside a return type | 2.6 | |
 | E0207 | interface used as a type | 7.3 | suggestion |
 | E0208 | unknown type | 2.1 | suggestion: close match |
 | E0209 | bound is not an interface | 7.2 | |
@@ -186,7 +187,7 @@ Codes carried over from the prototype keep their numbers. `fix` names the safety
 | E0229 | module has no such item | 11.3 | suggestion: close match |
 | E0230 | method called without a receiver | 6.5 | safe |
 | E0231 | associated function called on a value | 6.5 | safe |
-| E0232 | conflicting or orphan implementation | 7.4, 7.7 | |
+| E0232 | conflicting or orphan implementation | 6.5, 7.4, 7.7 | |
 | E0233 | interface cannot be used with `any` | 7.10 | |
 | E0234 | missing associated type | 7.6 | |
 | E0235 | unknown associated type | 7.6 | |
@@ -271,7 +272,7 @@ Codes carried over from the prototype keep their numbers. `fix` names the safety
 | W0005 | contract can never fail | 9.4, 14.8 | |
 | W0006 | use of a deprecated item | 6.8 | |
 
-E0206, E0215 and E0321 to E0322 and E0325 are unused in Vow 1.0 and reserved.
+E0215 and E0321 to E0322 and E0325 are unused in Vow 1.0 and reserved.
 
 ## 16.12 Command-line interface
 

@@ -1,0 +1,8 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+build = "gen.vow" # error: E0806 @1-6
+
+[scripts] # error: E0806 @1-10
+install = "setup.sh"

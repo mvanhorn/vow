@@ -1,0 +1,15 @@
+// spec: 3.2
+fn pick(n: Int) -> Int {
+    var x: Int
+    match n {
+        0 => { x = 10 }
+        1 => return 7,
+        _ => panic("no"),
+    }
+    x
+}
+
+fn main() uses io {
+    print(pick(0))
+    print(pick(1))
+}

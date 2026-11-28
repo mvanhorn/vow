@@ -1,0 +1,7 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"acme/kit" = { git = "https://example.invalid/acme/kit", version = "^1.2" }

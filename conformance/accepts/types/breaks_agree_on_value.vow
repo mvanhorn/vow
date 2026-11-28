@@ -1,0 +1,16 @@
+// spec: 4.11
+// mode: check
+fn main() uses io {
+    let c = true
+    let x = loop {
+        if c {
+            break 42
+        } else {
+            break 0
+        }
+    }
+    print(x)
+    loop {
+        break
+    }
+}

@@ -1,0 +1,15 @@
+// spec: 7.4, 12.1
+// mode: check
+import kit
+
+struct Mine {}
+
+impl kit.Label for Mine {
+    fn label(self) -> Str {
+        "mine"
+    }
+}
+
+fn main() uses io {
+    print(Mine {}.label())
+}

@@ -1,0 +1,11 @@
+// spec: 4.14
+fn f(c: Bool) -> Int {
+    if c {
+        return // error: E0305 @9-15
+    }
+    1
+}
+
+fn main() uses io {
+    print(f(true))
+}

@@ -1,0 +1,8 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[native]
+libs = "m" # error: E0806 @1-5
+frameworks = ["Cocoa"] # error: E0806 @1-11

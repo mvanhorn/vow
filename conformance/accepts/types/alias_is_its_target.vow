@@ -1,0 +1,17 @@
+// spec: 2.14
+// mode: check
+type Grid = [[Int]]
+type Pair[T] = (T, T)
+
+fn rows(g: Grid) -> [[Int]] {
+    g
+}
+
+fn swap(p: Pair[Int]) -> (Int, Int) {
+    (p.1, p.0)
+}
+
+fn main() {
+    let g: Grid = [[1, 2]]
+    let _ = (rows(g), swap((1, 2)))
+}

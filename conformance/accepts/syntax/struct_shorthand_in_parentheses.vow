@@ -1,0 +1,15 @@
+// spec: 4.2.1
+// mode: check
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn main() {
+    let x = 1
+    let y = 2
+    let p = Point { x: 1, y: 2 }
+    if p == (Point { x, y }) {
+        let _ = p
+    }
+}

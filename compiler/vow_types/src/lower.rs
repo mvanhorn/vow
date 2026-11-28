@@ -129,6 +129,9 @@ pub struct Lower<'a> {
     pub diags: Vec<Diag>,
     /// Aliases being expanded, to stop self reference.
     alias_stack: Vec<ItemId>,
+    /// The type being lowered is a return type, where `Never` may be
+    /// written (2.6). Cleared on entering `ty`, so it covers only the top.
+    allow_never: bool,
     /// Whether errors are reported. Signatures are lowered by several
     /// queries; only the owner reports.
     pub report: bool,
@@ -147,6 +150,7 @@ impl<'a> Lower<'a> {
             self_iface: None,
             diags: Vec::new(),
             alias_stack: Vec::new(),
+            allow_never: false,
             report: true,
         }
     }
@@ -165,10 +169,17 @@ impl<'a> Lower<'a> {
         self.params.iter().rev().find(|p| &*p.name == name)
     }
 
+    /// A return type: `ty`, but `Never` is allowed (2.6).
+    pub fn ret_ty(&mut self, n: &SyntaxNode) -> Ty {
+        self.allow_never = true;
+        self.ty(n)
+    }
+
     /// A type from syntax.
     pub fn ty(&mut self, n: &SyntaxNode) -> Ty {
+        let allow_never = std::mem::take(&mut self.allow_never);
         match n.kind() {
-            PATH_TYPE => self.path_type(n),
+            PATH_TYPE => self.path_type(n, allow_never),
             LIST_TYPE => {
                 let inner = n
                     .children()
@@ -193,7 +204,15 @@ impl<'a> Lower<'a> {
             }
             UNIT_TYPE => Ty::unit(),
             TUPLE_TYPE => {
-                let elems: Vec<Ty> = n.children().map(|c| self.ty(&c)).collect();
+                // `(A)` is `A` (2.7), so `-> (Never)` is still a return type.
+                let one = n.children().count() == 1;
+                let elems: Vec<Ty> = n
+                    .children()
+                    .map(|c| {
+                        self.allow_never = one && allow_never;
+                        self.ty(&c)
+                    })
+                    .collect();
                 if elems.len() == 1 {
                     elems.into_iter().next().unwrap()
                 } else {
@@ -228,7 +247,7 @@ impl<'a> Lower<'a> {
         let ret = n
             .child(RET_TYPE)
             .and_then(|r| r.children().next())
-            .map(|c| self.ty(&c))
+            .map(|c| self.ret_ty(&c))
             .unwrap_or_else(Ty::unit);
         let (effects, star, star_span) = n
             .child(EFFECTS)
@@ -371,7 +390,7 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn path_type(&mut self, n: &SyntaxNode) -> Ty {
+    fn path_type(&mut self, n: &SyntaxNode, allow_never: bool) -> Ty {
         // `&T` and similar were reported by the parser.
         if n.child(PATH).is_none() {
             return n
@@ -396,6 +415,16 @@ impl<'a> Lower<'a> {
             })
             .unwrap_or_default();
         let resolved = self.resolve_path(&segs, span);
+        // `Never` is written only as a return type (2.6).
+        if let Some(Resolved::Item(id, _)) = &resolved {
+            if Some(*id) == self.b.never && !allow_never {
+                let d = Diagnostic::error("E0206", self.loc(n.trimmed_span()), "`Never` can only be a return type")
+                    .label("not a return type")
+                    .note("`Never` is the type of expressions that do not produce a value, so no parameter, field or variable can hold one (2.6); use `-> Never` on a function that never returns");
+                self.err(d);
+                return Ty::Error;
+            }
+        }
         match resolved {
             None | Some(Resolved::Error) => Ty::Error,
             Some(Resolved::Ty(t)) => {
@@ -1326,7 +1355,7 @@ pub fn fn_sig(db: &dyn Db, id: ItemId) -> Arc<SigResult> {
         }
     }
     let (ret, ret_written) = match n.child(RET_TYPE).and_then(|r| r.children().next()) {
-        Some(t) => (cx.ty(&t), true),
+        Some(t) => (cx.ret_ty(&t), true),
         None => (Ty::unit(), false),
     };
     let mut effects = Effects::NONE;

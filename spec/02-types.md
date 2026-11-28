@@ -53,7 +53,7 @@ Strings compare by their bytes, which is the same as comparing by scalar values.
 
 `()` is the unit type and its only value, also written `()`. A block whose last statement is not an expression, a function with no declared return type, and every loop other than `loop` with `break value` have type `()`.
 
-`Never` is the type of expressions that do not produce a value: `return`, `break`, `continue`, `panic(...)`, and calls to functions declared `-> Never`. `Never` converts to every type, so `let x: Int = if ok { 1 } else { panic("no") }` is well typed. `Never` may be written as a return type and nowhere else.
+`Never` is the type of expressions that do not produce a value: `return`, `break`, `continue`, `panic(...)`, and calls to functions declared `-> Never`. `Never` converts to every type, so `let x: Int = if ok { 1 } else { panic("no") }` is well typed. `Never` may be written as a return type and nowhere else (E0206).
 
 ## 2.7 Tuples
 

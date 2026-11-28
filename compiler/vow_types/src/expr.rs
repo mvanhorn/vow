@@ -200,9 +200,7 @@ impl Infer<'_> {
                         Some(e) => {
                             self.check(&e, &ret);
                         }
-                        None => {
-                            self.unify(&ret, &Ty::unit());
-                        }
+                        None => self.bare_return(&ret, n, "closure"),
                     }
                 } else {
                     let ret = self.ret.clone();
@@ -211,9 +209,7 @@ impl Infer<'_> {
                             self.check(&e, &ret);
                             self.star_escape(&e);
                         }
-                        None => {
-                            self.coerce(&Ty::unit(), &ret, n.trimmed_span());
-                        }
+                        None => self.bare_return(&ret, n, "function"),
                     }
                 }
                 self.never_ty()
@@ -235,6 +231,21 @@ impl Infer<'_> {
             }
             _ => Ty::Error,
         }
+    }
+
+    /// `return` with no value returns `()`, so the function or closure
+    /// must return `()` (4.14, E0305).
+    fn bare_return(&mut self, ret: &Ty, n: &SyntaxNode, what: &str) {
+        // `return` alone gives `()`, which is not `Never` (4.14).
+        let never = self.is_never(ret);
+        if !never && self.unify(ret, &Ty::unit()) {
+            return;
+        }
+        let rs = self.show(ret);
+        let d = Diagnostic::error("E0305", self.loc(n.trimmed_span()), format!("this `return` has no value, but the {what} returns `{rs}`"))
+            .label(format!("needs a `{rs}`"))
+            .note("`return` without a value is only for functions and closures that return `()` (4.14); write `return value`");
+        self.err(d);
     }
 
     pub fn require_show(&mut self, t: &Ty, span: Span) {
@@ -886,6 +897,20 @@ impl Infer<'_> {
         let base = n.child(STRUCT_BASE).and_then(|b| exprs(&b).next());
         if let Some(b) = &base {
             self.check(b, &Ty::Named(sid, args.clone()));
+            // `..base` sets the remaining fields; private ones may only be
+            // set in the struct's module (2.12).
+            if other_module {
+                if let Some(f) = def
+                    .fields
+                    .iter()
+                    .find(|f| !seen.contains(&f.name) && f.vis == Vis::Private)
+                {
+                    let d = Diagnostic::error("E0203", self.loc(b.trimmed_span()), format!("`..` sets field `{}` of `{sname}`, which is private", f.name))
+                        .label("sets a private field")
+                        .note(format!("only code in the module that declares `{sname}` can set its private fields; use a function that module provides to make the changed copy (2.12)"));
+                    self.err(d);
+                }
+            }
         } else {
             let missing: Vec<&str> = def
                 .fields

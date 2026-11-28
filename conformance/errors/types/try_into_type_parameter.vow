@@ -1,0 +1,10 @@
+// spec: 4.13, 7.2, 10.3
+fn bad[E]() -> Result[Int, E] {
+    let r: Result[Int, Str] = Err("x")
+    let v = r? // error: E0309 @14-15
+    Ok(v)
+}
+
+fn main() uses io {
+    print(bad[Str]())
+}

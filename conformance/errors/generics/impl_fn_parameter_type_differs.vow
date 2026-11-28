@@ -1,0 +1,14 @@
+// spec: 2.11, 7.4
+interface Handler {
+    fn run(self, f: fn(Int) -> Int) -> Int
+}
+
+struct H {}
+
+impl Handler for H {
+    fn run(self, f: fn(Str) -> Int) -> Int { // error: E0218 @8-11
+        f("a")
+    }
+}
+
+fn main() {}

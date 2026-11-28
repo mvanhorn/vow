@@ -37,9 +37,17 @@ fn diagnostics(entries: &[(&str, &str, &str, u32)]) -> ProcessOutput {
             })
         })
         .collect();
-    let doc = serde_json::json!({ "schema": 1, "diagnostics": diags, "truncated": false });
+    let errors = entries.iter().filter(|e| e.0 == "error").count();
+    let warnings = entries.iter().filter(|e| e.0 == "warning").count();
+    let doc = serde_json::json!({
+        "schema": 1,
+        "diagnostics": diags,
+        "errors": errors,
+        "warnings": warnings,
+        "truncated": false,
+    });
     ProcessOutput {
-        status: Some(1),
+        status: Some(if errors > 0 { 1 } else { 0 }),
         stdout: doc.to_string().into_bytes(),
         ..Default::default()
     }

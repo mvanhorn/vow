@@ -1,0 +1,23 @@
+// spec: 7.4, 7.6
+// mode: check
+interface Conv[U] {
+    fn conv(self) -> U
+}
+
+impl[T] Conv[Int] for T {
+    fn conv(self) -> Int {
+        0
+    }
+}
+
+interface Has {
+    type Val: Conv[Int]
+}
+
+struct S {}
+
+impl Has for S {
+    type Val = Str
+}
+
+fn main() {}

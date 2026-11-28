@@ -1,0 +1,6 @@
+// spec: 12.4
+import kit
+
+fn main() uses io {
+    print(kit.answer())
+}

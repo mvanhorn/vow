@@ -1,0 +1,8 @@
+// spec: 2.12, 5.4, 11.4
+// mode: check
+import vault
+
+fn main() uses io {
+    let vault.Secret { a, .. } = vault.make()
+    print(a)
+}

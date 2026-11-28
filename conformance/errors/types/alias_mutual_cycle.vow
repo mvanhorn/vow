@@ -1,0 +1,5 @@
+// spec: 2.14
+type Tree = [Forest] // error: E0212 @6-10
+type Forest = [Tree] // error: E0212 @6-12
+
+fn main() {}

@@ -1,0 +1,13 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"conformance/kit" = { path = "kit", version = "^18446744073709551615.0.0" } # error: E0806 @47-74
+"conformance/blob" = { url = "https://example.invalid/blob-1.2.0.tar.gz", version = "=1.2" } # error: E0806 @1-19
+"conformance/odd" = { git = 123 } # error: E0806 @23-26
+
+[dev-dependencies]
+"Conformance/Bad" = { path = "kit" } # error: E0806 @1-18
+"conformance/kit2" = { path = "kit", version = "^x", as = "kit" } # error: E0806 @1-19, E0806 @48-52

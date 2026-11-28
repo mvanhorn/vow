@@ -1,0 +1,18 @@
+// spec: 7.4, 7.6, 7.10
+interface Wrap {
+    type Out
+    fn get(self) -> Self.Out
+}
+
+impl[T] Wrap for T {
+    type Out = Int
+    fn get(self) -> Int {
+        1
+    }
+}
+
+fn main() {
+    let x: Int = 3
+    let w: any Wrap[Out = Str] = x // error: E0301 @34-35
+    let _ = w
+}

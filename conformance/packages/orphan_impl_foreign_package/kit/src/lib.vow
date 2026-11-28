@@ -1,0 +1,7 @@
+pub interface Label {
+    fn label(self) -> Str
+}
+
+pub struct Box {
+    pub n: Int,
+}

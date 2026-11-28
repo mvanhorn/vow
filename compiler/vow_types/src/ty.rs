@@ -221,11 +221,13 @@ impl fmt::Display for Show<'_> {
                     .params
                     .iter()
                     .map(|p| {
-                        if p.inout {
-                            format!("inout {}", s(&p.ty))
-                        } else {
-                            s(&p.ty)
-                        }
+                        let label = p
+                            .label
+                            .as_ref()
+                            .map(|l| format!("{l}: "))
+                            .unwrap_or_default();
+                        let inout = if p.inout { "inout " } else { "" };
+                        format!("{inout}{label}{}", s(&p.ty))
                     })
                     .collect();
                 write!(f, "fn({})", ps.join(", "))?;

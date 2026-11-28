@@ -1,0 +1,9 @@
+test a contract violation fails the test ... FAILED
+
+failures:
+
+--- a contract violation fails the test
+panic: requires failed: d != 0
+  at test "a contract violation fails the test" (contracts_checked_by_test.vow:11:15)
+
+result: 0 passed, 1 failed
