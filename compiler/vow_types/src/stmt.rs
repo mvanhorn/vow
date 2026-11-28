@@ -42,8 +42,10 @@ impl Infer<'_> {
                 EXPR_STMT => {
                     let Some(e) = exprs(s).next() else { continue };
                     if i == last && discard {
-                        self.discard_tail =
-                            matches!(e.kind(), IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK);
+                        self.discard_tail = matches!(
+                            e.kind(),
+                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK | PAREN_EXPR
+                        );
                         let t = self.expr(&e, None);
                         self.discard_tail = false;
                         self.discarded(&e, &t);
@@ -51,7 +53,10 @@ impl Infer<'_> {
                     } else if i == last {
                         ty = self.expr(&e, want);
                     } else {
-                        self.discard_tail = e.kind() == SELECT_EXPR;
+                        self.discard_tail = matches!(
+                            e.kind(),
+                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK | PAREN_EXPR
+                        );
                         let t = self.expr(&e, None);
                         self.discarded(&e, &t);
                     }
@@ -76,6 +81,12 @@ impl Infer<'_> {
 
     /// A value computed and dropped by an expression statement (4.12).
     pub fn discarded(&mut self, e: &SyntaxNode, t: &Ty) {
+        if e.kind() == PAREN_EXPR {
+            if let Some(inner) = exprs(e).next() {
+                self.discarded(&inner, t);
+            }
+            return;
+        }
         // A literal's type is still a kinded variable here; it is `Int` or
         // `Float` all the same (4.1).
         let r = self.literal_defaults(&self.resolve(t));
@@ -197,7 +208,13 @@ impl Infer<'_> {
                     self.value_unsendable(v)
                 }
             });
+            let captured_star = value.as_ref().and_then(|v| self.star_capture(v));
             self.bind_pattern(p, &t, mutable, value.is_some());
+            if p.kind() == BIND_PAT {
+                if let Some(binding) = self.scopes.last_mut().and_then(|sc| sc.get_mut(before)) {
+                    binding.captured_star = captured_star;
+                }
+            }
             if (unsendable.is_some() || (is_fn && value.is_some())) && p.kind() == BIND_PAT {
                 if let Some(sc) = self.scopes.last_mut() {
                     for l in sc.iter_mut().skip(before) {
@@ -262,6 +279,7 @@ impl Infer<'_> {
                 let_span: None,
                 used: false,
                 unused: Some(fix),
+                captured_star: None,
                 unsendable: None,
             });
         }
@@ -363,6 +381,10 @@ impl Infer<'_> {
         } else {
             self.value_unsendable(value)
         };
+        let captured_star = self.star_capture(value);
+        if captured_star.is_some() || self.unconditional() {
+            self.local_mut(at).captured_star = captured_star;
+        }
         match bad {
             Some(bad) => self.local_mut(at).unsendable = Some(bad),
             None if self.unconditional() => self.local_mut(at).unsendable = None,
@@ -879,6 +901,9 @@ impl Infer<'_> {
             depth: self.depth(),
             is_loop,
             broke: false,
+            discard_break_value: self
+                .discard_leaves
+                .remove(&(n.trimmed_span().start, n.trimmed_span().end)),
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -1074,6 +1099,9 @@ impl Infer<'_> {
                     let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
                     if let Some(i) = idx {
                         self.loops[i].broke = true;
+                        if self.loops[i].discard_break_value {
+                            self.discarded(n, &t);
+                        }
                         match self.loops[i].break_ty.clone() {
                             Some(p) => {
                                 if !self.unify(&t, &p) {
@@ -1105,6 +1133,9 @@ impl Infer<'_> {
         if let Some(i) = idx {
             self.loops[i].broke = true;
             if let Some(v) = &value {
+                if self.loops[i].discard_break_value {
+                    self.mark_discard_leaves(v);
+                }
                 let prev = self.loops[i].break_ty.clone();
                 match prev {
                     Some(p) => {
@@ -1146,6 +1177,13 @@ impl Infer<'_> {
         }
         self.diverged = true;
         self.never_ty()
+    }
+
+    fn mark_discard_leaves(&mut self, e: &SyntaxNode) {
+        for leaf in value_leaves(e) {
+            let sp = leaf.trimmed_span();
+            self.discard_leaves.insert((sp.start, sp.end));
+        }
     }
 
     pub fn select_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
@@ -1325,13 +1363,10 @@ impl Infer<'_> {
             self.branch_depth += 1;
             if let Some(b) = body {
                 if discard {
-                    for leaf in value_leaves(&b) {
-                        let sp = leaf.trimmed_span();
-                        self.discard_leaves.insert((sp.start, sp.end));
-                    }
+                    self.mark_discard_leaves(&b);
                 }
                 let t = self.expr(&b, result.as_ref());
-                if !self.is_never(&t) {
+                if !self.diverged && !self.is_never(&t) {
                     if let Some(r) = &result {
                         self.coerce(&t, r, crate::call::tail_span(&b));
                     } else {
@@ -1369,7 +1404,14 @@ pub(super) fn value_leaves(e: &SyntaxNode) -> Vec<SyntaxNode> {
     let tails: Vec<_> = match e.kind() {
         BLOCK => block_tail(e).into_iter().collect(),
         PAREN_EXPR => exprs(e).take(1).collect(),
-        IF_EXPR => e.children().skip(1).collect(),
+        IF_EXPR => {
+            let branches: Vec<_> = exprs(e).skip(1).collect();
+            if branches.len() < 2 {
+                Vec::new()
+            } else {
+                branches
+            }
+        }
         MATCH_EXPR => e
             .child(MATCH_ARM_LIST)
             .into_iter()

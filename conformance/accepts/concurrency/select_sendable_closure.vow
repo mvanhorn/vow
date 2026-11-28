@@ -3,7 +3,7 @@
 import task
 fn run() uses task {
     let (tx, _rx) = task.channel[Int](1)
-    let job = select { send(tx, 1) => fn() => 1, default => fn() => 2 }
+    let job = select { send(tx, 1) => { let f = fn() => 1; f }, default => panic("closed") }
     task.scope(fn(s) { let _ = s.spawn(job) })
 }
 fn main() {}

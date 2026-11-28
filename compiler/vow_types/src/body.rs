@@ -187,6 +187,7 @@ fn check_fn(
             let_span: None,
             used: false,
             unused: None,
+            captured_star: None,
             unsendable: None,
         });
     }
@@ -216,6 +217,7 @@ fn check_fn(
             let_span: None,
             used: false,
             unused: None,
+            captured_star: None,
             unsendable: None,
         });
     }
@@ -246,6 +248,7 @@ fn check_fn(
                 let_span: None,
                 used: false,
                 unused: None,
+                captured_star: None,
                 unsendable: None,
             });
         }

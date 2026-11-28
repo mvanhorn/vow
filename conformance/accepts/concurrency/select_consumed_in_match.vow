@@ -1,0 +1,9 @@
+// spec: 13.5, 4.1
+// mode: check
+import task
+fn main() uses task, io {
+    let (tx, _rx) = task.channel[Int](1)
+    match true {
+        _ => print(select { send(tx, 1) => 1, default => 2 }),
+    }
+}

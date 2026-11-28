@@ -1,0 +1,12 @@
+// spec: 13.5, 2.6
+// mode: check
+import task
+fn take(a: Int, b: Int) -> Int { a + b }
+fn header() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select {
+        send(tx, take(return 7, if true { 1 } else { 2 })) => {},
+        default => {},
+    }
+}
+fn main() uses task, io { print(header()) }

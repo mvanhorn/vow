@@ -80,9 +80,29 @@ impl Infer<'_> {
     /// Checks an expression, using `want` to guide inference. The result
     /// is not yet checked against `want`; see [`Infer::check`].
     pub fn expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let prior_diverged = std::mem::take(&mut self.diverged);
+        if !matches!(
+            n.kind(),
+            IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK | PAREN_EXPR
+        ) {
+            self.discard_tail = false;
+        }
         let t = self.expr_inner(n, want);
-        self.rec_expr(n, &t);
         let sp = n.trimmed_span();
+        if self.diverged || self.is_never(&t) {
+            self.diverging_values.insert((sp.start, sp.end));
+        }
+        if n.kind() == PATH_EXPR {
+            if let Some(at) = self.find_local(n.text().trim()) {
+                if let Some(name) = self.local(at).captured_star.clone() {
+                    self.value_star.insert((sp.start, sp.end), name);
+                }
+                self.local_captures
+                    .insert((sp.start, sp.end), self.local(at).unsendable.clone());
+            }
+        }
+        self.diverged |= prior_diverged;
+        self.rec_expr(n, &t);
         if self.discard_leaves.remove(&(sp.start, sp.end)) {
             self.discarded(n, &t);
         }

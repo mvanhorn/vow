@@ -604,6 +604,17 @@ impl Infer<'_> {
             // the type parameters are known, and only if the callee runs it.
             let charge_arg = is_star && !c.bound_star.contains(&i);
             let pty_r = self.shallow(&pty);
+            if is_star {
+                if let Ty::Fn(f) = &pty_r {
+                    let ret = self.resolve(&f.ret);
+                    if ret.is_unit()
+                        || matches!(&ret, Ty::Named(id, _) if [self.b.int, self.b.float, self.b.bool_, self.b.str_].contains(&Some(*id)))
+                    {
+                        let sp = a.trimmed_span();
+                        self.nonescaping_args.insert((sp.start, sp.end));
+                    }
+                }
+            }
             // A closure passed to a C function pointer must not capture.
             let ffi_fnptr = match &pty_r {
                 Ty::Named(h, a)
@@ -895,7 +906,8 @@ impl Infer<'_> {
                             .children()
                             .filter(|c| crate::infer::is_expr(c.kind()))
                             .last();
-                        leaks = tail.is_some_and(|t| self.captures_scope(&t));
+                        leaks =
+                            tail.is_some_and(|t| self.captures_scope(&t) || self.returns_scope(&t));
                     }
                 }
                 if leaks {
@@ -1354,27 +1366,18 @@ impl Infer<'_> {
 
     /// E0407: a returned closure that captures a `uses *` parameter would
     /// outlive the call (8.4).
+    pub(super) fn star_capture(&self, e: &SyntaxNode) -> Option<String> {
+        self.escaping_capture(e, STAR_PARAM)
+    }
+
     pub fn star_escape(&mut self, e: &SyntaxNode) {
         // A closure over a `uses *` parameter that is also `Send` is not
         // unsendable, but it still cannot be returned (8.4).
-        let star = crate::stmt::value_leaves(e)
-            .into_iter()
-            .filter(|t| t.kind() == CLOSURE_EXPR)
-            .find_map(|t| {
-                let sp = t.trimmed_span();
-                self.closure_star.get(&(sp.start, sp.end)).cloned()
-            });
-        let bad = self
-            .value_unsendable(e)
-            .filter(|(_, why)| why.ends_with(STAR_PARAM))
-            .or(star.map(|name| (name, STAR_PARAM.to_string())));
-        if let Some((name, why)) = bad {
-            if why.ends_with(STAR_PARAM) {
-                let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {why}, which cannot outlive the call"))
-                    .label("escapes the call")
-                    .note("a `uses *` parameter may only be called or passed on during the call (8.4); give the parameter a function type with explicit effects to return a closure over it");
-                self.err(d);
-            }
+        if let Some(name) = self.star_capture(e) {
+            let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {STAR_PARAM}, which cannot outlive the call"))
+                .label("escapes the call")
+                .note("a `uses *` parameter may only be called or passed on during the call (8.4); give the parameter a function type with explicit effects to return a closure over it");
+            self.err(d);
         }
     }
 
@@ -1403,6 +1406,18 @@ impl Infer<'_> {
     }
 
     fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
+        let span = e.trimmed_span();
+        if e.kind() == ARG && self.nonescaping_args.contains(&(span.start, span.end)) {
+            return None;
+        }
+        if self.diverging_values.contains(&(span.start, span.end)) {
+            return None;
+        }
+        if e.kind() == PATH_EXPR {
+            if let Some(capture) = self.local_captures.get(&(span.start, span.end)) {
+                return capture.clone();
+            }
+        }
         let unknown = || {
             strict.then(|| {
                 let text: String = e.text().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -1482,7 +1497,7 @@ impl Infer<'_> {
             }),
             // An aggregate carries whatever its elements capture: a tuple,
             // list or struct literal, or a call's arguments such as `Some(f)`.
-            TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST => e
+            TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST | ARG => e
                 .children()
                 .find_map(|c| self.value_unsendable_in(&c, false))
                 .or_else(unknown),
@@ -1502,8 +1517,48 @@ impl Infer<'_> {
             return false;
         };
         let scope = format!("a `{}`", self.show(&Ty::named(sc, vec![])));
-        self.value_unsendable(e)
-            .is_some_and(|(_, why)| why == scope || why.ends_with(&format!(", {scope}")))
+        self.escaping_capture(e, &scope).is_some()
+    }
+
+    fn escaping_capture(&self, e: &SyntaxNode, reason: &str) -> Option<String> {
+        for leaf in crate::stmt::value_leaves(e) {
+            let sp = leaf.trimmed_span();
+            let key = (sp.start, sp.end);
+            if self.diverging_values.contains(&key)
+                || (leaf.kind() == ARG && self.nonescaping_args.contains(&key))
+            {
+                continue;
+            }
+            let nested = match leaf.kind() {
+                TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
+                    .children()
+                    .find_map(|c| self.escaping_capture(&c, reason)),
+                CALL_EXPR | METHOD_CALL_EXPR => leaf
+                    .children_of(ARG_LIST)
+                    .find_map(|c| self.escaping_capture(&c, reason)),
+                CLOSURE_EXPR | PATH_EXPR if reason == STAR_PARAM => {
+                    self.value_star.get(&key).cloned()
+                }
+                _ => None,
+            };
+            if nested.is_some() {
+                return nested;
+            }
+            if let Some((name, why)) = self.value_unsendable(&leaf) {
+                if why.ends_with(reason) {
+                    return Some(name);
+                }
+            }
+        }
+        None
+    }
+
+    fn returns_scope(&self, e: &SyntaxNode) -> bool {
+        match e.kind() {
+            CLOSURE_EXPR => false,
+            RETURN_EXPR => exprs(e).any(|v| self.captures_scope(&v)),
+            _ => e.children().any(|c| self.returns_scope(&c)),
+        }
     }
 
     /// Whether a value of type `t` cannot cross tasks (3.8).
@@ -2714,13 +2769,16 @@ impl Infer<'_> {
             let sp = n.trimmed_span();
             self.closure_unsendable.insert((sp.start, sp.end), bad);
         }
-        if let Some((name, _)) = cx
-            .captures
-            .iter()
-            .find(|(name, _)| self.find_local(name).is_some_and(|at| self.local(at).star))
-        {
+        if let Some(name) = cx.captures.iter().find_map(|(name, _)| {
+            let local = self.local(self.find_local(name)?);
+            if local.star {
+                Some(name.clone())
+            } else {
+                local.captured_star.clone()
+            }
+        }) {
             let sp = n.trimmed_span();
-            self.closure_star.insert((sp.start, sp.end), name.clone());
+            self.value_star.insert((sp.start, sp.end), name);
         }
         let f = FnTy {
             params: ptys,
