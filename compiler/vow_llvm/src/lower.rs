@@ -19,7 +19,7 @@ struct EarlyReturn {
     fallback: usize,
 }
 
-fn early_return(f: &Func, p: &Program) -> Option<EarlyReturn> {
+fn early_return(id: vow_ir::ir::FuncId, f: &Func, p: &Program) -> Option<EarlyReturn> {
     use vow_ir::ir::{Block, BlockId};
     if f.blocks.len() > 32
         || f.locals.len() > 32
@@ -31,6 +31,15 @@ fn early_return(f: &Func, p: &Program) -> Option<EarlyReturn> {
             )
         })
     {
+        return None;
+    }
+    // A base case can account for many calls in a recursive traversal. For
+    // ordinary helpers keep a single entry and avoid duplicating their tests.
+    if !f.blocks.iter().flat_map(|block| &block.stmts).any(|stmt| {
+        matches!(
+        &stmt.kind, StmtKind::Assign(_, Rvalue::Call(Callee::Func(target), _))
+            | StmtKind::Eval(Rvalue::Call(Callee::Func(target), _)) if *target == id)
+    }) {
         return None;
     }
     // Only repeat computations that cannot mutate external state or trap.
@@ -108,7 +117,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         let sig = signature(ctx, &p.types, &params, f.ret, false)?;
         let value = module.add_function(&format!("vow_f{i}"), sig, Some(Linkage::Internal));
         bodies.push((f, value, None));
-        if let Some(path) = early_return(f, p) {
+        if let Some(path) = early_return(vow_ir::ir::FuncId(i as u32), f, p) {
             let wrapper =
                 module.add_function(&format!("vow_fast{i}"), sig, Some(Linkage::Internal));
             wrapper.add_attribute(
