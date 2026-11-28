@@ -43,14 +43,15 @@ Directives are comments of the form `// key: value`, read from anywhere in the t
 | Directive | Meaning |
 | --- | --- |
 | `// spec: 4.3, 10.4` | required: the sections the test checks |
-| `// exit: N` | expected exit code (default 0) |
-| `// stderr: text` | standard error must contain `text`; repeatable |
+| `// exit: N` | program and test kinds only: expected exit code (default 0) |
+| `// stderr: text` | program and test kinds only: standard error must contain `text`; repeatable. A test expecting exit code 101 must have one, naming the panic |
 | `// args: ...` | extra compiler arguments |
 | `// mode: test` | run through `vow test` instead of `vow run` |
 | `// mode: check` | only type-check: the test passes when `vow check` reports exactly the `// error:` (and any `// warning:`) directives, none for a program the compiler must accept |
 | `// timeout: N` | seconds before the test is killed (default 60) |
 | `// error: E0404 @9-14` | on the line where the diagnostic's primary span starts: the code, then `@` and the span's first and end columns. A span that ends on a later line is written `@9-12:3` (end line 12, end column 3). Several may be listed with commas. A directive without its span is rejected |
-| `// warning: W0002 @19-22` | the same, for a warning. A test with no `// warning:` directive ignores warnings; a test with one must list every warning |
+| `// warning: W0002 @19-22` | the same, for a warning. A test that expects an error and has no `// warning:` directive ignores warnings; a test that expects no error, or has a `// warning:` directive, must list every warning |
+| `// message: text` | diagnostics tests only: some reported diagnostic's message must contain `text`; repeatable |
 
 Sidecar files sit next to the main file with the same stem: `<stem>.out` holds the expected standard output and `<stem>.in` the standard input. Output is compared after converting `\r\n` to `\n`.
 
@@ -63,7 +64,18 @@ Sidecar files sit next to the main file with the same stem: `<stem>.out` holds t
 | diagnostics | any `// error:` directive, or `// mode: check` | `check` | `vow check --json [args] <path>` |
 | formatting | under `fmt/` | `fmt` | `vow fmt --print [args] -`, input on standard input |
 
-A program or test passes when standard output equals the `.out` file, the exit code matches, and every `// stderr:` fragment appears. A diagnostics test passes when the errors reported (diagnostics with severity `error`, by code, file and line) are exactly the ones the directives list; warnings are not compared. A formatting test passes when the output equals the `.out` file and, when the formatter exits with 0, formatting that output again changes nothing.
+A program or test passes when standard output equals the `.out` file, the exit code matches, and every `// stderr:` fragment appears.
+
+A diagnostics test passes when:
+
+- the diagnostics reported (by severity, code, file and full span) are exactly the ones the directives list. Warnings are compared when the test expects no error, so a program under `accepts/` fails on any warning it does not list, and when the test has a `// warning:` directive;
+- `vow check` exits with 1 when it reports an error and 0 otherwise (16.6), never 3;
+- the document's `errors` and `warnings` counts match the list when it is not truncated (16.5);
+- every message is non-empty and starts lowercase (16.1), and every `// message:` fragment appears in some message;
+- every fix has safety `safe` or `suggestion`, a message, and edits that do not overlap (16.7);
+- applying every safe fix to a copy of the test and checking it again removes each fixed error and introduces no new one (16.7).
+
+A formatting test passes when the output equals the `.out` file and, when the formatter exits with 0, formatting that output again changes nothing.
 
 `vow check --json` must print one JSON document holding `diagnostics`, each with `code`, `severity` and `primary` with `file` and `line` (16.5).
 
