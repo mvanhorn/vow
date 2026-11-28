@@ -172,6 +172,15 @@ vow_status vow_sched_scope(const VowSchedWorker *worker, vow_sched_entry body, v
 /* worker is borrowed for its entry invocation. Submitted arg must remain
  * live for the new invocation and be safe to access on another thread. */
 vow_status vow_sched_submit(const VowSchedWorker *worker, vow_sched_entry entry, void *arg);
+typedef struct VowSchedTask VowSchedTask;
+/* Spawn publishes writes performed by entry to every successful join.
+ * The handle remains valid after scope exit. Drop it exactly once after
+ * all borrowers have returned. Dropping early leaves the task running. */
+vow_status vow_sched_spawn(const VowSchedWorker *worker, vow_sched_entry entry, void *arg,
+                           const VowSchedTask **out);
+uint8_t vow_sched_task_done(const VowSchedTask *task);
+void vow_sched_task_join(const VowSchedTask *task);
+void vow_sched_task_drop(const VowSchedTask *task);
 
 /* ---- Threads and parkers --------------------------------------------- */
 typedef struct VowThread VowThread;

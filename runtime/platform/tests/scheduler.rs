@@ -6,6 +6,103 @@ use std::time::Duration;
 use vow_platform::sched::{vow_sched_run, vow_sched_submit, VowSchedWorker};
 
 #[test]
+fn join_runs_queued_children_once_and_handles_outlive_the_pool() {
+    use vow_platform::sched::{
+        vow_sched_spawn, vow_sched_task_done, vow_sched_task_drop, vow_sched_task_join,
+        VowSchedTask,
+    };
+    struct State {
+        count: AtomicUsize,
+        outer: *const VowSchedTask,
+    }
+    extern "C" fn count(_: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        unsafe { &(*arg.cast::<State>()).count }.fetch_add(1, Ordering::Relaxed);
+    }
+    extern "C" fn nested(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        unsafe {
+            let mut child = std::ptr::null();
+            assert_eq!(vow_sched_spawn(worker, Some(count), arg, &mut child), 0);
+            vow_sched_task_join(child);
+            vow_sched_task_join(child);
+            assert_eq!(vow_sched_task_done(child), 1);
+            vow_sched_task_drop(child);
+        }
+    }
+    extern "C" fn root(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        unsafe {
+            let mut detached = std::ptr::null();
+            assert_eq!(vow_sched_spawn(worker, Some(count), arg, &mut detached), 0);
+            vow_sched_task_drop(detached);
+            let mut outer = std::ptr::null();
+            assert_eq!(vow_sched_spawn(worker, Some(nested), arg, &mut outer), 0);
+            assert_eq!(vow_sched_task_done(outer), 0);
+            vow_sched_task_join(outer);
+            assert_eq!((*arg.cast::<State>()).count.load(Ordering::Relaxed), 1);
+            (*arg.cast::<State>()).outer = outer;
+        }
+    }
+    let mut state = State {
+        count: AtomicUsize::new(0),
+        outer: std::ptr::null(),
+    };
+    unsafe {
+        assert_eq!(
+            vow_sched_run(1, Some(root), std::ptr::from_mut(&mut state).cast()),
+            0
+        );
+        assert_eq!(state.count.load(Ordering::Relaxed), 2);
+        vow_sched_task_join(state.outer);
+        vow_sched_task_drop(state.outer);
+    }
+}
+
+#[test]
+fn multiple_joiners_observe_a_running_tasks_result() {
+    use std::sync::Barrier;
+    use vow_platform::sched::{vow_sched_spawn, vow_sched_task_drop, vow_sched_task_join};
+    struct State {
+        started: Barrier,
+        joiners: Barrier,
+        result: AtomicUsize,
+    }
+    extern "C" fn body(_: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        let state = unsafe { &*arg.cast::<State>() };
+        state.started.wait();
+        state.joiners.wait();
+        state.result.store(42, Ordering::Relaxed);
+    }
+    extern "C" fn root(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        let state = unsafe { &*arg.cast::<State>() };
+        let mut task = std::ptr::null();
+        assert_eq!(
+            unsafe { vow_sched_spawn(worker, Some(body), arg, &mut task) },
+            0
+        );
+        state.started.wait();
+        let handle = unsafe { &*task };
+        std::thread::scope(|threads| {
+            for _ in 0..4 {
+                threads.spawn(move || {
+                    state.joiners.wait();
+                    unsafe { vow_sched_task_join(handle) };
+                    assert_eq!(state.result.load(Ordering::Relaxed), 42);
+                });
+            }
+        });
+        unsafe { vow_sched_task_drop(task) };
+    }
+    let state = State {
+        started: Barrier::new(2),
+        joiners: Barrier::new(5),
+        result: AtomicUsize::new(0),
+    };
+    assert_eq!(
+        unsafe { vow_sched_run(2, Some(root), std::ptr::from_ref(&state).cast_mut().cast()) },
+        0
+    );
+}
+
+#[test]
 fn scope_waits_for_every_descendant_and_runs_each_job_once() {
     struct Counts {
         leaves: Vec<AtomicUsize>,

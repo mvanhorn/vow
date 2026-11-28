@@ -29,6 +29,7 @@ struct Group {
 
 struct Job {
     group: Option<Arc<Group>>,
+    completion: Option<Arc<VowSchedTask>>,
     entry: VowSchedEntry,
     arg: *mut c_void,
 }
@@ -54,6 +55,35 @@ pub struct VowSchedWorker<'a> {
     group: Option<&'a Arc<Group>>,
 }
 
+#[derive(Default)]
+pub struct VowSchedTask {
+    done: Mutex<bool>,
+    changed: Condvar,
+}
+
+fn execute(pool: &Pool, index: usize, job: Job) {
+    let worker = VowSchedWorker {
+        pool,
+        index,
+        group: job.group.as_ref(),
+    };
+    invoke(&worker, job.entry, job.arg);
+    if let Some(task) = job.completion {
+        *task.done.lock().unwrap() = true;
+        task.changed.notify_all();
+    }
+    let mut state = pool.state.lock().unwrap();
+    if let Some(group) = job.group {
+        if group.pending.fetch_sub(1, Ordering::Relaxed) == 1 {
+            group.changed.notify_one();
+        }
+    }
+    state.pending -= 1;
+    if state.pending == 0 {
+        pool.ready.notify_all();
+    }
+}
+
 fn work(pool: &Pool, index: usize, joining: Option<&Arc<Group>>) {
     let mut state = pool.state.lock().unwrap();
     loop {
@@ -76,22 +106,8 @@ fn work(pool: &Pool, index: usize, joining: Option<&Arc<Group>>) {
         });
         if let Some(job) = job {
             drop(state);
-            let worker = VowSchedWorker {
-                pool,
-                index,
-                group: job.group.as_ref(),
-            };
-            invoke(&worker, job.entry, job.arg);
+            execute(pool, index, job);
             state = pool.state.lock().unwrap();
-            if let Some(group) = job.group {
-                if group.pending.fetch_sub(1, Ordering::Relaxed) == 1 {
-                    group.changed.notify_one();
-                }
-            }
-            state.pending -= 1;
-            if state.pending == 0 {
-                pool.ready.notify_all();
-            }
         } else {
             let signal = joining.map_or(&pool.ready, |group| &group.changed);
             state = signal.wait(state).unwrap();
@@ -211,6 +227,16 @@ pub unsafe extern "C" fn vow_sched_submit(
     let (Some(worker), Some(entry)) = (worker.as_ref(), entry) else {
         return status(VOW_E_INVALID_INPUT);
     };
+    enqueue(worker, entry, arg, None);
+    VOW_OK
+}
+
+fn enqueue(
+    worker: &VowSchedWorker<'_>,
+    entry: VowSchedEntry,
+    arg: *mut c_void,
+    completion: Option<Arc<VowSchedTask>>,
+) {
     let mut state = worker.pool.state.lock().unwrap();
     if let Some(group) = worker.group {
         group.pending.fetch_add(1, Ordering::Relaxed);
@@ -218,11 +244,74 @@ pub unsafe extern "C" fn vow_sched_submit(
     }
     state.queues[worker.index].push_back(Job {
         group: worker.group.cloned(),
+        completion,
         entry,
         arg,
     });
     state.pending += 1;
     drop(state);
     worker.pool.ready.notify_one();
+}
+
+/// Queue one task and return an owned completion handle. The queued entry
+/// holds its own reference so dropping the handle never cancels the job.
+#[no_mangle]
+pub unsafe extern "C" fn vow_sched_spawn(
+    worker: *const VowSchedWorker<'_>,
+    entry: Option<VowSchedEntry>,
+    arg: *mut c_void,
+    out: *mut *const VowSchedTask,
+) -> VowStatus {
+    let (Some(worker), Some(entry)) = (worker.as_ref(), entry) else {
+        return status(VOW_E_INVALID_INPUT);
+    };
+    if out.is_null() {
+        return status(VOW_E_INVALID_INPUT);
+    }
+    let task = Arc::new(VowSchedTask::default());
+    enqueue(worker, entry, arg, Some(task.clone()));
+    out.write(Arc::into_raw(task));
     VOW_OK
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_sched_task_done(task: *const VowSchedTask) -> u8 {
+    u8::from(*(*task).done.lock().unwrap())
+}
+
+/// If the target is still queued here, run it directly. This also permits
+/// nested joins on a single worker without executing unrelated entries.
+#[no_mangle]
+pub unsafe extern "C" fn vow_sched_task_join(task: *const VowSchedTask) {
+    if vow_sched_task_done(task) != 0 {
+        return;
+    }
+    if let Some(worker) = WORKER.get().cast::<VowSchedWorker<'_>>().as_ref() {
+        let job = {
+            let mut state = worker.pool.state.lock().unwrap();
+            state.queues.iter_mut().find_map(|q| {
+                let pos = q.iter().position(|j| {
+                    j.completion
+                        .as_ref()
+                        .is_some_and(|c| Arc::as_ptr(c) == task)
+                })?;
+                q.remove(pos)
+            })
+        };
+        if let Some(job) = job {
+            execute(worker.pool, worker.index, job);
+            return;
+        }
+    }
+    let task = &*task;
+    drop(
+        task.changed
+            .wait_while(task.done.lock().unwrap(), |done| !*done)
+            .unwrap(),
+    );
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_sched_task_drop(task: *const VowSchedTask) {
+    drop(Arc::from_raw(task));
 }
