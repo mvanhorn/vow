@@ -287,3 +287,70 @@ fn main() {
         assert!(stderr.contains("panic: integer overflow"), "{stderr}");
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_division_remainder_and_shift_boundaries() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"
+fn main() {
+    let x: Int8 = -17
+    let y: UInt8 = 240
+    if !(x / 4 == -4 && x % 4 == -1 && x >> 2 == -5 && y >> 4 == 15 && y << 1 == 224) {
+        let _ = y / 0
+    }
+}
+"#,
+    );
+    let o = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    for (expr, reason) in [
+        ("x / 0", "division by zero"),
+        ("x % 0", "division by zero"),
+        ("x / -1", "integer overflow"),
+        ("x % -1", "integer overflow"),
+        ("-x", "integer overflow"),
+        ("x >> -1", "shift out of range"),
+        ("x << 8", "shift out of range"),
+    ] {
+        let source = file(&format!(
+            "fn main() {{ let x: Int8 = -128; let _ = {expr} }}"
+        ));
+        let result = vow(&["run", "--backend", "llvm", source.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(101), "{expr}: {stderr}");
+        assert!(stderr.contains(reason), "{expr}: {stderr}");
+    }
+}
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_float_results_and_unordered_comparisons() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"
+fn calc(a: Float, b: Float) -> Float { (a * b + b) / b - 1.0 }
+fn main() {
+    let nan = 0.0 / 0.0
+    let a: Float32 = 5.5
+    if calc(-3.0, 2.0) != -3.0 || a % 2.0 != 1.5 || nan == nan || !(nan != nan) || nan < 1.0 || nan >= 1.0 {
+        let n: Int8 = 127
+        let _ = n + 1
+    }
+}
+"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let result = vow(&["run", "--backend", backend, src.to_str().unwrap()]);
+        assert!(
+            result.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}

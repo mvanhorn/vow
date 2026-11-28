@@ -4,8 +4,107 @@ use inkwell::builder::Builder;
 use inkwell::context::Context;
 use inkwell::intrinsics::Intrinsic;
 use inkwell::module::Module;
-use inkwell::values::IntValue;
-use vow_ir::ir::BinOp;
+use inkwell::values::{BasicValueEnum, FloatValue, IntValue};
+use inkwell::{FloatPredicate, IntPredicate};
+use vow_ir::ir::{BinOp, Type};
+
+pub(crate) fn binary<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    builder: &Builder<'ctx>,
+    op: BinOp,
+    ty: &Type,
+    lhs: Option<BasicValueEnum<'ctx>>,
+    rhs: Option<BasicValueEnum<'ctx>>,
+) -> Result<BasicValueEnum<'ctx>, String> {
+    match (lhs, rhs) {
+        (Some(BasicValueEnum::FloatValue(a)), Some(BasicValueEnum::FloatValue(b))) => {
+            float_binary(ctx, builder, op, a, b)
+        }
+        (Some(BasicValueEnum::IntValue(a)), Some(BasicValueEnum::IntValue(b))) => {
+            let signed = matches!(ty, Type::Int { signed: true, .. });
+            let v = match op {
+                BinOp::Add
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::Div
+                | BinOp::Rem
+                | BinOp::Shl
+                | BinOp::Shr => Ok(checked(ctx, module, builder, op, signed, a, b)?),
+                BinOp::WAdd => builder.build_int_add(a, b, "wrap_add"),
+                BinOp::WSub => builder.build_int_sub(a, b, "wrap_sub"),
+                BinOp::WMul => builder.build_int_mul(a, b, "wrap_mul"),
+                BinOp::And => builder.build_and(a, b, "and"),
+                BinOp::Or => builder.build_or(a, b, "or"),
+                BinOp::Xor => builder.build_xor(a, b, "xor"),
+                BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let pred = match (op, signed) {
+                        (BinOp::Eq, _) => IntPredicate::EQ,
+                        (BinOp::Ne, _) => IntPredicate::NE,
+                        (BinOp::Lt, true) => IntPredicate::SLT,
+                        (BinOp::Lt, false) => IntPredicate::ULT,
+                        (BinOp::Le, true) => IntPredicate::SLE,
+                        (BinOp::Le, false) => IntPredicate::ULE,
+                        (BinOp::Gt, true) => IntPredicate::SGT,
+                        (BinOp::Gt, false) => IntPredicate::UGT,
+                        (BinOp::Ge, true) => IntPredicate::SGE,
+                        (BinOp::Ge, false) => IntPredicate::UGE,
+                        _ => unreachable!(),
+                    };
+                    builder
+                        .build_int_compare(pred, a, b, "compare")
+                        .and_then(|bit| builder.build_int_z_extend(bit, ctx.i8_type(), "bool"))
+                }
+            }
+            .map_err(|e| e.to_string())?;
+            Ok(v.into())
+        }
+        (None, None) if matches!(ty, Type::Unit | Type::Never) => Ok(ctx
+            .i8_type()
+            .const_int(
+                u64::from(matches!(op, BinOp::Eq | BinOp::Le | BinOp::Ge)),
+                false,
+            )
+            .into()),
+        _ => Err(format!("unsupported operands for {op:?} on {ty:?}")),
+    }
+}
+
+fn float_binary<'ctx>(
+    ctx: &'ctx Context,
+    builder: &Builder<'ctx>,
+    op: BinOp,
+    a: FloatValue<'ctx>,
+    b: FloatValue<'ctx>,
+) -> Result<BasicValueEnum<'ctx>, String> {
+    let value = match op {
+        BinOp::Add | BinOp::WAdd => builder.build_float_add(a, b, "sum"),
+        BinOp::Sub | BinOp::WSub => builder.build_float_sub(a, b, "difference"),
+        BinOp::Mul | BinOp::WMul => builder.build_float_mul(a, b, "product"),
+        BinOp::Div => builder.build_float_div(a, b, "quotient"),
+        BinOp::Rem => builder.build_float_rem(a, b, "remainder"),
+        _ => {
+            let pred = match op {
+                BinOp::Eq => FloatPredicate::OEQ,
+                BinOp::Ne => FloatPredicate::UNE,
+                BinOp::Lt => FloatPredicate::OLT,
+                BinOp::Le => FloatPredicate::OLE,
+                BinOp::Gt => FloatPredicate::OGT,
+                BinOp::Ge => FloatPredicate::OGE,
+                _ => return Err(format!("invalid floating-point operation {op:?}")),
+            };
+            let flag = builder
+                .build_float_compare(pred, a, b, "compare")
+                .map_err(|e| e.to_string())?;
+            return builder
+                .build_int_z_extend(flag, ctx.i8_type(), "bool")
+                .map(Into::into)
+                .map_err(|e| e.to_string());
+        }
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(value.into())
+}
 
 pub(crate) fn checked<'ctx>(
     ctx: &'ctx Context,
@@ -16,6 +115,51 @@ pub(crate) fn checked<'ctx>(
     lhs: IntValue<'ctx>,
     rhs: IntValue<'ctx>,
 ) -> Result<IntValue<'ctx>, String> {
+    let ty = lhs.get_type();
+    let width = ty.get_bit_width();
+    if matches!(op, BinOp::Div | BinOp::Rem) {
+        let zero = builder
+            .build_int_compare(IntPredicate::EQ, rhs, ty.const_zero(), "zero_divisor")
+            .map_err(|e| e.to_string())?;
+        trap_if(ctx, module, builder, zero, 2)?;
+        if signed {
+            let min = ty.const_int(1u64 << (width - 1), false);
+            let at_min = builder
+                .build_int_compare(IntPredicate::EQ, lhs, min, "at_min")
+                .map_err(|e| e.to_string())?;
+            let minus_one = builder
+                .build_int_compare(IntPredicate::EQ, rhs, ty.const_all_ones(), "minus_one")
+                .map_err(|e| e.to_string())?;
+            let overflow = builder
+                .build_and(at_min, minus_one, "overflow")
+                .map_err(|e| e.to_string())?;
+            trap_if(ctx, module, builder, overflow, 1)?;
+        }
+        return match (op, signed) {
+            (BinOp::Div, true) => builder.build_int_signed_div(lhs, rhs, "quotient"),
+            (BinOp::Div, false) => builder.build_int_unsigned_div(lhs, rhs, "quotient"),
+            (_, true) => builder.build_int_signed_rem(lhs, rhs, "remainder"),
+            (_, false) => builder.build_int_unsigned_rem(lhs, rhs, "remainder"),
+        }
+        .map_err(|e| e.to_string());
+    }
+    if matches!(op, BinOp::Shl | BinOp::Shr) {
+        let invalid = builder
+            .build_int_compare(
+                IntPredicate::UGE,
+                rhs,
+                ty.const_int(width.into(), false),
+                "invalid_shift",
+            )
+            .map_err(|e| e.to_string())?;
+        trap_if(ctx, module, builder, invalid, 6)?;
+        return if op == BinOp::Shl {
+            builder.build_left_shift(lhs, rhs, "shift_left")
+        } else {
+            builder.build_right_shift(lhs, rhs, signed, "shift_right")
+        }
+        .map_err(|e| e.to_string());
+    }
     let name = match (op, signed) {
         (BinOp::Add, true) => "llvm.sadd.with.overflow",
         (BinOp::Add, false) => "llvm.uadd.with.overflow",

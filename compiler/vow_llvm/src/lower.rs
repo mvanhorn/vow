@@ -115,69 +115,66 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                             Rvalue::Read(src) if src.proj.is_empty() => {
                                 read(&Operand::Copy(src.local))?
                             }
-                            Rvalue::BinOp(op, lhs, rhs) => {
-                                let (
-                                    Some(BasicValueEnum::IntValue(a)),
-                                    Some(BasicValueEnum::IntValue(b)),
-                                ) = (read(lhs)?, read(rhs)?)
-                                else {
-                                    return Err(unsupported(f, rhs));
+                            Rvalue::UnOp(op, operand) => {
+                                use vow_ir::ir::UnOp;
+                                let ty = p.types.get(f.local_ty(place.local));
+                                let v = match (op, ty, read(operand)?) {
+                                    (
+                                        UnOp::Neg,
+                                        Type::Float { .. },
+                                        Some(BasicValueEnum::FloatValue(x)),
+                                    ) => builder
+                                        .build_float_neg(x, "neg")
+                                        .map_err(|e| e.to_string())?
+                                        .into(),
+                                    (
+                                        UnOp::Neg,
+                                        Type::Int { signed, .. },
+                                        Some(BasicValueEnum::IntValue(x)),
+                                    ) => crate::arithmetic::checked(
+                                        ctx,
+                                        module,
+                                        &builder,
+                                        BinOp::Sub,
+                                        *signed,
+                                        x.get_type().const_zero(),
+                                        x,
+                                    )?
+                                    .into(),
+                                    (UnOp::Not, Type::Bool, Some(BasicValueEnum::IntValue(x))) => {
+                                        builder
+                                            .build_xor(x, x.get_type().const_int(1, false), "not")
+                                            .map_err(|e| e.to_string())?
+                                            .into()
+                                    }
+                                    (
+                                        UnOp::Not,
+                                        Type::Int { .. },
+                                        Some(BasicValueEnum::IntValue(x)),
+                                    ) => builder
+                                        .build_not(x, "complement")
+                                        .map_err(|e| e.to_string())?
+                                        .into(),
+                                    _ => return Err(unsupported(f, rhs)),
                                 };
-                                let operand_ty = match lhs {
+                                Some(v)
+                            }
+                            Rvalue::BinOp(op, lhs, rhs) => {
+                                let ty = match lhs {
                                     Operand::Copy(local) | Operand::Move(local) => {
                                         f.local_ty(*local)
                                     }
                                     Operand::Const(_, ty) => *ty,
                                 };
-                                let signed = matches!(
-                                    p.types.get(operand_ty),
-                                    Type::Int { signed: true, .. }
-                                );
-                                let v = match op {
-                                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
-                                        Ok(crate::arithmetic::checked(
-                                            ctx, module, &builder, *op, signed, a, b,
-                                        )?)
-                                    }
-                                    BinOp::WAdd => builder.build_int_add(a, b, "wrap_add"),
-                                    BinOp::WSub => builder.build_int_sub(a, b, "wrap_sub"),
-                                    BinOp::WMul => builder.build_int_mul(a, b, "wrap_mul"),
-                                    BinOp::And => builder.build_and(a, b, "and"),
-                                    BinOp::Or => builder.build_or(a, b, "or"),
-                                    BinOp::Xor => builder.build_xor(a, b, "xor"),
-                                    BinOp::Eq
-                                    | BinOp::Ne
-                                    | BinOp::Lt
-                                    | BinOp::Le
-                                    | BinOp::Gt
-                                    | BinOp::Ge => {
-                                        let pred = match (op, signed) {
-                                            (BinOp::Eq, _) => IntPredicate::EQ,
-                                            (BinOp::Ne, _) => IntPredicate::NE,
-                                            (BinOp::Lt, true) => IntPredicate::SLT,
-                                            (BinOp::Lt, false) => IntPredicate::ULT,
-                                            (BinOp::Le, true) => IntPredicate::SLE,
-                                            (BinOp::Le, false) => IntPredicate::ULE,
-                                            (BinOp::Gt, true) => IntPredicate::SGT,
-                                            (BinOp::Gt, false) => IntPredicate::UGT,
-                                            (BinOp::Ge, true) => IntPredicate::SGE,
-                                            (BinOp::Ge, false) => IntPredicate::UGE,
-                                            _ => unreachable!(),
-                                        };
-                                        builder.build_int_compare(pred, a, b, "compare").and_then(
-                                            |bit| {
-                                                builder.build_int_z_extend(
-                                                    bit,
-                                                    ctx.i8_type(),
-                                                    "bool",
-                                                )
-                                            },
-                                        )
-                                    }
-                                    other => return Err(unsupported(f, other)),
-                                }
-                                .map_err(|e| e.to_string())?;
-                                Some(v.into())
+                                Some(crate::arithmetic::binary(
+                                    ctx,
+                                    module,
+                                    &builder,
+                                    *op,
+                                    p.types.get(ty),
+                                    read(lhs)?,
+                                    read(rhs)?,
+                                )?)
                             }
                             other => return Err(unsupported(f, other)),
                         };
