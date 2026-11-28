@@ -92,11 +92,16 @@ impl FnCx<'_, '_> {
             }
             return self.unit_const();
         }
-        if matches!(name, "__map_insert_entry" | "__set_insert_entry") {
+        let map_helper = match name {
+            "__map_insert_entry" | "__set_insert_entry" => Some("__map_insert"),
+            "__map_update_entry" => Some("__map_update"),
+            _ => None,
+        };
+        if let Some(helper) = map_helper {
             // Map and Set already have the helper's __Map representation.
             // Pass the caller's place through so a unique table stays unique.
-            let Some(item) = self.l.prelude_item("__map_insert") else {
-                self.l.error("missing prelude helper __map_insert");
+            let Some(item) = self.l.prelude_item(helper) else {
+                self.l.error(format!("missing prelude helper {helper}"));
                 return self.unit_const();
             };
             let mut args = avs;

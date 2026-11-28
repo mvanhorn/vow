@@ -1,0 +1,23 @@
+// spec: 2.9, 15.2
+fn main() uses io {
+    var m: Map[Int, Str] = {}
+    for i in 0..128 {
+        m.update(i, "", fn(_) => i.to_str())
+    }
+    let snapshot = m
+    m.update(31, "missing", fn(value) uses io {
+        print(value)
+        value + snapshot[32]
+    })
+    let _ = m.remove(0)
+    m.update(128, "new", fn(value) uses io {
+        print(value)
+        value + snapshot[0]
+    })
+    print(m[31])
+    print(m[128])
+    print(snapshot[31])
+    print(snapshot.contains(128))
+    print(m.keys().first())
+    print(m.keys().last())
+}

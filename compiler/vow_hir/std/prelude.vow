@@ -1920,15 +1920,7 @@ impl[K, V] Map[K, V] {
     }
     // Sets key to f of its current value, or of default when it is missing.
     pub fn update(inout self, key: K, default: V, f: fn(V) -> V uses *) {
-        var m = __map_in(self)
-        let i = __map_find(m, key)
-        if i < 0 {
-            __map_insert(inout m, key, f(default))
-        } else {
-            let v = f(__list_get(m.vals, i))
-            __list_set(inout m.vals, i, v)
-        }
-        self = __map_out(m)
+        __map_update_entry(inout self, key, default, f)
     }
     pub fn keys(self) -> [K] {
         __map_in(self).keys
@@ -3479,6 +3471,7 @@ fn __map_out[K, V](m: __Map[K, V]) -> Map[K, V]
 fn __set_in[T](s: Set[T]) -> __Map[T, ()]
 fn __set_out[T](m: __Map[T, ()]) -> Set[T]
 fn __map_insert_entry[K, V](inout m: Map[K, V], key: K, value: V)
+fn __map_update_entry[K, V](inout m: Map[K, V], key: K, default: V, f: fn(V) -> V uses *)
 fn __set_insert_entry[T](inout s: Set[T], key: T)
 fn __range_in[T](r: Range[T]) -> __Range[T]
 fn __hasher_in(h: Hasher) -> __Hasher
@@ -3988,6 +3981,17 @@ fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
         slot = (slot + 1) & (cap - 1)
     }
     __list_set(inout m.index, slot, n)
+}
+
+fn __map_update[K, V](inout m: __Map[K, V], key: K, default: V, f: fn(V) -> V uses *) {
+    let i = __map_find(m, key)
+    if i < 0 {
+        let value = f(default)
+        __map_insert(inout m, key, value)
+    } else {
+        let value = f(__list_get(m.vals, i))
+        __list_set(inout m.vals, i, value)
+    }
 }
 
 fn __int_m_abs(x: Int) -> Int {
