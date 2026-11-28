@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+vow_ir.workspace = true
 inkwell = { version = "=0.11.0", default-features = false, features = ["llvm23-1-prefer-dynamic", "target-x86", "target-aarch64"] }
 
 [dev-dependencies]

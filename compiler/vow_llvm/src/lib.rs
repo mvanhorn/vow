@@ -1,5 +1,7 @@
 //! Object emission for the Vow release backend.
 
+pub mod abi;
+
 use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{
@@ -50,6 +52,7 @@ mod tests {
     use super::*;
     use inkwell::context::Context;
     use object::{Architecture, BinaryFormat, Object, ObjectSymbol};
+    use vow_ir::ir::{Type, Types};
 
     #[test]
     fn emits_exported_functions_for_all_vow_targets() {
@@ -67,7 +70,13 @@ mod tests {
                 let module = ctx.create_module("vow");
                 let machine = configure(&module, &format!("{arch}-{suffix}")).unwrap();
                 let ty = ctx.i64_type();
-                let f = module.add_function("answer", ty.fn_type(&[], false), None);
+                let mut types = Types::default();
+                let int = types.intern(Type::Int {
+                    bits: 64,
+                    signed: true,
+                });
+                let signature = abi::signature(&ctx, &types, &[], int, false).unwrap();
+                let f = module.add_function("answer", signature, None);
                 let builder = ctx.create_builder();
                 builder.position_at_end(ctx.append_basic_block(f, "entry"));
                 builder
