@@ -13,11 +13,6 @@
 sections = ["13", "18"]
 tests = [
     "run/handle_copies_share_resource.vow",
-    # Audit finding 8 (runtime, owned by the codegen work): interface
-    # requires and ensures are not checked at run time yet (9.5).
-    "run/interface_contracts_through_bound.vow",
-    "run/interface_ensures_on_concrete_call.vow",
-    "run/interface_ensures_through_any.vow",
     "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
@@ -46,11 +41,6 @@ tests = []
 sections = ["13", "18"]
 tests = [
     "run/handle_copies_share_resource.vow",
-    # Audit finding 8 (runtime, owned by the codegen work): interface
-    # requires and ensures are not checked at run time yet (9.5).
-    "run/interface_contracts_through_bound.vow",
-    "run/interface_ensures_on_concrete_call.vow",
-    "run/interface_ensures_through_any.vow",
     "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
