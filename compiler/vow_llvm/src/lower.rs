@@ -106,12 +106,26 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                         blocks[no.0 as usize],
                     )
                 }
+                Terminator::Switch(op, arms, default) => {
+                    let Some(BasicValueEnum::IntValue(value)) = read(op)? else {
+                        return Err(format!("non-integer switch in {}", f.name));
+                    };
+                    let cases = arms
+                        .iter()
+                        .map(|(label, dest)| {
+                            (
+                                value.get_type().const_int(*label as u64, false),
+                                blocks[dest.0 as usize],
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    builder.build_switch(value, blocks[default.0 as usize], &cases)
+                }
                 Terminator::Return(op) => match read(op)? {
                     Some(v) => builder.build_return(Some(&v)),
                     None => builder.build_return(None),
                 },
                 Terminator::Unreachable => builder.build_unreachable(),
-                other => return Err(unsupported(f, other)),
             }
             .map_err(|e| e.to_string())?;
         }
@@ -215,5 +229,57 @@ mod tests {
             .run_passes("default<O3>", &machine, PassBuilderOptions::create())
             .unwrap();
         assert!(module.print_to_string().to_string().contains("ret i32 42"));
+    }
+    #[test]
+    fn switch_uses_the_discriminant_width_and_falls_back_to_default() {
+        for (input, expected) in [(-1, 17), (1, 29), (-2, 31)] {
+            let mut program = Program::default();
+            let byte = program.types.intern(Type::Int {
+                bits: 8,
+                signed: true,
+            });
+            let constant = |n| Operand::Const(Const::Int(n), byte);
+            let terms = [
+                Terminator::Switch(
+                    constant(input),
+                    vec![(-1, BlockId(1)), (1, BlockId(2))],
+                    BlockId(3),
+                ),
+                Terminator::Return(constant(17)),
+                Terminator::Return(constant(29)),
+                Terminator::Return(constant(31)),
+            ];
+            program.funcs.push(Func {
+                name: "select_case".into(),
+                user: true,
+                locals: vec![],
+                params: vec![],
+                ret: byte,
+                blocks: terms
+                    .into_iter()
+                    .map(|term| Block {
+                        stmts: vec![],
+                        term,
+                        term_loc: 0,
+                    })
+                    .collect(),
+                env: false,
+            });
+            let ctx = Context::create();
+            let module = ctx.create_module("switch");
+            let machine = crate::configure(&module, "x86_64-unknown-linux-musl").unwrap();
+            lower(&ctx, &module, &program).unwrap();
+            module
+                .get_function("vow_f0")
+                .unwrap()
+                .set_linkage(Linkage::External);
+            module
+                .run_passes("default<O3>", &machine, PassBuilderOptions::create())
+                .unwrap();
+            assert!(module
+                .print_to_string()
+                .to_string()
+                .contains(&format!("ret i8 {expected}")));
+        }
     }
 }
