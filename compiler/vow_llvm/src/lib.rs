@@ -21,6 +21,14 @@ use std::sync::Once;
 
 /// The target and data layout must be set before any target-dependent IR is built.
 pub fn configure(module: &Module<'_>, triple: &str) -> Result<TargetMachine, String> {
+    configure_with_level(module, triple, OptimizationLevel::Aggressive)
+}
+
+fn configure_with_level(
+    module: &Module<'_>,
+    triple: &str,
+    level: OptimizationLevel,
+) -> Result<TargetMachine, String> {
     static INITIALIZE: Once = Once::new();
     INITIALIZE.call_once(|| {
         let config = InitializationConfig::default();
@@ -34,7 +42,7 @@ pub fn configure(module: &Module<'_>, triple: &str) -> Result<TargetMachine, Str
             &triple,
             "generic",
             "",
-            OptimizationLevel::Aggressive,
+            level,
             RelocMode::PIC,
             CodeModel::Default,
         )
@@ -65,13 +73,26 @@ fn object_bytes(module: &Module<'_>, machine: &TargetMachine) -> Result<Vec<u8>,
 }
 
 /// Compile a checked Vow program to an object for the native linker.
-pub fn compile(program: &vow_ir::ir::Program, triple: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub fn compile(
+    program: &vow_ir::ir::Program,
+    triple: &str,
+    optimized: bool,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
     let ctx = inkwell::context::Context::create();
     let module = ctx.create_module("vow");
-    let machine = configure(&module, triple)?;
-    lower::lower(&ctx, &module, program)?;
+    let level = if optimized {
+        OptimizationLevel::Aggressive
+    } else {
+        OptimizationLevel::None
+    };
+    let machine = configure_with_level(&module, triple, level)?;
+    lower::lower(&ctx, &module, program, optimized)?;
     entry::define(&ctx, &module, program)?;
-    optimize(&module, &machine)?;
+    if optimized {
+        optimize(&module, &machine)?;
+    } else {
+        module.verify().map_err(|e| e.to_string())?;
+    }
     if let Some(path) = std::env::var_os("VOW_DUMP_LLVM_IR") {
         module
             .print_to_file(std::path::Path::new(&path))
@@ -98,7 +119,7 @@ mod tests {
     use vow_ir::ir::{Type, Types};
 
     #[test]
-    fn optimized_entry_retains_source_coordinates_on_all_targets() {
+    fn debugger_and_release_builds_retain_source_coordinates_on_all_targets() {
         use gimli::{ColumnType, DebugLine, DebugLineOffset, LittleEndian};
         use object::ObjectSection;
         use vow_ir::ir::*;
@@ -150,35 +171,40 @@ mod tests {
                 "pc-windows-gnullvm",
             ] {
                 let target = format!("{arch}-{suffix}");
-                let (bytes, table) = compile(&program, &target).unwrap();
-                let table = object::File::parse(table.as_slice()).unwrap();
-                let f = table
-                    .symbols()
-                    .find(|s| s.is_undefined() && matches!(s.name(), Ok("vow_f0" | "_vow_f0")))
-                    .expect("trace table references its function");
-                let entries = table
-                    .sections()
-                    .flat_map(|s| s.relocations())
-                    .filter(|(_, r)| r.target() == object::RelocationTarget::Symbol(f.index()))
-                    .count();
-                assert!(
-                    entries >= 2,
-                    "missing located instruction range for {target}"
-                );
-                let obj = object::File::parse(bytes.as_slice()).unwrap();
-                let section = obj.section_by_name(".debug_line").expect(&target);
-                let lines = DebugLine::new(section.data().unwrap(), LittleEndian);
-                let mut rows = lines
-                    .program(DebugLineOffset(0), 8, None, None)
-                    .unwrap()
-                    .rows();
-                let mut found = false;
-                while let Some((_, row)) = rows.next_row().unwrap() {
-                    found |= !row.end_sequence()
-                        && row.line().is_some_and(|n| n.get() == 7)
-                        && matches!(row.column(), ColumnType::Column(n) if n.get() == 11);
+                for optimized in [false, true] {
+                    let (bytes, table) = compile(&program, &target, optimized).unwrap();
+                    let table = object::File::parse(table.as_slice()).unwrap();
+                    let f = table
+                        .symbols()
+                        .find(|s| s.is_undefined() && matches!(s.name(), Ok("vow_f0" | "_vow_f0")))
+                        .expect("trace table references its function");
+                    let entries = table
+                        .sections()
+                        .flat_map(|s| s.relocations())
+                        .filter(|(_, r)| r.target() == object::RelocationTarget::Symbol(f.index()))
+                        .count();
+                    assert!(
+                        entries >= 2,
+                        "missing located instruction range for {target}"
+                    );
+                    let obj = object::File::parse(bytes.as_slice()).unwrap();
+                    let section = obj.section_by_name(".debug_line").expect(&target);
+                    let lines = DebugLine::new(section.data().unwrap(), LittleEndian);
+                    let mut rows = lines
+                        .program(DebugLineOffset(0), 8, None, None)
+                        .unwrap()
+                        .rows();
+                    let mut found = false;
+                    while let Some((_, row)) = rows.next_row().unwrap() {
+                        found |= !row.end_sequence()
+                            && row.line().is_some_and(|n| n.get() == 7)
+                            && matches!(row.column(), ColumnType::Column(n) if n.get() == 11);
+                    }
+                    assert!(
+                        found,
+                        "missing source row for {target} (optimized={optimized})"
+                    );
                 }
-                assert!(found, "missing source row for {target}");
             }
         }
     }

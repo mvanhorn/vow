@@ -15,6 +15,7 @@ pub struct BuildOpts {
     pub path: PathBuf,
     pub args: Vec<String>,
     pub release: bool,
+    pub debugger: bool,
     /// `vow test --filter text`: only tests whose name contains it.
     pub filter: Option<String>,
 }
@@ -27,6 +28,7 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
         path: PathBuf::from("."),
         args: Vec::new(),
         release: false,
+        debugger: false,
         filter: None,
     };
     let mut path = None;
@@ -54,6 +56,7 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
                     args.get(i).cloned().ok_or("`-o` needs a path")?,
                 ));
             }
+            "--debugger" if cmd == "build" => o.debugger = true,
             "--release" => o.release = true,
             "--filter" if cmd == "test" => {
                 i += 1;
@@ -85,7 +88,15 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
         o.path = p;
     }
     if o.backend.is_empty() {
-        o.backend = if o.release { "llvm" } else { "cranelift" }.into();
+        o.backend = if o.release || o.debugger {
+            "llvm"
+        } else {
+            "cranelift"
+        }
+        .into();
+    }
+    if o.debugger && o.backend != "llvm" {
+        return Err("`--debugger` requires the LLVM backend".into());
     }
     Ok(o)
 }
@@ -337,7 +348,7 @@ fn build_native(
         ExitCode::from(EXIT_BUG)
     })?;
     let exe = crate::native::exe_in(dir.path(), &target);
-    if let Err(e) = crate::native::build(p, &o.backend, &target, o.release, &exe) {
+    if let Err(e) = crate::native::build(p, &target, o, &exe) {
         eprintln!("error: {e}");
         return Err(ExitCode::from(EXIT_BUG));
     }
@@ -364,7 +375,7 @@ pub fn build(o: BuildOpts) -> ExitCode {
         .output
         .clone()
         .unwrap_or_else(|| crate::native::default_output(&o.path, &target));
-    match crate::native::build(&p, &o.backend, &target, o.release, &out) {
+    match crate::native::build(&p, &target, &o, &out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");

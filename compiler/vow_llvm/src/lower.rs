@@ -105,8 +105,13 @@ fn early_return(id: vow_ir::ir::FuncId, f: &Func, p: &Program) -> Option<EarlyRe
 }
 
 /// Declare the entire program first so later lowering can reference forward and recursive calls.
-pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Result<(), String> {
-    let debug = crate::debug::DebugInfo::new(ctx, module, p);
+pub fn lower<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    p: &Program,
+    optimized: bool,
+) -> Result<(), String> {
+    let debug = crate::debug::DebugInfo::new(ctx, module, p, optimized);
     let mut bodies = Vec::new();
     for (i, f) in p
         .funcs
@@ -123,6 +128,9 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         let sig = signature(ctx, &p.types, &params, f.ret, false)?;
         let value = module.add_function(&format!("vow_f{i}"), sig, Some(Linkage::Internal));
         bodies.push((f, value, None));
+        if !optimized {
+            continue;
+        }
         if let Some(path) = early_return(vow_ir::ir::FuncId(i as u32), f, p) {
             let wrapper =
                 module.add_function(&format!("vow_fast{i}"), sig, Some(Linkage::Internal));
@@ -1028,7 +1036,7 @@ mod tests {
         let ctx = Context::create();
         let module = ctx.create_module("branch");
         let machine = crate::configure(&module, "aarch64-apple-darwin").unwrap();
-        lower(&ctx, &module, &program).unwrap();
+        lower(&ctx, &module, &program, true).unwrap();
         module
             .get_function("vow_f0")
             .unwrap()
@@ -1101,7 +1109,7 @@ mod tests {
         let ctx = Context::create();
         let module = ctx.create_module("forward");
         let machine = crate::configure(&module, "aarch64-apple-darwin").unwrap();
-        lower(&ctx, &module, &program).unwrap();
+        lower(&ctx, &module, &program, true).unwrap();
         module
             .get_function("vow_f0")
             .unwrap()
@@ -1153,7 +1161,7 @@ mod tests {
                 let ctx = Context::create();
                 let module = ctx.create_module("compare");
                 let machine = crate::configure(&module, "aarch64-apple-darwin").unwrap();
-                lower(&ctx, &module, &program).unwrap();
+                lower(&ctx, &module, &program, true).unwrap();
                 module
                     .get_function("vow_f0")
                     .unwrap()
@@ -1209,7 +1217,7 @@ mod tests {
             let ctx = Context::create();
             let module = ctx.create_module("switch");
             let machine = crate::configure(&module, "x86_64-unknown-linux-musl").unwrap();
-            lower(&ctx, &module, &program).unwrap();
+            lower(&ctx, &module, &program, true).unwrap();
             module
                 .get_function("vow_f0")
                 .unwrap()

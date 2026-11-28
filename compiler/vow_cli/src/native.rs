@@ -263,11 +263,12 @@ fn driver_cmd(
 /// for native debuggers. Panic traces use the separate Vow trace table.
 pub fn build(
     p: &vow_ir::ir::Program,
-    backend: &str,
     target: &str,
-    release: bool,
+    options: &crate::build::BuildOpts,
     out: &Path,
 ) -> Result<(), String> {
+    let release = options.release;
+    let backend = options.backend.as_str();
     let o = vow_cranelift::Options {
         target: Some(target.to_string()),
         optimize: release,
@@ -276,7 +277,7 @@ pub fn build(
         "cranelift" => (vow_cranelift::compile(p, &o)?, None),
         #[cfg(feature = "llvm")]
         "llvm" => {
-            let (code, trace) = vow_llvm::compile(p, target)?;
+            let (code, trace) = vow_llvm::compile(p, target, release || !options.debugger)?;
             (code, Some(trace))
         }
         _ => return Err(format!("unavailable native backend {backend}")),

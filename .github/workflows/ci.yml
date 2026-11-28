@@ -194,6 +194,24 @@ jobs:
           "$tools/llvm-pdbutil.exe" dump -symbols -l debug-fib.exe.pdb > debug-symbols.txt
           grep -F 'S_GPROC32' debug-symbols.txt | grep -F '`fib`'
           grep -E 'bench[/\\]programs[/\\]fib[/\\]main\.vow' debug-symbols.txt
+      - name: Break on Vow source with the Windows debugging engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (!(Test-Path $cdb)) {
+            $setup = Join-Path $env:RUNNER_TEMP winsdksetup.exe
+            Invoke-WebRequest 'https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/winsdksetup.exe' -OutFile $setup
+            if ((Get-FileHash $setup).Hash -ne '6FA0FA27DB77A909F5ECB35183CB26A969A6775936780936FE239E4F9C66B458') { throw 'Unexpected SDK installer hash' }
+            $install = Start-Process $setup -ArgumentList '/quiet /norestart /features OptionId.WindowsDesktopDebuggers' -Wait -PassThru
+            if ($install.ExitCode -notin 0,3010) { throw "Debugger installation failed ($($install.ExitCode))" }
+          }
+          $exe = Join-Path $env:RUNNER_TEMP vowdebug.exe
+          target/debug/vow.exe build --debugger bench/programs/fib/main.vow -o $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $output = & $cdb -lines -y $env:RUNNER_TEMP -c 'bu vowdebug!fib; g; k; q' $exe 2>&1 | Out-String
+          Write-Host $output
+          if ($output -notmatch 'Breakpoint 0 hit' -or $output -notmatch 'main\.vow @ 2') { throw 'Vow source breakpoint did not hit' }
       - name: Verify macOS release symbols after temporary objects are removed
         if: runner.os == 'macOS'
         run: |

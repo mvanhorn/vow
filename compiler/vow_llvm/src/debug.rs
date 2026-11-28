@@ -14,10 +14,11 @@ pub(crate) struct DebugInfo<'ctx> {
     builder: DebugInfoBuilder<'ctx>,
     unit: DICompileUnit<'ctx>,
     directory: String,
+    optimized: bool,
 }
 
 impl<'ctx> DebugInfo<'ctx> {
-    pub fn new(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Self {
+    pub fn new(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program, optimized: bool) -> Self {
         let flags = ctx.i32_type();
         module.add_basic_value_flag(
             "Debug Info Version",
@@ -54,7 +55,7 @@ impl<'ctx> DebugInfo<'ctx> {
             source,
             &directory,
             "Vow",
-            true,
+            optimized,
             "",
             0,
             "",
@@ -69,6 +70,7 @@ impl<'ctx> DebugInfo<'ctx> {
             builder,
             unit,
             directory,
+            optimized,
         }
     }
 
@@ -121,7 +123,7 @@ impl<'ctx> DebugInfo<'ctx> {
             true,
             first.line,
             DIFlags::ZERO,
-            true,
+            self.optimized,
         );
         value.set_subprogram(scope);
         Some((scope, file))
