@@ -852,14 +852,31 @@ impl Infer<'_> {
     /// the concrete type `t` implements them (8.5, 8.6). A generic function
     /// or default method forwards these: calling it with `t` performs them.
     /// For `Iterable`, the effects of the iterator it returns are included.
+    /// The effects of the operations a generic function may perform through
+    /// a bound `t: iface`, once `t` is known (8.5): the implementation's
+    /// declared effects for each method of the interface, or the interface
+    /// method's own for a default method and for `any I`. A type parameter
+    /// forwards them on to its own instantiation.
     pub fn instance_effects(&self, t: &Ty, iface: ItemId, depth: u32) -> Effects {
         let r = self.resolve(t);
-        let Ty::Named(h, args) = &r else {
-            return Effects::NONE;
-        };
         if depth > 4 {
             return Effects::NONE;
         }
+        if let Ty::Any(..) = &r {
+            let mut out = Effects::NONE;
+            for i in with_supers(self.db, iface) {
+                for (_, iid) in &interface_def(self.db, i).methods {
+                    let sig = &fn_sig(self.db, *iid).sig;
+                    if !sig.star {
+                        out = out.union(sig.effects);
+                    }
+                }
+            }
+            return out;
+        }
+        let Ty::Named(h, args) = &r else {
+            return Effects::NONE;
+        };
         let mut out = Effects::NONE;
         for i in with_supers(self.db, iface) {
             let Some((imp, _)) = self.env().explicit_impl(*h, args, i, 0) else {
@@ -867,11 +884,13 @@ impl Infer<'_> {
             };
             let d = impl_def(self.db, imp);
             for (mname, iid) in &interface_def(self.db, i).methods {
-                if !fn_sig(self.db, *iid).sig.star {
-                    continue;
-                }
                 if let Some((_, m)) = d.methods.iter().find(|(n, _)| n == mname) {
                     out = out.union(fn_sig(self.db, *m).sig.effects);
+                } else {
+                    let sig = &fn_sig(self.db, *iid).sig;
+                    if !sig.star {
+                        out = out.union(sig.effects);
+                    }
                 }
             }
             if Some(i) == self.b.iterable {
@@ -1008,7 +1027,13 @@ impl Infer<'_> {
                 // A default interface method on a concrete type runs that
                 // type's implementations of the interface (8.5).
                 if info(self.db, m.owner).map(|i| i.kind) == Some(ItemKind::Interface) {
-                    c.effects = c.effects.union(self.instance_effects(&r, m.owner, 0));
+                    if matches!(r, Ty::Param(..) | Ty::Assoc(..)) {
+                        // Through a bound, a generic function forwards the
+                        // method's effects to its instantiation (8.5).
+                        c.star_value = true;
+                    } else {
+                        c.effects = c.effects.union(self.instance_effects(&r, m.owner, 0));
+                    }
                 }
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 if name == "spawn" && self.is_std_item(m.item) {
@@ -2204,8 +2229,19 @@ impl Infer<'_> {
             (None, Some(w)) => w.ret.clone(),
             _ => self.fresh(),
         };
+        // A written `uses` clause is the closure's effect set (6.6).
+        let declared = n.child(EFFECTS).map(|e| {
+            let (set, star, star_span) = self.lower.effects(&e);
+            if star {
+                if let Some(s) = star_span {
+                    self.lower.star_misplaced(s);
+                }
+            }
+            set
+        });
         self.closures.push(ClosureCx {
             effects: Effects::NONE,
+            declared,
             ret: ret.clone(),
             captures: Vec::new(),
             scope_depth: self.scopes.len(),
@@ -2360,7 +2396,7 @@ impl Infer<'_> {
         let f = FnTy {
             params: ptys,
             ret,
-            effects: cx.effects,
+            effects: cx.declared.unwrap_or(cx.effects),
             star: false,
         };
         (Ty::Fn(Arc::new(f)), caps)

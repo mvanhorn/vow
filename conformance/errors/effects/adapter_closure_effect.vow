@@ -1,5 +1,6 @@
 // spec: 8.5, 7.9
-// Consuming a lazy adapter has the effects of the closure it holds.
+// An adapter takes its closure as a `uses *` parameter, so creating it has
+// the closure's effects, whether or not it is consumed here.
 fn shout(x: Int) -> Int uses io {
     print(x)
     x
@@ -9,6 +10,11 @@ fn quiet(xs: [Int]) -> Int {
     xs.iter().map(shout).sum() // error: E0404 @5-25
 }
 
+fn lazy(xs: [Int]) {
+    let _ = xs.iter().map(fn(x) => shout(x)) // error: E0404 @13-45
+}
+
 fn main() uses io {
     print(quiet([1, 2]))
+    lazy([3])
 }

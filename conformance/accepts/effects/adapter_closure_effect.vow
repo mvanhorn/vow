@@ -1,0 +1,20 @@
+// spec: 8.5, 7.9
+// mode: check
+// The near miss: the functions that create the adapters declare `io`, and
+// consuming an adapter adds no effect.
+fn shout(x: Int) -> Int uses io {
+    print(x)
+    x
+}
+
+fn loud(xs: [Int]) -> Iter[Int] uses io {
+    xs.iter().map(shout)
+}
+
+fn total(it: Iter[Int]) -> Int {
+    it.sum()
+}
+
+fn main() uses io {
+    print(total(loud([1, 2])))
+}

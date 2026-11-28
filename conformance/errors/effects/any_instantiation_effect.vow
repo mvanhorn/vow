@@ -1,0 +1,15 @@
+// spec: 8.5, 8.6, 7.10
+// An instantiation with `any I` charges the interface method's effects.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+fn through[L: Logger](l: L) {
+    l.log("x")
+}
+
+fn quiet(l: any Logger) {
+    through(l) // error: E0404 @5-15
+}
+
+fn main() {}

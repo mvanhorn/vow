@@ -66,6 +66,8 @@ pub struct LoopCx {
 #[derive(Clone, Debug)]
 pub struct ClosureCx {
     pub effects: Effects,
+    /// The closure's written `uses` clause, which bounds its body (6.6).
+    pub declared: Option<Effects>,
     pub ret: Ty,
     /// Locals of enclosing functions it uses.
     pub captures: Vec<(String, Ty)>,
@@ -692,6 +694,15 @@ impl<'a> Infer<'a> {
         // A package's cap covers all of its code, closures included.
         if let Some(c) = self.closures.last_mut() {
             c.effects = c.effects.union(need);
+            let over = c.declared.map(|d| need.minus(d)).unwrap_or(Effects::NONE);
+            if !over.is_empty() {
+                let list = over.list();
+                let d = Diagnostic::error("E0404", self.loc(span), format!("`{what}` uses {list}, which this closure's `uses` clause does not declare"))
+                    .label(format!("needs {list}"))
+                    .note(format!("a closure that writes a `uses` clause performs only those effects (6.6); add {list} to it, or drop the clause to infer the effects"));
+                self.err(d);
+                return;
+            }
             self.check_cap(need, span, what);
             return;
         }

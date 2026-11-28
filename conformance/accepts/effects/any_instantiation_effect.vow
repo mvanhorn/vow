@@ -1,0 +1,16 @@
+// spec: 8.5, 8.6, 7.10
+// mode: check
+// The near miss: the caller declares the interface method's effects.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+fn through[L: Logger](l: L) {
+    l.log("x")
+}
+
+fn loud(l: any Logger) uses io {
+    through(l)
+}
+
+fn main() {}

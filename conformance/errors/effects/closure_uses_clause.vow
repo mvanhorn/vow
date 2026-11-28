@@ -1,0 +1,11 @@
+// spec: 6.6, 8.3
+// A closure that writes a `uses` clause performs only those effects, and
+// its type carries the written set.
+fn main() uses io, fs {
+    let narrow = fn() uses fs {
+        print("x") // error: E0404 @9-19
+    }
+    let wide: fn() = fn() uses io {} // error: E0301 @22-37
+    narrow()
+    wide()
+}

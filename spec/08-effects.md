@@ -73,7 +73,9 @@ fn main() uses io {
 
 A generic function forwards the effects of the operations it performs through its type parameters, the same way `uses *` does for parameters: calling a value whose type is a type parameter with a function bound, and calling an interface method through a bound. Its signature declares only the effects of its own operations. At each instantiation, the effects of a call are the declared effects plus the effects of the instantiated operations.
 
-This is how lazy iterator adapters (7.9) carry the effects of the closures they hold: `lines.iter().map(fn(l) => log(l))` has no effects until it is consumed, and consuming it has the effects of `log`.
+Calling an interface method through a bound inside a generic function needs no declaration, even when the interface method declares effects; at an instantiation the call charges the declared effects of the implementation's methods of the bounded interfaces (a default method that the implementation does not override charges the interface method's), and an instantiation with `any I` charges the interface methods' declared effects.
+
+The iterator adapters of 7.9 take their closure as a `uses *` parameter (8.4), so creating an adapter has the closure's effects: `lines.iter().map(fn(l) => log(l))` has the effects of `log` where it is written, whether or not it is consumed in the same function, and consuming it adds none. Charging the effects where the closure is handed over keeps them in the signature of the function that chose the closure, even when the adapter is returned and consumed elsewhere.
 
 `vow query effects` (16.12) reports the effects of each instantiation.
 
