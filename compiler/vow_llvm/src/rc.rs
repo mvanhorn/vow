@@ -1,10 +1,11 @@
 //! Apply the ownership operations already selected by the Vow IR passes.
 
 use crate::abi::storage;
-use inkwell::builder::Builder;
+use inkwell::builder::{Builder, BuilderError};
 use inkwell::context::Context;
 use inkwell::module::{Linkage, Module};
-use inkwell::values::{BasicValueEnum, PointerValue};
+use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
+use inkwell::{AtomicOrdering, IntPredicate};
 use vow_ir::ir::{TyId, Type, Types};
 
 pub(crate) fn adjust<'ctx>(
@@ -81,12 +82,64 @@ pub(crate) fn adjust<'ctx>(
     b.build_conditional_branch(owned, some, next)
         .map_err(|e| e.to_string())?;
     b.position_at_end(some);
+    // Positive counts belong to the current task. Shared updates, destruction,
+    // and overflow still use the runtime's synchronization and diagnostics.
+    let int = ctx.i32_type();
+    let rc = b.build_load(int, cell, "rc").map_err(|e| e.to_string())?;
+    let load = rc.as_instruction_value().unwrap();
+    load.set_alignment(4).map_err(|e| e.to_string())?;
+    load.set_atomic_ordering(AtomicOrdering::Monotonic)
+        .map_err(|e| e.to_string())?;
+    let (can_update, updated) =
+        local_count_update(b, rc.into_int_value(), duplicate).map_err(|e| e.to_string())?;
+    let fast = ctx.append_basic_block(parent, "adjust_local");
+    let slow = ctx.append_basic_block(parent, "adjust_runtime");
+    b.build_conditional_branch(can_update, fast, slow)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(fast);
+    let store = b.build_store(cell, updated).map_err(|e| e.to_string())?;
+    store.set_alignment(4).map_err(|e| e.to_string())?;
+    store
+        .set_atomic_ordering(AtomicOrdering::Monotonic)
+        .map_err(|e| e.to_string())?;
+    b.build_unconditional_branch(next)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(slow);
     b.build_call(fun, &[cell.into()], "")
         .map_err(|e| e.to_string())?;
     b.build_unconditional_branch(next)
         .map_err(|e| e.to_string())?;
     b.position_at_end(next);
     Ok(())
+}
+
+/// Return the local-path guard and the new count. Overflow is handled by
+/// the runtime fallback and wrapping LLVM arithmetic is safe to speculate.
+fn local_count_update<'ctx>(
+    b: &Builder<'ctx>,
+    rc: IntValue<'ctx>,
+    duplicate: bool,
+) -> Result<(IntValue<'ctx>, IntValue<'ctx>), BuilderError> {
+    let int = rc.get_type();
+    let one = int.const_int(1, false);
+    if duplicate {
+        let local = b.build_int_compare(IntPredicate::SGT, rc, int.const_zero(), "local")?;
+        let room = b.build_int_compare(
+            IntPredicate::NE,
+            rc,
+            int.const_int(i32::MAX as u64, false),
+            "has_room",
+        )?;
+        Ok((
+            b.build_and(local, room, "local_dup")?,
+            b.build_int_add(rc, one, "incremented")?,
+        ))
+    } else {
+        Ok((
+            b.build_int_compare(IntPredicate::SGT, rc, one, "local_drop")?,
+            b.build_int_sub(rc, one, "decremented")?,
+        ))
+    }
 }
 
 pub(crate) fn visitor<'ctx>(
