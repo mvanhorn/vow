@@ -1,6 +1,7 @@
 //! Object emission for the Vow release backend.
 
 pub mod abi;
+mod arithmetic;
 mod entry;
 pub mod lower;
 

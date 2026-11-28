@@ -248,3 +248,42 @@ fn a_missing_sysroot_says_how_to_build_it() {
         "{err}"
     );
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_recursive_arithmetic_and_overflow() {
+    if !native() {
+        return;
+    }
+    let fib = file(
+        r#"
+fn fib(n: Int) -> Int {
+    if n < 2 { return n }
+    fib(n - 1) + fib(n - 2)
+}
+fn main() {
+    if fib(15) != 610 {
+        let x: Int = 9223372036854775807
+        let _ = x + 1
+    }
+}
+"#,
+    );
+    let result = vow(&["run", "--backend", "llvm", fib.to_str().unwrap()]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for body in [
+        "let x: Int = 4000000000; let _ = x * x",
+        "let x: UInt8 = 0; let _ = x - 1",
+        "let x: Int8 = 127; let _ = x + 1",
+    ] {
+        let source = file(&format!("fn main() {{ {body} }}"));
+        let result = vow(&["run", "--backend", "llvm", source.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(101), "{body}: {stderr}");
+        assert!(stderr.contains("panic: integer overflow"), "{stderr}");
+    }
+}

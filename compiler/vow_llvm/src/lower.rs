@@ -134,6 +134,11 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                     Type::Int { signed: true, .. }
                                 );
                                 let v = match op {
+                                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                                        Ok(crate::arithmetic::checked(
+                                            ctx, module, &builder, *op, signed, a, b,
+                                        )?)
+                                    }
                                     BinOp::WAdd => builder.build_int_add(a, b, "wrap_add"),
                                     BinOp::WSub => builder.build_int_sub(a, b, "wrap_sub"),
                                     BinOp::WMul => builder.build_int_mul(a, b, "wrap_mul"),
