@@ -13,7 +13,6 @@
 sections = ["13", "18"]
 tests = [
     "run/handle_copies_share_resource.vow",
-    "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
     "run/std_json.vow",
@@ -43,7 +42,6 @@ tests = [
     "ffi/extern_struct.vow",
     "ffi/libc_strlen.vow",
     "run/handle_copies_share_resource.vow",
-    "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
     "run/std_json.vow",
@@ -66,7 +64,6 @@ tests = [
 sections = ["13", "18"]
 tests = [
     "run/handle_copies_share_resource.vow",
-    "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
     "run/std_json.vow",

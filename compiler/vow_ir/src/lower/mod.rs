@@ -441,6 +441,9 @@ impl<'a> Lowerer<'a> {
     }
 
     fn named(&mut self, h: ItemId, args: &[Ty]) -> TyId {
+        if let Some(storage) = self.collection_storage(h, args) {
+            return self.ty(&storage);
+        }
         let b = self.b.clone();
         if let Some(k) = b.int_kind(h) {
             return self.intern(Type::Int {
@@ -493,6 +496,22 @@ impl<'a> Lowerer<'a> {
                 self.unit()
             }
         }
+    }
+
+    /// Opaque collection types keep their representation and its derived
+    /// interfaces private. Their inherent methods run on this same IR layout.
+    fn collection_storage(&self, head: ItemId, args: &[Ty]) -> Option<Ty> {
+        let file = head.file(self.db);
+        if file.path(self.db) != "<std>/collections.vow" {
+            return None;
+        }
+        let name = match head.path(self.db).as_str() {
+            "Deque" => "__Deque",
+            "Heap" => "__Heap",
+            _ => return None,
+        };
+        let (storage, _, _) = vow_hir::modules::module_scope(self.db, file).item(name)?;
+        Some(Ty::named(storage, args.to_vec()))
     }
 
     /// A struct or enum instance. Recursive enum fields are boxed.
@@ -799,6 +818,13 @@ impl<'a> Lowerer<'a> {
             ..Default::default()
         };
         sub = sub.with(owner, owner_args);
+        if !sig.has_body && owner_kind == Some(ItemKind::Impl) {
+            if let Ty::Named(head, args) = self_ty {
+                if let Some(storage) = self.collection_storage(*head, args) {
+                    return self.method(&storage, name);
+                }
+            }
+        }
         if owner_kind == Some(ItemKind::Interface) {
             // A default method with a body, or a structural implementation.
             if sig.has_body {

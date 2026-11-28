@@ -37,6 +37,107 @@ impl[T: Ord] Heap[T] {
     pub fn to_sorted_list(self) -> [T]
 }
 
+// Private storage for the two opaque types above. Both ends of the deque
+// support list pop because its leading half is stored in reverse order.
+struct __Deque[T] { leading: [T], trailing: [T] }
+struct __Heap[T] { items: [T], maximum: Bool }
+fn __heap_in[T](h: Heap[T]) -> __Heap[T]
+
+impl[T] __Deque[T] {
+    fn new() -> __Deque[T] { __Deque { leading: [], trailing: [] } }
+    fn from_list(items: [T]) -> __Deque[T] { __Deque { leading: [], trailing: items } }
+    fn len(self) -> Int { self.leading.len() + self.trailing.len() }
+    fn is_empty(self) -> Bool { self.leading.is_empty() && self.trailing.is_empty() }
+    fn push_front(inout self, value: T) { self.leading.push(value) }
+    fn push_back(inout self, value: T) { self.trailing.push(value) }
+
+    fn pop_front(inout self) -> T? {
+        if self.leading.is_empty() && !self.trailing.is_empty() {
+            let mid = (self.trailing.len() - 1) / 2 + 1
+            self.leading = self.trailing[0..mid].reversed()
+            self.trailing = self.trailing[mid..self.trailing.len()]
+        }
+        self.leading.pop()
+    }
+
+    fn pop_back(inout self) -> T? {
+        if self.trailing.is_empty() && !self.leading.is_empty() {
+            let mid = (self.leading.len() - 1) / 2 + 1
+            self.trailing = self.leading[0..mid].reversed()
+            self.leading = self.leading[mid..self.leading.len()]
+        }
+        self.trailing.pop()
+    }
+
+    fn front(self) -> T? { self.get(0) }
+    fn back(self) -> T? { self.get(self.len() - 1) }
+    fn get(self, index: Int) -> T? {
+        if index < 0 { return None }
+        let n = self.leading.len()
+        if index < n { self.leading.get(n - 1 - index) } else { self.trailing.get(index - n) }
+    }
+    fn clear(inout self) { self.leading = []; self.trailing = [] }
+    fn to_list(self) -> [T] { self.leading.reversed() + self.trailing }
+    fn iter(self) -> Iter[T] { self.to_list().iter() }
+}
+
+// A min-heap; __Heap.max() makes a max-heap.
+impl[T: Ord] __Heap[T] {
+    fn new() -> __Heap[T] { __Heap { items: [], maximum: false } }
+    fn max() -> __Heap[T] { __Heap { items: [], maximum: true } }
+    fn from_list(items: [T]) -> __Heap[T] {
+        var h = __Heap { items: items, maximum: false }
+        var i = items.len() / 2
+        while i > 0 {
+            i -= 1
+            h.sift_down(i)
+        }
+        h
+    }
+    fn len(self) -> Int { self.items.len() }
+    fn is_empty(self) -> Bool { self.items.is_empty() }
+    fn precedes(self, a: Int, b: Int) -> Bool {
+        let order = compare(self.items[a], self.items[b])
+        if self.maximum { order > 0 } else { order < 0 }
+    }
+    fn sift_down(inout self, start: Int) {
+        let n = self.items.len()
+        var i = start
+        while i < n / 2 {
+            var child = i * 2 + 1
+            if child + 1 < n && self.precedes(child + 1, child) { child += 1 }
+            if !self.precedes(child, i) { break }
+            self.items.swap(i, child)
+            i = child
+        }
+    }
+    fn push(inout self, value: T) {
+        self.items.push(value)
+        var i = self.items.len() - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if !self.precedes(i, parent) { break }
+            self.items.swap(i, parent)
+            i = parent
+        }
+    }
+    fn pop(inout self) -> T? {
+        let last = self.items.pop()?
+        if self.items.is_empty() { return Some(last) }
+        let top = self.items[0]
+        self.items[0] = last
+        self.sift_down(0)
+        Some(top)
+    }
+    fn peek(self) -> T? { self.items.first() }
+    fn to_sorted_list(self) -> [T] {
+        var copy = self
+        var out: [T] = []
+        while let Some(item) = copy.pop() { out.push(item) }
+        out
+    }
+}
+
 impl[K: Ord, V] SortedMap[K, V] {
     pub fn new() -> SortedMap[K, V]
     pub fn len(self) -> Int
@@ -101,7 +202,7 @@ impl BitSet {
 impl[T] Iterable for Deque[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] { self.to_list().iter() }
 }
 
 impl[K: Ord, V] Iterable for SortedMap[K, V] {
@@ -129,19 +230,19 @@ impl Iterable for BitSet {
 }
 
 impl[T: Eq] Eq for Deque[T] {
-    fn eq(self, other: Deque[T]) -> Bool
+    fn eq(self, other: Deque[T]) -> Bool { self.to_list() == other.to_list() }
 }
 
 impl[T: Show] Show for Deque[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { self.to_list().show() }
+    fn write_to(self, inout out: StrBuilder) { self.to_list().write_to(inout out) }
 }
 
 impl[T: Send] Send for Deque[T] {}
 
 impl[T: Show] Show for Heap[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { __heap_in(self).items.show() }
+    fn write_to(self, inout out: StrBuilder) { __heap_in(self).items.write_to(inout out) }
 }
 
 impl[T: Send] Send for Heap[T] {}

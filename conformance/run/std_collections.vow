@@ -20,4 +20,24 @@ fn main() uses io {
     print(d.pop_front())
     print(d.pop_back())
     print(d.len())
+    let snapshot = d
+    d.clear()
+    for i in 0..7 { d.push_front(i) }
+    print(d.pop_back())
+    print(d.front())
+    print(d.back())
+    print(d.get(-1))
+    print(d.get(d.len()))
+    print(d.to_list())
+    print(d == Deque[Int].from_list([6, 5, 4, 3, 2, 1]))
+    print(snapshot)
+    let built = Heap[Int].from_list([4, 2, 4, 1, 3])
+    print(built.to_sorted_list())
+    print(built.len())
+    var max_heap = Heap[Int].max()
+    for x in [4, 2, 4, 1, 3] { max_heap.push(x) }
+    print(max_heap.to_sorted_list())
+    print(max_heap.peek())
+    print(h.pop())
+    print(h.is_empty())
 }
