@@ -1,0 +1,23 @@
+// spec: 2.2, 4.4, 4.7
+struct Tag { n: Int }
+impl Tag {
+    fn to_str(self) -> Str { "tag" }
+}
+
+fn change(inout prefix: Str) -> Int {
+    prefix = "changed"
+    -9
+}
+
+fn main() uses io {
+    var prefix = "before"
+    print(prefix + change(inout prefix).to_str())
+    print(prefix)
+    print("東京" + Int.MIN.to_str())
+    print("" + UInt64.MAX.to_str())
+    print("bytes=" + Byte.MAX.to_str())
+    print("n=" + Int8.MIN.to_str())
+    print("long prefix abcdefghijklmnopqrstuvwxyz=" + 0.to_str())
+    print("user=" + Tag { n: 1 }.to_str())
+    print("float=" + 2.5.to_str())
+}

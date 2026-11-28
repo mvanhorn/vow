@@ -2472,8 +2472,42 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
         let at = self.node_vty(a);
         let av = self.expr(a);
+        if op == PLUS && self.l.is_head(&at, self.l.b.str_) {
+            if let Some((number, num_ty, helper)) = self.decimal_suffix(b) {
+                let value = self.expr(&number);
+                let f = self
+                    .l
+                    .func(helper, Subst::default().with(helper, &[num_ty]));
+                return self.call_fn(f, vec![Arg::Val(av), Arg::Val(value)], ty, loc);
+            }
+        }
         let bv = self.expr(b);
         self.binary_values(op, &at, av, bv, loc)
+    }
+
+    /// Recognize the built-in integer conversion so concatenation can write
+    /// digits into the result's buffer without materializing a second string.
+    fn decimal_suffix(&self, call: &SyntaxNode) -> Option<(SyntaxNode, Ty, ItemId)> {
+        if call.kind() != METHOD_CALL_EXPR {
+            return None;
+        }
+        let span = call.trimmed_span();
+        let rec = self.rec.rec.calls.get(&(span.start, span.end))?;
+        let item = rec.item?;
+        if !rec.method
+            || !vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+            || info(self.l.db, item)?.name != "to_str"
+        {
+            return None;
+        }
+        let receiver = call.children().next()?;
+        let ty = self.node_vty(&receiver);
+        if let Ty::Named(h, _) = &ty {
+            self.l.b.int_kind(*h)?;
+            Some((receiver, ty, self.l.prelude_item("__append_decimal")?))
+        } else {
+            None
+        }
     }
 
     /// Implements Eq for collection keys and derived fields, including signed zeros and NaNs.

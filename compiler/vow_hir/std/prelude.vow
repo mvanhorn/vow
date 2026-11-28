@@ -3062,6 +3062,14 @@ impl Default for Str {
         ""
     }
 }
+fn __append_decimal[T: Show](prefix: Str, value: T) -> Str {
+    // Every signed or unsigned integer fits in 20 decimal bytes.
+    var out = __sb_new(prefix.len().saturating_add(20))
+    __sb_push_str(inout out, prefix)
+    value.write_to(inout out)
+    __sb_finish(out)
+}
+
 impl Add for Str {
     fn add(self, other: Str) -> Str {
         var sb = __sb_new(self.len() + other.len())
