@@ -147,11 +147,15 @@ pub extern "C" fn vow_list_new(
 
 /// Makes room for at least `want` elements. The cell must be unique.
 fn grow(c: *mut VowCell, want: u64) {
+    if want > unsafe { (*payload(c)).cap } {
+        grow_allocation(c, want);
+    }
+}
+
+#[cold]
+fn grow_allocation(c: *mut VowCell, want: u64) {
     // SAFETY: the caller owns the unique cell.
     let p = unsafe { &mut *payload(c) };
-    if want <= p.cap {
-        return;
-    }
     let new_cap = want.max(p.cap.saturating_mul(2)).max(4);
     let es = p.elem_size as u64;
     let Some(bytes) = new_cap.checked_mul(es).filter(|b| *b <= isize::MAX as u64) else {
@@ -185,9 +189,13 @@ fn grow(c: *mut VowCell, want: u64) {
 #[no_mangle]
 pub unsafe extern "C" fn vow_list_unique(cell: *mut *mut VowCell) {
     let c = *cell;
-    if vow_rt_is_unique(c) != 0 {
-        return;
+    if vow_rt_is_unique(c) == 0 {
+        copy_shared_list(cell, c);
     }
+}
+
+#[inline(never)]
+unsafe fn copy_shared_list(cell: *mut *mut VowCell, c: *mut VowCell) {
     let p = &*payload(c);
     let n = vow_list_new(p.len, p.elem_size, p.elem_align, p.elem_visit);
     let q = &mut *payload(n);
@@ -422,15 +430,30 @@ fn new_str(b: &[u8]) -> StrValue {
 /// Appends `len` bytes to a byte list (a string builder).
 #[no_mangle]
 pub unsafe extern "C" fn vow_bytes_push(cell: *mut *mut VowCell, src: *const u8, len: u64) {
+    if len == 0 {
+        return;
+    }
     vow_list_unique(cell);
     let c = *cell;
     let n = (*payload(c)).len;
     grow(c, n + len);
     let p = &mut *payload(c);
-    if len > 0 {
-        std::ptr::copy_nonoverlapping(src, p.data.add(p.len as usize), len as usize);
+    let dst = p.data.add(p.len as usize);
+    match len {
+        1 => *dst = *src,
+        2..=3 => copy_ends::<2>(src, dst, len as usize),
+        4..=7 => copy_ends::<4>(src, dst, len as usize),
+        8..=16 => copy_ends::<8>(src, dst, len as usize),
+        _ => std::ptr::copy_nonoverlapping(src, dst, len as usize),
     }
     p.len += len;
+}
+
+// Each fixed-size copy stays within the slice. For N <= len <= 2*N
+// the two writes cover every byte, even when the ends overlap.
+unsafe fn copy_ends<const N: usize>(src: *const u8, dst: *mut u8, len: usize) {
+    std::ptr::copy_nonoverlapping(src, dst, N);
+    std::ptr::copy_nonoverlapping(src.add(len - N), dst.add(len - N), N);
 }
 
 unsafe fn bytes<'a>(p: *const u8, len: u64) -> &'a [u8] {

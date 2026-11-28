@@ -114,13 +114,15 @@ fn short_byte_buffers_detach_and_grow_without_changing_the_original() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         let before = vow_rt_live_cells();
-        for cap in [1, 4, 31, 32, 33] {
-            let initial = vec![42; cap as usize];
+        for cap in (0..=17).chain([31, 32, 33]) {
+            let initial: Vec<u8> = (0..cap as u8).collect();
             let mut original = vow_list_new(cap, 1, 1, None);
             vow_bytes_push(&mut original, initial.as_ptr(), cap);
             vow_rt_mark_shared(original);
             vow_rt_dup(original);
             let mut copy = original;
+            vow_bytes_push(&mut copy, std::ptr::null(), 0);
+            assert_eq!(copy, original);
             for cell in [&mut copy, &mut original] {
                 let extra = [7; 65];
                 vow_bytes_push(cell, extra.as_ptr(), extra.len() as u64);
