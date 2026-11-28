@@ -59,7 +59,7 @@ A panic stops the program because something that must not happen happened. These
 | memory exhaustion | `out of memory` |
 | more copies of one value than the implementation can count | `reference count overflow` (3.12) |
 
-Stack exhaustion is checked when a function is entered, so deep recursion panics with `stack overflow` instead of crashing. How deep calls can nest depends on the implementation and on the size of each frame: a native program's main thread has an 8 MiB stack on every operating system, and the reference interpreter allows 100,000 nested calls. Either allows at least 10,000 nested calls of any function whose frame is not unusually large.
+Stack exhaustion is checked when a function is entered, so deep recursion panics with `stack overflow` instead of crashing. How deep calls can nest depends on the implementation and on the size of each frame: a native program's main thread has an 8 MiB stack on every operating system, and the reference interpreter allows 100,000 nested calls. Either allows at least 10,000 nested calls of any function whose frame is not unusually large. An overflow the entry check cannot see, such as a single frame larger than the space the check keeps in reserve, still panics with `stack overflow` and exits with 101, but its report may have no trace lines.
 
 Panics cannot be caught. The test runner contains each test's panics so that one failing test does not stop the others (14.3), and a task scope propagates a child's panic to its parent (13.7).
 

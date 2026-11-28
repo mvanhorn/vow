@@ -89,3 +89,127 @@ pub fn lowest() -> Option<usize> {
 pub fn lowest() -> Option<usize> {
     None
 }
+
+const OVERFLOW_MSG: &[u8] = b"panic: stack overflow\n";
+
+/// Bytes of the alternate signal stack the fault handler runs on.
+#[cfg(unix)]
+const ALT_STACK: usize = 64 * 1024;
+
+/// Reports a stack overflow the entry check could not see (a frame larger
+/// than [`MARGIN`], or deep recursion inside the runtime) as the check
+/// would, without a trace: a fault inside the main stack's guard region
+/// prints `panic: stack overflow` and exits with 101. Any other fault keeps
+/// its default behavior.
+#[cfg(unix)]
+pub fn install_guard() {
+    // SAFETY: the alternate stack is leaked, so it outlives every signal
+    // that may run on it; sigaction is given a fully initialized struct.
+    unsafe {
+        let stack = Box::leak(vec![0u8; ALT_STACK].into_boxed_slice());
+        let ss = libc::stack_t {
+            ss_sp: stack.as_mut_ptr().cast(),
+            ss_flags: 0,
+            ss_size: ALT_STACK,
+        };
+        if libc::sigaltstack(&ss, std::ptr::null_mut()) != 0 {
+            return;
+        }
+        let mut sa: libc::sigaction = std::mem::zeroed();
+        sa.sa_sigaction = on_fault as *const () as usize;
+        sa.sa_flags = libc::SA_SIGINFO | libc::SA_ONSTACK;
+        libc::sigemptyset(&mut sa.sa_mask);
+        libc::sigaction(libc::SIGSEGV, &sa, std::ptr::null_mut());
+        libc::sigaction(libc::SIGBUS, &sa, std::ptr::null_mut());
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn on_fault(sig: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
+    use std::sync::atomic::Ordering;
+    // SAFETY: the kernel passes a valid siginfo_t; write, _exit, signal and
+    // the atomic load are async-signal-safe.
+    unsafe {
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        let addr = (*info).si_addr() as usize;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let addr = (*info).si_addr as usize;
+        let lim = LIMIT.load(Ordering::Relaxed);
+        // The guard region: below the limit, down to a megabyte under the
+        // lowest stack address (guard pages and frames that skipped them).
+        if lim != 0 && addr < lim && addr >= (lim - MARGIN).saturating_sub(1 << 20) {
+            libc::write(2, OVERFLOW_MSG.as_ptr().cast(), OVERFLOW_MSG.len());
+            libc::_exit(101);
+        }
+        // Not ours: fault again with the default action.
+        libc::signal(sig, libc::SIG_DFL);
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    pub struct ExceptionRecord {
+        pub code: u32,
+    }
+
+    #[repr(C)]
+    pub struct ExceptionPointers {
+        pub record: *const ExceptionRecord,
+        pub context: *mut c_void,
+    }
+
+    pub type Handler = unsafe extern "system" fn(*mut ExceptionPointers) -> i32;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn AddVectoredExceptionHandler(first: u32, h: Handler) -> *mut c_void;
+        pub fn GetStdHandle(n: u32) -> *mut c_void;
+        pub fn WriteFile(
+            h: *mut c_void,
+            buf: *const u8,
+            n: u32,
+            written: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        pub fn ExitProcess(code: u32) -> !;
+    }
+
+    pub const EXCEPTION_STACK_OVERFLOW: u32 = 0xC000_00FD;
+    pub const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    pub const CONTINUE_SEARCH: i32 = 0;
+}
+
+/// Windows counterpart of the Unix fault handler: a stack overflow
+/// exception prints `panic: stack overflow` and exits with 101.
+#[cfg(windows)]
+pub fn install_guard() {
+    unsafe extern "system" fn on_exception(p: *mut win::ExceptionPointers) -> i32 {
+        // SAFETY: Windows passes valid exception pointers; the handler only
+        // writes a constant to standard error and exits.
+        unsafe {
+            if (*(*p).record).code == win::EXCEPTION_STACK_OVERFLOW {
+                let mut n = 0u32;
+                let h = win::GetStdHandle(win::STD_ERROR_HANDLE);
+                win::WriteFile(
+                    h,
+                    OVERFLOW_MSG.as_ptr(),
+                    OVERFLOW_MSG.len() as u32,
+                    &mut n,
+                    std::ptr::null_mut(),
+                );
+                win::ExitProcess(101);
+            }
+        }
+        win::CONTINUE_SEARCH
+    }
+    // SAFETY: registers a handler with the signature Windows expects.
+    unsafe {
+        win::AddVectoredExceptionHandler(1, on_exception);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn install_guard() {}

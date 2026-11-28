@@ -62,8 +62,24 @@ echo "header: strict C11 and C++17 ok"
   "$pkg/libvow_platform.a" -L"$pkg" $flags -o "$out/$exe"
 echo "link: ok ($flags)"
 
+# shellcheck disable=SC2086
+"${cc[@]}" -std=c11 -O0 -I"$pkg/include" "$here/overflow.c" \
+  "$pkg/libvow_platform.a" -L"$pkg" $flags -o "$out/overflow$( [ "$exe" = smoke.exe ] && echo .exe)"
+
+prefix=()
 case "$run" in
-  yes) (cd "$out" && "./$exe") ;;
-  rosetta) (cd "$out" && arch -x86_64 "./$exe") ;;
-  *) echo "run: skipped, $host runner cannot execute $target" ;;
+  yes) ;;
+  rosetta) prefix=(arch -x86_64) ;;
+  *) echo "run: skipped, $host runner cannot execute $target"; exit 0 ;;
 esac
+(cd "$out" && ${prefix[@]+"${prefix[@]}"} "./$exe")
+# The guard handler turns an overflow into the panic report and exit 101.
+set +e
+(cd "$out" && ${prefix[@]+"${prefix[@]}"} ./overflow) 2> "$out/overflow.err"
+code=$?
+set -e
+if [ "$code" != 101 ] || ! grep -q '^panic: stack overflow$' "$out/overflow.err"; then
+  echo "overflow: exit $code, stderr: $(cat "$out/overflow.err")" >&2
+  exit 1
+fi
+echo "overflow: ok"

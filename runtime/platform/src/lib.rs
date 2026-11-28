@@ -89,5 +89,6 @@ pub extern "C" fn vow_rt_init() {
     if let Some(low) = stack::lowest() {
         stack::LIMIT.store(low + stack::MARGIN, std::sync::atomic::Ordering::Relaxed);
     }
+    stack::install_guard();
     time::vow_time_monotonic_ns();
 }
