@@ -5,7 +5,7 @@ use inkwell::types::{BasicMetadataTypeEnum, BasicType, BasicTypeEnum, FunctionTy
 use inkwell::AddressSpace;
 use vow_ir::ir::{TyId, Type, Types};
 
-enum Passing<'ctx> {
+pub(crate) enum Passing<'ctx> {
     Omitted,
     Scalar(BasicTypeEnum<'ctx>),
     Indirect,
@@ -19,7 +19,11 @@ fn zero_sized(types: &Types, id: TyId) -> bool {
     }
 }
 
-fn passing<'ctx>(ctx: &'ctx Context, types: &Types, id: TyId) -> Result<Passing<'ctx>, String> {
+pub(crate) fn passing<'ctx>(
+    ctx: &'ctx Context,
+    types: &Types,
+    id: TyId,
+) -> Result<Passing<'ctx>, String> {
     let scalar = match types.get(id) {
         Type::Unit | Type::Never => return Ok(Passing::Omitted),
         Type::Struct { .. } if zero_sized(types, id) => return Ok(Passing::Omitted),

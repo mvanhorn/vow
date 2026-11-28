@@ -1,0 +1,219 @@
+//! Lower monomorphic Vow functions and their control flow.
+
+use crate::abi::{passing, signature, Passing};
+use inkwell::builder::Builder;
+use inkwell::context::Context;
+use inkwell::module::{Linkage, Module};
+use inkwell::types::BasicTypeEnum;
+use inkwell::values::{BasicValueEnum, PointerValue};
+use inkwell::IntPredicate;
+use vow_ir::ir::{Const, Func, Operand, ParamMode, Program, Rvalue, StmtKind, Terminator, Type};
+
+/// Declare the entire program first so later lowering can reference forward and recursive calls.
+pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Result<(), String> {
+    let mut bodies = Vec::new();
+    for (i, f) in p
+        .funcs
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.blocks.is_empty())
+    {
+        let params = f
+            .params
+            .iter()
+            .map(|(l, mode)| (f.local_ty(*l), *mode == ParamMode::Inout))
+            .collect::<Vec<_>>();
+        // Closure bodies already include the environment local in their parameter list.
+        let sig = signature(ctx, &p.types, &params, f.ret, false)?;
+        let value = module.add_function(&format!("vow_f{i}"), sig, Some(Linkage::Internal));
+        bodies.push((f, value));
+    }
+    for (f, value) in bodies {
+        let builder = ctx.create_builder();
+        let entry = ctx.append_basic_block(value, "entry");
+        builder.position_at_end(entry);
+        if matches!(passing(ctx, &p.types, f.ret)?, Passing::Indirect) {
+            return Err(format!("aggregate return in {} is not implemented", f.name));
+        }
+        let mut slots = Vec::new();
+        for local in &f.locals {
+            slots.push(match passing(ctx, &p.types, local.ty)? {
+                Passing::Omitted => None,
+                Passing::Scalar(t) => Some((
+                    t,
+                    builder
+                        .build_alloca(t, &local.name)
+                        .map_err(|e| e.to_string())?,
+                )),
+                Passing::Indirect => {
+                    return Err(format!("aggregate local in {} is not implemented", f.name))
+                }
+            });
+        }
+        let mut args = value.get_param_iter();
+        for &(local, mode) in &f.params {
+            let slot = &mut slots[local.0 as usize];
+            if mode == ParamMode::Inout {
+                let ptr = args
+                    .next()
+                    .ok_or("missing inout parameter")?
+                    .into_pointer_value();
+                if let Some((_, addr)) = slot {
+                    *addr = ptr;
+                }
+            } else if let Some((_, addr)) = slot {
+                builder
+                    .build_store(*addr, args.next().ok_or("missing scalar parameter")?)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let blocks = (0..f.blocks.len())
+            .map(|i| ctx.append_basic_block(value, &format!("bb{i}")))
+            .collect::<Vec<_>>();
+        builder
+            .build_unconditional_branch(blocks[0])
+            .map_err(|e| e.to_string())?;
+        let read = |op: &Operand| operand(ctx, p, &builder, &slots, op);
+        for (i, block) in f.blocks.iter().enumerate() {
+            builder.position_at_end(blocks[i]);
+            for stmt in &block.stmts {
+                match &stmt.kind {
+                    StmtKind::Assign(place, Rvalue::Use(op)) if place.proj.is_empty() => {
+                        if let Some(v) = read(op)? {
+                            let (_, ptr) = slots[place.local.0 as usize]
+                                .ok_or("assignment into zero-sized local")?;
+                            builder.build_store(ptr, v).map_err(|e| e.to_string())?;
+                        }
+                    }
+                    other => return Err(unsupported(f, other)),
+                }
+            }
+            match &block.term {
+                Terminator::Goto(to) => builder.build_unconditional_branch(blocks[to.0 as usize]),
+                Terminator::If(op, yes, no) => {
+                    let cond = read(op)?.ok_or("zero-sized condition")?.into_int_value();
+                    let truth = builder
+                        .build_int_compare(
+                            IntPredicate::NE,
+                            cond,
+                            cond.get_type().const_zero(),
+                            "truth",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    builder.build_conditional_branch(
+                        truth,
+                        blocks[yes.0 as usize],
+                        blocks[no.0 as usize],
+                    )
+                }
+                Terminator::Return(op) => match read(op)? {
+                    Some(v) => builder.build_return(Some(&v)),
+                    None => builder.build_return(None),
+                },
+                Terminator::Unreachable => builder.build_unreachable(),
+                other => return Err(unsupported(f, other)),
+            }
+            .map_err(|e| e.to_string())?;
+        }
+    }
+    module.verify().map_err(|e| e.to_string())
+}
+
+fn unsupported(f: &Func, item: &impl std::fmt::Debug) -> String {
+    format!(
+        "LLVM lowering in {} is not implemented for {item:?}",
+        f.name
+    )
+}
+
+fn operand<'ctx>(
+    ctx: &'ctx Context,
+    p: &Program,
+    b: &Builder<'ctx>,
+    slots: &[Option<(BasicTypeEnum<'ctx>, PointerValue<'ctx>)>],
+    op: &Operand,
+) -> Result<Option<BasicValueEnum<'ctx>>, String> {
+    match op {
+        Operand::Copy(l) | Operand::Move(l) => slots[l.0 as usize]
+            .map(|(t, ptr)| b.build_load(t, ptr, "load").map_err(|e| e.to_string()))
+            .transpose(),
+        Operand::Const(Const::Unit, _) => Ok(None),
+        Operand::Const(c, id) => {
+            let Passing::Scalar(t) = passing(ctx, &p.types, *id)? else {
+                return Err(format!("unsupported constant {c:?}"));
+            };
+            let v = match (c, p.types.get(*id)) {
+                (Const::Bool(v), Type::Bool) => {
+                    t.into_int_type().const_int(u64::from(*v), false).into()
+                }
+                (Const::Int(v), Type::Int { .. }) => {
+                    t.into_int_type().const_int(*v as u64, false).into()
+                }
+                (Const::Float(v), Type::Float { .. }) => t.into_float_type().const_float(*v).into(),
+                _ => return Err(format!("unsupported constant {c:?}")),
+            };
+            Ok(Some(v))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use inkwell::passes::PassBuilderOptions;
+    use vow_ir::ir::{Block, BlockId, LocalDecl, LocalId, Place, Stmt};
+
+    #[test]
+    fn lowers_and_optimizes_a_vow_branch_with_a_local_assignment() {
+        let mut program = Program::default();
+        let int = program.types.intern(Type::Int {
+            bits: 32,
+            signed: true,
+        });
+        let flag = program.types.intern(Type::Bool);
+        let constant = |n| Operand::Const(Const::Int(n), int);
+        let local = LocalId(0);
+        let block = |term| Block {
+            stmts: vec![],
+            term,
+            term_loc: 0,
+        };
+        let mut entry = block(Terminator::If(
+            Operand::Const(Const::Bool(true), flag),
+            BlockId(1),
+            BlockId(2),
+        ));
+        entry.stmts.push(Stmt {
+            kind: StmtKind::Assign(Place::local(local), Rvalue::Use(constant(42))),
+            loc: 0,
+        });
+        program.funcs.push(Func {
+            name: "choose".into(),
+            user: true,
+            locals: vec![LocalDecl {
+                ty: int,
+                name: "answer".into(),
+            }],
+            params: vec![],
+            ret: int,
+            blocks: vec![
+                entry,
+                block(Terminator::Return(Operand::Move(local))),
+                block(Terminator::Return(constant(9))),
+            ],
+            env: false,
+        });
+        let ctx = Context::create();
+        let module = ctx.create_module("branch");
+        let machine = crate::configure(&module, "aarch64-apple-darwin").unwrap();
+        lower(&ctx, &module, &program).unwrap();
+        module
+            .get_function("vow_f0")
+            .unwrap()
+            .set_linkage(Linkage::External);
+        module
+            .run_passes("default<O3>", &machine, PassBuilderOptions::create())
+            .unwrap();
+        assert!(module.print_to_string().to_string().contains("ret i32 42"));
+    }
+}

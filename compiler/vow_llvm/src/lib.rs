@@ -1,6 +1,7 @@
 //! Object emission for the Vow release backend.
 
 pub mod abi;
+pub mod lower;
 
 use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
