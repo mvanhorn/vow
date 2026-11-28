@@ -18,3 +18,8 @@ fn mixed() uses io, task {
     let (tx, _rx) = task.channel[Int](1)
     select { send(tx, 1) => if true { effect_int() } else { print("ok") }, default => {} }
 }
+fn nested() uses io, task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, 1) => {}, default => tx.send(2) }
+    select { send(tx, 1) => { if true { effect_int() } else { print("ok") } }, default => {} }
+}

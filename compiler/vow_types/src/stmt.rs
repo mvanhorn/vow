@@ -44,7 +44,7 @@ impl Infer<'_> {
                     if i == last && discard {
                         self.discard_tail = matches!(
                             e.kind(),
-                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK | PAREN_EXPR
+                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
                         );
                         let t = self.expr(&e, None);
                         self.discard_tail = false;
@@ -55,7 +55,7 @@ impl Infer<'_> {
                     } else {
                         self.discard_tail = matches!(
                             e.kind(),
-                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK | PAREN_EXPR
+                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
                         );
                         let t = self.expr(&e, None);
                         self.discarded(&e, &t);
@@ -227,10 +227,19 @@ impl Infer<'_> {
                         let mut scope = false;
                         let mut star = None;
                         for leaf in &leaves {
-                            let element = (leaf.kind() == TUPLE_EXPR
-                                && !parts.iter().any(|p| p.kind() == REST_PAT))
-                            .then(|| exprs(leaf).nth(i))
-                            .flatten();
+                            let element = (leaf.kind() == TUPLE_EXPR)
+                                .then(|| {
+                                    if parts[..i].iter().any(|part| part.kind() == REST_PAT) {
+                                        exprs(leaf)
+                                            .collect::<Vec<_>>()
+                                            .into_iter()
+                                            .rev()
+                                            .nth(parts.len() - i - 1)
+                                    } else {
+                                        exprs(leaf).nth(i)
+                                    }
+                                })
+                                .flatten();
                             let source = element.as_ref().unwrap_or(leaf);
                             scope |= self.captures_scope(source);
                             star = star.or_else(|| self.star_capture(source));
@@ -640,9 +649,19 @@ impl Infer<'_> {
             BIN_EXPR
                 if n.token(AMP2).is_some() && n.descendants().any(|d| d.kind() == LET_COND) =>
             {
-                for c in n.children().collect::<Vec<_>>() {
-                    self.condition(&c);
+                let mut conditions = n.children();
+                if let Some(first) = conditions.next() {
+                    self.condition(&first);
                 }
+                let lhs_diverges = self.diverged;
+                let before = self.assigned_in_branch.len();
+                self.branch_depth += 1;
+                for rhs in conditions {
+                    self.condition(&rhs);
+                }
+                self.branch_depth -= 1;
+                self.assigned_in_branch.truncate(before);
+                self.diverged = lhs_diverges;
             }
             _ => {
                 let bt = self.bool_ty();
@@ -907,6 +926,7 @@ impl Infer<'_> {
             .child(LABEL)
             .and_then(|l| ident(&l))
             .map(|t| t.text().to_string());
+        let discard = std::mem::take(&mut self.discard_tail);
         let is_loop = n.kind() == LOOP_EXPR;
         self.push_scope();
         match n.kind() {
@@ -955,7 +975,8 @@ impl Infer<'_> {
             broke: false,
             break_scope: false,
             break_star: None,
-            discard_break_value: self.discard_leaves.remove(&(n.span().start, n.span().end)),
+            discard_break_value: self.discard_leaves.remove(&(n.span().start, n.span().end))
+                || discard,
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -1433,13 +1454,12 @@ impl Infer<'_> {
             let before = self.assigned_in_branch.len();
             self.branch_depth += 1;
             if let Some(b) = body {
-                if discard && matches!(b.kind(), IF_EXPR | MATCH_EXPR) {
-                    self.discard_tail = true;
-                } else if discard {
-                    self.mark_discard_leaves(&b);
-                }
-                let t = self.expr(&b, result.as_ref());
-                if !self.diverged && !self.is_never(&t) {
+                self.discard_tail = discard;
+                let t = self.expr(&b, if discard { None } else { result.as_ref() });
+                self.discard_tail = false;
+                if discard {
+                    self.discarded(&b, &t);
+                } else if !self.diverged && !self.is_never(&t) {
                     if let Some(r) = &result {
                         self.coerce(&t, r, crate::call::tail_span(&b));
                     } else {

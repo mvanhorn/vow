@@ -16,3 +16,9 @@ fn sorted(xs: [Int], f: fn(Int) -> Int uses *) -> [Int] {
     xs.sorted_by_key(fn(x) => f(x))
 }
 fn main() {}
+fn generic_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
+    xs.map(fn(x) => f(x))
+}
+fn nested_result[T: Send](x: T) -> T uses task {
+    task.scope(fn(s) { task.scope(fn(_inner) { s.spawn(fn() => x).join() }) })
+}

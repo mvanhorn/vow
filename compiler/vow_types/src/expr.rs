@@ -83,14 +83,14 @@ impl Infer<'_> {
         let prior_diverged = std::mem::take(&mut self.diverged);
         if !matches!(
             n.kind(),
-            IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK | PAREN_EXPR
+            IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
         ) {
             self.discard_tail = false;
         }
         let t = self.expr_inner(n, want);
         let sp = n.span();
         if matches!(n.kind(), CALL_EXPR | METHOD_CALL_EXPR)
-            && self.plain_result_type(&t, &mut Vec::new())
+            && self.data_result_type(&t, false, &mut Vec::new())
         {
             self.plain_call_results.insert((sp.start, sp.end));
         }

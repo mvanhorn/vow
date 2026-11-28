@@ -177,8 +177,8 @@ pub struct Infer<'a> {
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
-    /// Callback arguments that cannot contribute captures to the call result.
-    pub nonescaping_args: std::collections::HashSet<(u32, u32)>,
+    /// Literal callbacks whose returned values supply captures to the call result.
+    pub callback_result_args: std::collections::HashSet<(u32, u32)>,
     /// Calls whose inferred result cannot contain a closure or task scope.
     pub plain_call_results: std::collections::HashSet<(u32, u32)>,
     pub discard_leaves: std::collections::HashSet<(u32, u32)>,
@@ -251,7 +251,7 @@ impl<'a> Infer<'a> {
             local_captures: Default::default(),
             diverging_values: Default::default(),
             discard_tail: false,
-            nonescaping_args: Default::default(),
+            callback_result_args: Default::default(),
             plain_call_results: Default::default(),
             discard_leaves: Default::default(),
             rec: None,

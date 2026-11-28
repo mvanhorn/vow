@@ -1,0 +1,5 @@
+// spec: 4.9, 4.14, 13.5
+fn missing(o: Int?) -> Int {
+    if let Some(x) = o && (return 7) { let _ = x } // error: E0305 @5-51
+}
+fn main() {}

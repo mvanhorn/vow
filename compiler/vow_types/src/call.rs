@@ -58,6 +58,27 @@ const STAR_PARAM: &str = "a `uses *` parameter";
 /// sendable (3.8).
 pub const UNKNOWN_FN: &str = "a function value whose captures are not known here";
 
+/// Values a callback can return, excluding returns owned by nested closures.
+fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
+    fn returns(n: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
+        match n.kind() {
+            CLOSURE_EXPR => {}
+            RETURN_EXPR => out.extend(exprs(n)),
+            _ => {
+                for child in n.children() {
+                    returns(&child, out);
+                }
+            }
+        }
+    }
+    let mut values = Vec::new();
+    if let Some(body) = exprs(arg).next().and_then(|closure| exprs(&closure).last()) {
+        returns(&body, &mut values);
+        values.push(body);
+    }
+    values
+}
+
 impl Infer<'_> {
     /// Instantiates the signature of `id`. `m` gives the owner's arguments
     /// and `Self` for a method; `explicit` gives the function's own type
@@ -604,14 +625,28 @@ impl Infer<'_> {
             // the type parameters are known, and only if the callee runs it.
             let charge_arg = is_star && !c.bound_star.contains(&i);
             let pty_r = self.shallow(&pty);
-            if is_star {
-                if let Ty::Fn(f) = &pty_r {
-                    let ret = self.resolve(&f.ret);
-                    if ret.is_unit()
-                        || matches!(&ret, Ty::Named(id, _) if [self.b.int, self.b.float, self.b.bool_, self.b.str_].contains(&Some(*id)))
+            // When the signature returns only data and rigid type parameters,
+            // a function-typed parameter can contribute its invocation result.
+            // A lazy iterator, in contrast, may retain the callback itself.
+            if matches!(&pty_r, Ty::Fn(_)) && e.kind() == CLOSURE_EXPR {
+                if let Some(id) = c.item {
+                    let sig = fn_sig(self.db, id);
+                    if sig
+                        .sig
+                        .params
+                        .get(i)
+                        .is_some_and(|p| matches!(p.ty, Ty::Fn(_)))
+                        && sig.sig.params.iter().enumerate().all(|(j, param)| {
+                            if i == j {
+                                matches!(&param.ty, Ty::Fn(f) if f.params.iter().all(|p| self.data_result_type(&p.ty, true, &mut Vec::new()) || matches!(&p.ty, Ty::Named(id, _) if Some(*id) == self.b.scope)))
+                            } else {
+                                self.data_result_type(&param.ty, true, &mut Vec::new())
+                            }
+                        })
+                        && self.data_result_type(&sig.sig.ret, true, &mut Vec::new())
                     {
                         let sp = a.span();
-                        self.nonescaping_args.insert((sp.start, sp.end));
+                        self.callback_result_args.insert((sp.start, sp.end));
                     }
                 }
             }
@@ -1407,8 +1442,10 @@ impl Infer<'_> {
 
     fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
         let span = e.span();
-        if e.kind() == ARG && self.nonescaping_args.contains(&(span.start, span.end)) {
-            return None;
+        if e.kind() == ARG && self.callback_result_args.contains(&(span.start, span.end)) {
+            return callback_results(e)
+                .iter()
+                .find_map(|r| self.value_unsendable_in(r, false));
         }
         if self.plain_call_results.contains(&(span.start, span.end))
             || self.diverging_values.contains(&(span.start, span.end))
@@ -1523,9 +1560,17 @@ impl Infer<'_> {
         self.escaping_capture(e, &scope).is_some()
     }
 
-    pub(super) fn plain_result_type(&self, t: &Ty, visiting: &mut Vec<ItemId>) -> bool {
+    pub(super) fn data_result_type(
+        &self,
+        t: &Ty,
+        rigid_params: bool,
+        visiting: &mut Vec<(ItemId, Ty)>,
+    ) -> bool {
         match self.shallow(t) {
-            Ty::Tuple(items) => items.iter().all(|t| self.plain_result_type(t, visiting)),
+            Ty::Param(..) => rigid_params,
+            Ty::Tuple(items) => items
+                .iter()
+                .all(|t| self.data_result_type(t, rigid_params, visiting)),
             Ty::Named(id, args) => {
                 if self.b.int_kind(id).is_some()
                     || self.b.is_float(id)
@@ -1542,10 +1587,33 @@ impl Infer<'_> {
                 ]
                 .contains(&Some(id))
                 {
-                    return args.iter().all(|t| self.plain_result_type(t, visiting));
+                    return args
+                        .iter()
+                        .all(|t| self.data_result_type(t, rigid_params, visiting));
+                }
+                if self.is_std_item(id) {
+                    let module = id
+                        .file(self.db)
+                        .path(self.db)
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or("");
+                    let name = info(self.db, id).map(|i| i.name).unwrap_or_default();
+                    if module == "time.vow" && name == "Duration" {
+                        return true;
+                    }
+                    if module == "task.vow"
+                        && matches!(name.as_str(), "Task" | "Sender" | "Receiver")
+                    {
+                        return args
+                            .iter()
+                            .all(|a| self.data_result_type(a, rigid_params, visiting));
+                    }
+                }
+                if let Some((_, previous)) = visiting.iter().find(|(seen, _)| *seen == id) {
+                    return *previous == Ty::Named(id, args);
                 }
                 if Some(id) == self.b.scope
-                    || visiting.contains(&id)
                     || !info(self.db, id)
                         .is_some_and(|x| matches!(x.kind, ItemKind::Struct | ItemKind::Enum))
                 {
@@ -1554,9 +1622,10 @@ impl Infer<'_> {
                 let def = adt_def(self.db, id);
                 // Opaque builtins may carry runtime state absent from the declaration.
                 if def.fields.is_empty() && def.variants.is_empty() {
-                    return false;
+                    return crate::lower::syntax(self.db, id)
+                        .is_some_and(|n| n.child(FIELD_LIST).is_some());
                 }
-                visiting.push(id);
+                visiting.push((id, Ty::Named(id, args.clone())));
                 let plain = def
                     .fields
                     .iter()
@@ -1568,7 +1637,7 @@ impl Infer<'_> {
                                 .then(|| args.get(index as usize).cloned())
                                 .flatten()
                         });
-                        self.plain_result_type(&field, visiting)
+                        self.data_result_type(&field, rigid_params, visiting)
                     });
                 visiting.pop();
                 plain
@@ -1581,10 +1650,16 @@ impl Infer<'_> {
         for leaf in crate::stmt::value_leaves(e) {
             let sp = leaf.span();
             let key = (sp.start, sp.end);
-            if self.plain_call_results.contains(&key)
-                || self.diverging_values.contains(&key)
-                || (leaf.kind() == ARG && self.nonescaping_args.contains(&key))
-            {
+            if self.plain_call_results.contains(&key) || self.diverging_values.contains(&key) {
+                continue;
+            }
+            if leaf.kind() == ARG && self.callback_result_args.contains(&key) {
+                if let Some(name) = callback_results(&leaf)
+                    .iter()
+                    .find_map(|r| self.escaping_capture(r, reason))
+                {
+                    return Some(name);
+                }
                 continue;
             }
             if reason != STAR_PARAM && self.scope_values.contains(&key) {
