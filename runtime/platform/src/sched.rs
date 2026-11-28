@@ -134,9 +134,10 @@ pub unsafe extern "C" fn vow_sched_run(
         for index in 0..workers {
             pool.state.lock().unwrap().queues.push(VecDeque::new());
             let pool = &pool;
-            if let Err(error) =
-                std::thread::Builder::new().spawn_scoped(scope, move || work(pool, index, None))
-            {
+            if let Err(error) = std::thread::Builder::new().spawn_scoped(scope, move || {
+                crate::stack::set_active_limit(crate::stack::thread_limit());
+                work(pool, index, None)
+            }) {
                 pool.state.lock().unwrap().pending = 0;
                 pool.ready.notify_all();
                 return from_io(&error);

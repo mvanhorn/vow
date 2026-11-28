@@ -119,3 +119,61 @@ fn nested_scopes_join_descendants_without_draining_unrelated_work() {
     }
     assert_eq!(unsafe { vow_sched_run(4, Some(concurrent), arg) }, 0);
 }
+
+#[test]
+fn worker_and_nested_coroutines_restore_their_own_stack_limits() {
+    use vow_platform::coro::{
+        vow_coro_free, vow_coro_new, vow_coro_resume, vow_coro_suspend, VowCoro,
+    };
+    use vow_platform::stack::vow_rt_current_stack_limit;
+
+    fn checked_limit() -> usize {
+        let marker = 0u8;
+        let limit = vow_rt_current_stack_limit();
+        assert!(limit > 0 && limit < std::ptr::from_ref(&marker) as usize);
+        limit
+    }
+    extern "C" fn body(_: *mut c_void, me: *mut VowCoro, nested: u64) -> u64 {
+        let limit = checked_limit();
+        if nested != 0 {
+            exercise(0);
+            assert_eq!(checked_limit(), limit);
+        }
+        unsafe { vow_coro_suspend(me, limit as u64) };
+        assert_eq!(checked_limit(), limit);
+        limit as u64
+    }
+    fn exercise(nested: u64) {
+        let caller = checked_limit();
+        let mut co = std::ptr::null_mut();
+        let mut value = 0;
+        let mut done = 0;
+        unsafe {
+            assert_eq!(
+                vow_coro_new(0, Some(body), std::ptr::null_mut(), &mut co),
+                0
+            );
+            assert_eq!(vow_coro_resume(co, nested, &mut value, &mut done), 0);
+            assert_eq!(done, 0);
+            let suspended = value;
+            assert_ne!(suspended as usize, caller);
+            assert_eq!(checked_limit(), caller);
+            assert_eq!(vow_coro_resume(co, 0, &mut value, &mut done), 0);
+            assert_eq!((value, done), (suspended, 1));
+            vow_coro_free(co);
+        }
+        assert_eq!(checked_limit(), caller);
+    }
+    extern "C" fn nested(_: *const VowSchedWorker<'_>, _: *mut c_void) {
+        exercise(1);
+    }
+    extern "C" fn root(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        for _ in 0..64 {
+            assert_eq!(unsafe { vow_sched_submit(worker, Some(nested), arg) }, 0);
+        }
+    }
+    assert_eq!(
+        unsafe { vow_sched_run(4, Some(root), std::ptr::null_mut()) },
+        0
+    );
+}

@@ -151,7 +151,9 @@ pub unsafe extern "C" fn vow_coro_resume(
         return status(VOW_E_INVALID_INPUT);
     }
     let prev = CURRENT.with(|cur| cur.replace(c));
+    let previous_limit = crate::stack::vow_rt_current_stack_limit();
     let r = imp::resume(c, input, prev);
+    crate::stack::set_active_limit(previous_limit);
     CURRENT.with(|cur| cur.set(prev));
     co.state.store(
         if matches!(r, Ok((_, true))) {
@@ -175,7 +177,10 @@ pub unsafe extern "C" fn vow_coro_resume(
 /// returns the input of the next resume. Must be called from inside `c`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_coro_suspend(c: *mut VowCoro, value: u64) -> u64 {
-    imp::suspend(c, value)
+    let limit = crate::stack::vow_rt_current_stack_limit();
+    let input = imp::suspend(c, value);
+    crate::stack::set_active_limit(limit);
+    input
 }
 
 /// The coroutine running on this thread, or null on a thread's own stack.
@@ -229,7 +234,7 @@ pub unsafe extern "C" fn vow_coro_free(c: *mut VowCoro) {
 mod imp {
     use super::{VowCoro, VowCoroEntry};
     use crate::error::{from_io, VowStatus};
-    use corosensei::stack::DefaultStack;
+    use corosensei::stack::{DefaultStack, Stack};
     use corosensei::{Coroutine, CoroutineResult, Yielder};
     use std::cell::{Cell, UnsafeCell};
     use std::ffi::c_void;
@@ -269,10 +274,13 @@ mod imp {
         entry: VowCoroEntry,
         arg: *mut c_void,
     ) -> Result<(), VowStatus> {
-        let stack = DefaultStack::new(size).map_err(|e| from_io(&e))?;
+        let usable = size.max(16 * 1024);
+        let stack = DefaultStack::new(usable + crate::stack::MARGIN).map_err(|e| from_io(&e))?;
+        let limit = stack.base().get() - usable;
         let self_addr = c as usize;
         let arg_addr = arg as usize;
         let co = Coroutine::with_stack(stack, move |y: &Yielder<u64, u64>, input: u64| {
+            crate::stack::set_active_limit(limit);
             let me = self_addr as *mut VowCoro;
             // SAFETY: the box outlives its coroutine; only the `yielder`
             // cell is touched, through a shared reference.
@@ -321,6 +329,7 @@ mod imp {
 
     pub struct Coro {
         fiber: Cell<*mut c_void>,
+        usable: Cell<usize>,
         /// Fiber to switch back to on suspend or return.
         caller: Cell<*mut c_void>,
         entry: Cell<Option<VowCoroEntry>>,
@@ -339,6 +348,7 @@ mod imp {
         pub fn empty() -> Coro {
             Coro {
                 fiber: Cell::new(ptr::null_mut()),
+                usable: Cell::new(0),
                 caller: Cell::new(ptr::null_mut()),
                 entry: Cell::new(None),
                 arg: Cell::new(ptr::null_mut()),
@@ -359,6 +369,9 @@ mod imp {
     unsafe extern "system" fn fiber_main(param: *mut c_void) {
         let c = param.cast::<VowCoro>();
         let co = &(*c).imp;
+        let (mut low, mut top) = (0, 0);
+        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut top);
+        crate::stack::set_active_limit(top - co.usable.get());
         let entry = co.entry.get().expect("set before the fiber starts");
         let r = entry(co.arg.get(), c, co.input.get());
         co.output.set(r);
@@ -378,7 +391,15 @@ mod imp {
         let co = &(*c).imp;
         co.entry.set(Some(entry));
         co.arg.set(arg);
-        let fiber = CreateFiberEx(0, size, 0, Some(fiber_main), c as *const c_void);
+        let usable = size.max(16 * 1024);
+        co.usable.set(usable);
+        let fiber = CreateFiberEx(
+            0,
+            usable + crate::stack::MARGIN,
+            0,
+            Some(fiber_main),
+            c as *const c_void,
+        );
         if fiber.is_null() {
             return Err(crate::error::from_io(&std::io::Error::last_os_error()));
         }

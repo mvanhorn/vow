@@ -242,9 +242,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
         // shows the call.
         self.fx.b.set_srcloc(SourceLoc::new(0));
         let sp = self.fx.b.ins().get_stack_pointer(PTR);
-        let ld = self.be.stack_limit();
-        let la = self.fx.data_addr(self.be, ld);
-        let lim = self.fx.load(PTR, la, 0);
+        let lim = self.fx.rt(self.be, "vow_rt_current_stack_limit", &[])[0];
         let low = self.fx.b.ins().icmp(IntCC::UnsignedLessThan, sp, lim);
         let z = self.fx.zero64();
         self.fx.trap_if(self.be, low, 9, [z, z, z], None);

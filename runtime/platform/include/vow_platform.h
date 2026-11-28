@@ -54,7 +54,8 @@ void vow_rt_init(void);
 /* The lowest stack address a compiled function may start at; set by
  * vow_rt_init, 0 until then. Below it a function panics with "stack
  * overflow". */
-extern uintptr_t vow_rt_stack_limit;
+extern uintptr_t vow_rt_stack_limit; /* main thread, for older objects */
+uintptr_t vow_rt_current_stack_limit(void); /* active worker or coroutine */
 
 /* ---- Status codes ---------------------------------------------------- */
 typedef int32_t vow_status;
