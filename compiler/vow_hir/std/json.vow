@@ -78,7 +78,7 @@ impl Json {
 // Accept up to 128 nested containers. Report deeper input as a syntax error.
 pub fn parse(text: Str) -> Result[Json, JsonError] {
     var reader = Reader { text, bytes: text.bytes(), pos: 0 }
-    let result = reader.value()?
+    let result = reader.shallow(0)?
     reader.space()
     if reader.pos != reader.bytes.len() { return Err(reader.error("unexpected trailing input")) }
     Ok(result)
@@ -250,12 +250,41 @@ impl Reader {
             _ => if b == 45 || digit(b) { self.number() } else { Err(self.error("expected JSON value")) },
         }
     }
-    fn value(inout self) -> Result[Json, JsonError] {
+    // Keep the common shallow path on the call stack. Deeper input uses the
+    // iterative parser so hostile nesting cannot grow the native stack.
+    fn shallow(inout self, depth: Int) -> Result[Json, JsonError] {
+        self.space()
+        let b = self.peek()
+        if b != 91 && b != 123 { return self.scalar(b) }
+        if depth >= 3 { return self.value(depth) }
+        self.pos += 1
+        self.space()
+        if b == 91 {
+            var items: [Json] = []
+            if self.take(93) { return Ok(Json.Array(items)) }
+            loop {
+                items.push(self.shallow(depth + 1)?)
+                self.space()
+                if self.take(93) { return Ok(Json.Array(items)) }
+                if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
+            }
+        }
+        var fields: Map[Str, Json] = {}
+        if self.take(125) { return Ok(Json.Object(fields)) }
+        loop {
+            let key = self.key()?
+            fields.insert(key, self.shallow(depth + 1)?)
+            self.space()
+            if self.take(125) { return Ok(Json.Object(fields)) }
+            if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
+        }
+    }
+    fn value(inout self, outer_depth: Int) -> Result[Json, JsonError] {
         var parents: [Container] = []
         loop {
             self.space()
             let b = self.peek()
-            if (b == 91 || b == 123) && parents.len() >= 128 {
+            if (b == 91 || b == 123) && parents.len() + outer_depth >= 128 {
                 return Err(self.error("maximum nesting depth exceeded"))
             }
             var item = match b {
