@@ -170,6 +170,107 @@ impl[T: Ord] SortedSet[T] {
     pub fn iter(self) -> Iter[T]
 }
 
+struct __SortedMap[K, V] { keys: [K], vals: [V] }
+struct __SortedSet[T] { items: [T] }
+fn __sorted_map_in[K, V](m: SortedMap[K, V]) -> __SortedMap[K, V]
+fn __sorted_set_in[T](s: SortedSet[T]) -> __SortedSet[T]
+
+// The first position at or after key (strictly after it for an upper bound).
+fn bound[T: Ord](items: [T], key: T, upper: Bool) -> Int {
+    var lo = 0
+    var hi = items.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let c = compare(items[mid], key)
+        if c < 0 || (upper && c == 0) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn has_at[T: Ord](items: [T], i: Int, key: T) -> Bool {
+    i < items.len() && compare(items[i], key) == 0
+}
+
+fn bounds[T: Ord](items: [T], r: Range[T]) -> (Int, Int) {
+    let lo = bound(items, r.start(), false)
+    let hi = bound(items, r.end(), r.is_inclusive())
+    (lo, if hi < lo { lo } else { hi })
+}
+
+impl[K: Ord, V] __SortedMap[K, V] {
+    fn new() -> __SortedMap[K, V] { __SortedMap { keys: [], vals: [] } }
+    fn len(self) -> Int { self.keys.len() }
+    fn is_empty(self) -> Bool { self.keys.is_empty() }
+    fn get(self, key: K) -> V? {
+        let i = bound(self.keys, key, false)
+        if has_at(self.keys, i, key) { Some(self.vals[i]) } else { None }
+    }
+    fn contains(self, key: K) -> Bool { has_at(self.keys, bound(self.keys, key, false), key) }
+    fn insert(inout self, key: K, value: V) {
+        let i = bound(self.keys, key, false)
+        if has_at(self.keys, i, key) {
+            self.vals[i] = value
+        } else {
+            self.keys.insert(i, key)
+            self.vals.insert(i, value)
+        }
+    }
+    fn remove(inout self, key: K) -> V? {
+        let i = bound(self.keys, key, false)
+        if !has_at(self.keys, i, key) { return None }
+        let _ = self.keys.remove_at(i)
+        Some(self.vals.remove_at(i))
+    }
+    fn keys(self) -> [K] { self.keys }
+    fn values(self) -> [V] { self.vals }
+    fn entries(self) -> [(K, V)] { self.keys.zip(self.vals) }
+    fn range(self, r: Range[K]) -> [(K, V)] {
+        let (lo, hi) = bounds(self.keys, r)
+        var out: [(K, V)] = []
+        for i in lo..hi { out.push((self.keys[i], self.vals[i])) }
+        out
+    }
+    fn first(self) -> (K, V)? { if self.is_empty() { None } else { Some((self.keys[0], self.vals[0])) } }
+    fn last(self) -> (K, V)? {
+        if self.is_empty() { return None }
+        let i = self.len() - 1
+        Some((self.keys[i], self.vals[i]))
+    }
+    fn iter(self) -> Iter[(K, V)] { self.entries().iter() }
+}
+
+impl[T: Ord] __SortedSet[T] {
+    fn new() -> __SortedSet[T] { __SortedSet { items: [] } }
+    fn of(items: [T]) -> __SortedSet[T] {
+        var out: [T] = []
+        for x in items.sorted() {
+            if out.is_empty() || compare(out[out.len() - 1], x) != 0 { out.push(x) }
+        }
+        __SortedSet { items: out }
+    }
+    fn len(self) -> Int { self.items.len() }
+    fn is_empty(self) -> Bool { self.items.is_empty() }
+    fn add(inout self, value: T) {
+        let i = bound(self.items, value, false)
+        if !has_at(self.items, i, value) { self.items.insert(i, value) }
+    }
+    fn remove(inout self, value: T) -> Bool {
+        let i = bound(self.items, value, false)
+        if !has_at(self.items, i, value) { return false }
+        let _ = self.items.remove_at(i)
+        true
+    }
+    fn contains(self, value: T) -> Bool { has_at(self.items, bound(self.items, value, false), value) }
+    fn range(self, r: Range[T]) -> [T] {
+        let (lo, hi) = bounds(self.items, r)
+        self.items[lo..hi]
+    }
+    fn first(self) -> T? { self.items.first() }
+    fn last(self) -> T? { self.items.last() }
+    fn to_list(self) -> [T] { self.items }
+    fn iter(self) -> Iter[T] { self.items.iter() }
+}
+
 impl[T: Eq + Hash] Counter[T] {
     pub fn new() -> Counter[T]
     pub fn of(items: [T]) -> Counter[T]
@@ -208,13 +309,13 @@ impl[T] Iterable for Deque[T] {
 impl[K: Ord, V] Iterable for SortedMap[K, V] {
     type Item = (K, V)
     type Iter = Iter[(K, V)]
-    fn iter(self) -> Iter[(K, V)]
+    fn iter(self) -> Iter[(K, V)] { self.entries().iter() }
 }
 
 impl[T: Ord] Iterable for SortedSet[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] { self.to_list().iter() }
 }
 
 impl[T: Eq + Hash] Iterable for Counter[T] {
@@ -248,23 +349,49 @@ impl[T: Show] Show for Heap[T] {
 impl[T: Send] Send for Heap[T] {}
 
 impl[K: Ord, V: Eq] Eq for SortedMap[K, V] {
-    fn eq(self, other: SortedMap[K, V]) -> Bool
+    fn eq(self, other: SortedMap[K, V]) -> Bool { self.entries() == other.entries() }
 }
 
 impl[K: Show, V: Show] Show for SortedMap[K, V] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var out = StrBuilder.new()
+        self.write_to(inout out)
+        out.finish()
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        let m = __sorted_map_in(self)
+        out.push_str("\{")
+        for i in 0..m.keys.len() {
+            if i > 0 { out.push_str(", ") }
+            out.push(m.keys[i])
+            out.push_str(": ")
+            out.push(m.vals[i])
+        }
+        out.push_str("\}")
+    }
 }
 
 impl[K: Send, V: Send] Send for SortedMap[K, V] {}
 
 impl[T: Ord] Eq for SortedSet[T] {
-    fn eq(self, other: SortedSet[T]) -> Bool
+    fn eq(self, other: SortedSet[T]) -> Bool { self.to_list() == other.to_list() }
 }
 
 impl[T: Show] Show for SortedSet[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var out = StrBuilder.new()
+        self.write_to(inout out)
+        out.finish()
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        let items = __sorted_set_in(self).items
+        out.push_str("SortedSet\{")
+        for i in 0..items.len() {
+            if i > 0 { out.push_str(", ") }
+            out.push(items[i])
+        }
+        out.push_str("\}")
+    }
 }
 
 impl[T: Send] Send for SortedSet[T] {}

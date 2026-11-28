@@ -508,6 +508,8 @@ impl<'a> Lowerer<'a> {
         let name = match head.path(self.db).as_str() {
             "Deque" => "__Deque",
             "Heap" => "__Heap",
+            "SortedMap" => "__SortedMap",
+            "SortedSet" => "__SortedSet",
             _ => return None,
         };
         let (storage, _, _) = vow_hir::modules::module_scope(self.db, file).item(name)?;

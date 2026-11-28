@@ -83,7 +83,7 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | Capability | Rust | Go | Spec | Evidence |
 | --- | --- | --- | --- | --- |
 | Lists, maps, sets | yes | yes | 15.2 | |
-| Deque, heap, sorted map and set | yes | partial | 15.3 | |
+| Deque, heap, sorted map and set | yes | partial | 15.3 | [Deque operations and min/max heaps](conformance/run/std_collections.vow), [ordered map and set operations, ranges, and iteration](conformance/run/sorted_collections.vow) |
 | Unicode strings, graphemes, normalization | crates | partial | 15.4 | |
 | Number and text formatting | `format!` | `fmt` | 15.5 | |
 | JSON parse, print and typed decode | serde_json | `encoding/json` | 15.6 | |

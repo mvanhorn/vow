@@ -1,0 +1,42 @@
+// spec: 15.3
+import collections.{SortedMap, SortedSet}
+
+fn main() uses io {
+    var m = SortedMap[Str, Int].new()
+    print((m.is_empty(), m.first(), m.last()))
+    m.insert("d", 4)
+    m.insert("a", 1)
+    m.insert("c", 3)
+    let snapshot = m
+    m.insert("c", 30)
+    print((m.len(), m.get("c"), m.contains("b")))
+    print((m.first(), m.last()))
+    print((m.keys(), m.values()))
+    var ranked = SortedMap[Int, Str].new()
+    ranked.insert(4, "d")
+    ranked.insert(1, "a")
+    ranked.insert(3, "c")
+    print(ranked.range(2..4))
+    print(ranked.range(1..=3))
+    print(ranked.range(9..1))
+    print((m.remove("b"), m.remove("c")))
+    print(snapshot.entries())
+    print(m)
+    print(snapshot == m)
+    for (key, value) in m { print("{key}={value}") }
+
+    var s = SortedSet[Int].of([5, 2, 5, -1])
+    let saved = s
+    s.add(2)
+    s.add(3)
+    print((s.len(), s.first(), s.last(), s.contains(2)))
+    print(s.range(2..5))
+    print(s.range(2..=2))
+    print(s.range(8..0))
+    print((s.remove(-1), s.remove(-1)))
+    print(s)
+    print(saved == SortedSet[Int].of([2, -1, 5]))
+    for x in s { print(x) }
+    let empty = SortedSet[Int].new()
+    print((empty.is_empty(), empty.first(), empty.last(), empty.to_list()))
+}
