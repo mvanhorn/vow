@@ -12,6 +12,7 @@ use vow_diag::{catalog, Diagnostic, Location, Safety, Severity};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Exit codes (spec 16.6).
+mod api;
 mod build;
 mod native;
 mod query;
@@ -35,6 +36,7 @@ Commands:
   fmt       format source files
   fix       apply safe fixes
   explain   explain a diagnostic code
+  api       show a standard library module or type: vow api MODULE [TYPE]
   query     answer questions about a program
   help      print this message
 
@@ -57,6 +59,7 @@ fn main() -> ExitCode {
             eprint!("{HELP}");
             ExitCode::from(EXIT_USAGE)
         }
+        Some("api") => api::run(&args[1..]),
         Some("check") => guarded(&args[1..], "check", check),
         Some("query") if args.get(1).map(String::as_str) == Some("change") => {
             guarded(&args[2..], "query change", query::change)
