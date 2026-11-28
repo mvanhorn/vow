@@ -184,10 +184,28 @@ jobs:
           grep -Eq 'call i64 @llvm.vector.reduce.add.v[0-9]+i64' indexed-sum.ll
           grep -Eq 'call i64 @llvm.vector.reduce.or.v[0-9]+i64' indexed-sum.ll
       - name: Measure release compute benchmarks
+        id: compute
         run: |
           compiler=target/debug/vow
           if [ "$RUNNER_OS" = "Windows" ]; then compiler=target/debug/vow.exe; fi
           python bench/run.py "$compiler" --output compute-runtime.json
+      - name: Compare regressed Linux workloads with the frozen compiler on this runner
+        if: failure() && runner.os == 'Linux' && steps.compute.outcome == 'failure' && hashFiles('compute-runtime.json') != ''
+        run: |
+          baseline=$(jq -r '.runtime_regressions.commit' compute-runtime.json)
+          mapfile -t workloads < <(jq -r '.runtime_regressions.missed[]' compute-runtime.json)
+          if (( ${#workloads[@]} == 0 )); then exit 0; fi
+          git fetch --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/base" "$baseline"
+          export VOW_PLATFORM_DIR="$PWD/runtime/platform/target/x86_64-unknown-linux-musl/release"
+          export VOW_LLD="$PWD/runtime/platform/target/bin/rust-lld"
+          cargo build --manifest-path "$RUNNER_TEMP/base/Cargo.toml" --target-dir "$RUNNER_TEMP/base-target" --locked --features vow_cli/llvm --bin vow
+          for workload in "${workloads[@]}"; do
+            src="bench/programs/$workload/main.vow"
+            target/debug/vow build --release "$src" -o "$RUNNER_TEMP/current"
+            "$RUNNER_TEMP/base-target/debug/vow" build --release "$src" -o "$RUNNER_TEMP/frozen"
+            python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt"
+          done
       - name: Upload compute runtime measurements
         if: always() && hashFiles('compute-runtime.json') != ''
         uses: actions/upload-artifact@v4
