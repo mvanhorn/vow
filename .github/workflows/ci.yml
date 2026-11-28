@@ -83,6 +83,12 @@ jobs:
         run: cargo test --locked --workspace
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Fresh development build of the 10k-line project
+        run: |
+          cargo build --locked --release -p vow_cli
+          exe=target/release/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=target/release/vow.exe; fi
+          python bench/programs/build10k/fresh.py "$exe"
       - name: vow --version
         run: |
           exe=target/debug/vow
