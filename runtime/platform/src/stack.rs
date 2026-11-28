@@ -30,10 +30,15 @@ pub fn lowest() -> Option<usize> {
 }
 
 /// The lowest address of the current thread's stack, when known.
+///
+/// For the main thread this is the top of the stack minus `RLIMIT_STACK`,
+/// how far the kernel lets it grow: musl's `pthread_getattr_np` reports
+/// only the part already mapped, which on a fresh process is a few pages.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn lowest() -> Option<usize> {
     // SAFETY: the attribute object is initialized by pthread_getattr_np
-    // before it is read and destroyed once.
+    // before it is read and destroyed once; getrlimit and the gettid
+    // syscall only write the locals passed to them.
     unsafe {
         let mut attr: libc::pthread_attr_t = std::mem::zeroed();
         if libc::pthread_getattr_np(libc::pthread_self(), &mut attr) != 0 {
@@ -43,7 +48,23 @@ pub fn lowest() -> Option<usize> {
         let mut size: libc::size_t = 0;
         let r = libc::pthread_attr_getstack(&attr, &mut addr, &mut size);
         libc::pthread_attr_destroy(&mut attr);
-        (r == 0 && !addr.is_null()).then_some(addr as usize)
+        if r != 0 || addr.is_null() {
+            return None;
+        }
+        let main = libc::syscall(libc::SYS_gettid) as libc::pid_t == libc::getpid();
+        if !main {
+            return Some(addr as usize);
+        }
+        let mut lim: libc::rlimit = std::mem::zeroed();
+        let grow = if libc::getrlimit(libc::RLIMIT_STACK, &mut lim) == 0
+            && lim.rlim_cur != libc::RLIM_INFINITY
+        {
+            lim.rlim_cur as usize
+        } else {
+            8 << 20
+        };
+        let top = addr as usize + size;
+        top.checked_sub(grow.max(size))
     }
 }
 
