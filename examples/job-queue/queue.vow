@@ -1,0 +1,22 @@
+// The decision layer has no effects. The adapter owns the transaction.
+pub fn submit(payload: Str) -> Str {
+    enqueue(None, payload, "missing")
+}
+
+pub fn enqueue(key: Str?, payload: Str, snapshot: Str) -> Str {
+    if let Some(k) = key {
+        if snapshot == "missing" {
+            return "insert-key\t" + k + "\t" + payload
+        }
+        let existing = snapshot.split("\t")
+        if existing.len() == 3 && existing[0] == "job" && existing[2] == payload {
+            return "reply\tok\t" + existing[1]
+        }
+        return "reply\tconflict"
+    }
+    "insert\t" + payload
+}
+
+pub fn get(snapshot: Str) -> Str {
+    "reply\t" + snapshot
+}

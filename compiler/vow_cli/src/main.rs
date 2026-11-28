@@ -14,6 +14,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Exit codes (spec 16.6).
 mod build;
 mod native;
+mod query;
 
 const EXIT_ERRORS: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -57,6 +58,10 @@ fn main() -> ExitCode {
             ExitCode::from(EXIT_USAGE)
         }
         Some("check") => guarded(&args[1..], "check", check),
+        Some("query") if args.get(1).map(String::as_str) == Some("change") => {
+            guarded(&args[2..], "query change", query::change)
+        }
+        Some("query") => usage("expected vow query change --symbol PACKAGE::MODULE::ITEM [path]"),
         Some("fix") => guarded(&args[1..], "fix", fix),
         Some("explain") => explain(&args[1..]),
         Some("run") => match build::parse(&args[1..], "run") {
@@ -84,6 +89,8 @@ struct Opts {
     max: usize,
     plan: bool,
     code: Option<String>,
+    symbol: Option<String>,
+    rename_to: Option<String>,
     path: PathBuf,
 }
 
@@ -98,12 +105,30 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
         max: render::DEFAULT_MAX,
         plan: false,
         code: None,
+        symbol: None,
+        rename_to: None,
         path: PathBuf::from("."),
     };
     let mut path = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--rename-to" if cmd == "query change" => {
+                i += 1;
+                o.rename_to = Some(
+                    args.get(i)
+                        .ok_or("--rename-to needs a fresh identifier")?
+                        .clone(),
+                );
+            }
+            "--symbol" if cmd == "query change" => {
+                i += 1;
+                o.symbol = Some(
+                    args.get(i)
+                        .ok_or("--symbol needs an item identity")?
+                        .clone(),
+                );
+            }
             "--json" => o.json = true,
             "--max" if cmd == "check" => {
                 i += 1;

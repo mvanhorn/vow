@@ -1,0 +1,16 @@
+import queue
+
+pub fn decide(request: Str, snapshot: Str) -> Str {
+    let fields = request.split("\t")
+    if fields.len() == 2 {
+        match fields[0] {
+            "submit" => return queue.submit(fields[1]),
+            "get" => return queue.get(snapshot),
+            _ => {},
+        }
+    }
+    if fields.len() == 3 && fields[0] == "enqueue" {
+        return queue.enqueue(Some(fields[1]), fields[2], snapshot)
+    }
+    "reply\tinvalid"
+}
