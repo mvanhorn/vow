@@ -106,6 +106,37 @@ fn writes_copy_a_shared_list() {
 }
 
 #[test]
+fn short_byte_buffers_detach_and_grow_without_changing_the_original() {
+    use vow_platform::rc::{payload, vow_rt_mark_shared};
+    use vow_platform::support::{vow_bytes_push, ListPayload};
+
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        for cap in [1, 4, 31, 32, 33] {
+            let initial = vec![42; cap as usize];
+            let mut original = vow_list_new(cap, 1, 1, None);
+            vow_bytes_push(&mut original, initial.as_ptr(), cap);
+            vow_rt_mark_shared(original);
+            vow_rt_dup(original);
+            let mut copy = original;
+            for cell in [&mut copy, &mut original] {
+                let extra = [7; 65];
+                vow_bytes_push(cell, extra.as_ptr(), extra.len() as u64);
+                let list = &*payload(*cell).cast::<ListPayload>();
+                let bytes = std::slice::from_raw_parts(list.data, list.len as usize);
+                assert_eq!(&bytes[..initial.len()], initial);
+                assert_eq!(&bytes[initial.len()..], extra);
+            }
+            assert_ne!(original, copy);
+            vow_rt_drop(copy);
+            vow_rt_drop(original);
+        }
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
 fn zero_sized_elements_only_count() {
     // Unit and empty structs have size zero, so their lists never allocate
     // a buffer. Every mutator must keep the length right without touching

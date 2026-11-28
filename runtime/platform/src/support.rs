@@ -9,9 +9,9 @@
 //! # Layouts
 //!
 //! A list (and a string buffer or builder, which is a list of bytes) is one
-//! cell whose payload is [`ListPayload`]. Every list shares the descriptor
-//! [`LIST_TYPE`]: its children are found through the element visitor stored
-//! in the payload, and its finalizer frees the element buffer.
+//! cell whose payload is [`ListPayload`]. Lists with separate buffers use [`LIST_TYPE`],
+//! which visits their elements and frees the buffer. Small inline byte
+//! buffers have neither children nor a separate buffer to free.
 //!
 //! A string value is [`StrValue`]: the buffer cell (null for a string
 //! constant), a pointer to the first byte, and a length.
@@ -96,6 +96,14 @@ fn payload(c: *mut VowCell) -> *mut ListPayload {
     unsafe { c.cast::<u8>().add(VOW_CELL_HEADER).cast() }
 }
 
+// Short byte buffers fit after ListPayload in the same cell. They own no
+// separate allocation until a write grows them beyond their initial capacity.
+static INLINE_BYTES_TYPE: VowCellType = VowCellType {
+    children: None,
+    finalize: None,
+};
+const MAX_INLINE_BYTES: u64 = 32;
+
 /// A new empty list with room for `cap` elements.
 #[no_mangle]
 pub extern "C" fn vow_list_new(
@@ -104,20 +112,34 @@ pub extern "C" fn vow_list_new(
     elem_align: u32,
     elem_visit: Option<VowElemVisit>,
 ) -> *mut VowCell {
-    let c = vow_rt_alloc(&LIST_TYPE, std::mem::size_of::<ListPayload>() as u64);
+    let inline = (1..=MAX_INLINE_BYTES).contains(&cap)
+        && elem_size == 1
+        && elem_align == 1
+        && elem_visit.is_none();
+    let inline_cap = if inline { cap.max(4) } else { 0 };
+    let ty = if inline {
+        &INLINE_BYTES_TYPE
+    } else {
+        &LIST_TYPE
+    };
+    let c = vow_rt_alloc(ty, std::mem::size_of::<ListPayload>() as u64 + inline_cap);
     let p = payload(c);
-    // SAFETY: the payload is ours and large enough.
+    // SAFETY: the cell contains the header and, for inline storage, the bytes after it.
     unsafe {
         p.write(ListPayload {
             len: 0,
-            cap: 0,
-            data: std::ptr::null_mut(),
+            cap: inline_cap,
+            data: if inline {
+                p.add(1).cast()
+            } else {
+                std::ptr::null_mut()
+            },
             elem_size,
             elem_align: elem_align.max(1),
             elem_visit,
         });
     }
-    if cap > 0 {
+    if cap > inline_cap {
         grow(c, cap);
     }
     c
@@ -140,7 +162,16 @@ fn grow(c: *mut VowCell, want: u64) {
         return;
     }
     let a = p.elem_align as usize;
-    p.data = if p.data.is_null() {
+    p.data = if unsafe { std::ptr::eq((*c).ty, &INLINE_BYTES_TYPE) } {
+        let data = vow_alloc(bytes as usize, a).cast();
+        // SAFETY: the unique byte cell owns its inline data and the new
+        // allocation fits all live bytes. Its finalizer now owns that allocation.
+        unsafe {
+            std::ptr::copy_nonoverlapping(p.data, data, p.len as usize);
+            (*c).ty = &LIST_TYPE;
+        }
+        data
+    } else if p.data.is_null() {
         vow_alloc(bytes as usize, a).cast()
     } else {
         // SAFETY: data was allocated with cap * es bytes and alignment a.
