@@ -1,0 +1,67 @@
+// spec: 15.6
+import json
+
+fn error_col(text: Str) -> Int {
+    match json.parse(text) {
+        Err(json.JsonError.Syntax(_, 1, col)) => col,
+        _ => panic("expected a syntax error on the first line"),
+    }
+}
+
+fn main() uses io {
+    let nested = "[".repeat(128) + "false" + "]".repeat(128)
+    assert_eq(json.stringify(json.parse(nested).unwrap()), nested)
+    assert_eq(error_col("[" + nested + "]"), 129)
+    let objects = r#"{"x":"#.repeat(128) + "0" + "}".repeat(128)
+    assert_eq(json.stringify(json.parse(objects).unwrap()), objects)
+    assert(json.parse(r#"{"x":"# + objects + "}").is_err())
+    assert_eq(error_col("1e309"), 1)
+    assert_eq(error_col(r#""\uDC00""#), 2)
+    assert_eq(error_col(r#""\uD800\u0041""#), 8)
+    assert_eq(error_col(r#""\uD800\n""#), 8)
+
+    let ordered = json.parse(r#"{"a":0,"b":false,"a":2}"#).unwrap()
+    assert_eq(json.stringify(ordered), r#"{"a":2,"b":false}"#)
+    var fields = StrBuilder.new()
+    fields.push_str(r#"{"#)
+    for i in 0..100 {
+        if i > 0 { fields.push_str(",") }
+        fields.push_str("\"k{i}\":{i}")
+    }
+    fields.push_str("}")
+    let many = fields.finish()
+    assert_eq(json.stringify(json.parse(many).unwrap()), many)
+    assert_eq(ordered.as_object().unwrap().len(), 2)
+    assert(!ordered.is_null() && ordered.as_array().is_none())
+    assert(!ordered.get("b").unwrap().as_bool().unwrap())
+    let integer = ordered.get("a").unwrap()
+    assert_eq(integer.as_float().unwrap(), 2.0)
+    assert(integer.as_str().is_none())
+    assert(json.parse("1e-8").unwrap().as_int().is_none())
+    assert_eq(json.parse("9223372036854775807").unwrap().as_int().unwrap(), 9223372036854775807)
+    assert(json.parse("-9223372036854775809").unwrap().as_int().is_none())
+    assert_eq(json.parse("-0").unwrap().as_int().unwrap(), 0)
+    assert(json.parse("-0.0").unwrap().as_int().is_none())
+    assert(json.parse("1e21").unwrap().as_float().is_some())
+    assert_eq(json.parse("999999999999999999").unwrap().as_int().unwrap(), 999999999999999999)
+    assert_eq(json.parse("1000000000000000000").unwrap().as_int().unwrap(), 1000000000000000000)
+    assert_eq(json.pretty(json.parse("[]").unwrap()), "[]")
+    let text = json.parse(r#""中\u00e9\b\f\n\r\t\/界""#).unwrap().as_str().unwrap()
+    assert_eq(json.stringify(json.Json.Str(text)), r#""中é\b\f\n\r\t/界""#)
+    let key = json.parse(r#"{"\u0061":1}"#).unwrap()
+    assert_eq(key.get("a").unwrap().as_int().unwrap(), 1)
+    let missing = json.JsonError.MissingField("$.items", "x")
+    assert_eq(missing.path().unwrap(), "$.items")
+    assert_eq(missing.kind(), ErrorKind.InvalidInput)
+    assert(!missing.message().is_empty())
+    assert(json.JsonError.Syntax("bad", 1, 1).path().is_none())
+    for bytes in [[11, 48], [12, 48], [239, 187, 191, 48], [34, 0, 34]] {
+        var data: [Byte] = []
+        for b in bytes { data.push(b.to_uint8()) }
+        assert(json.parse(Str.from_bytes(data).unwrap()).is_err())
+    }
+    for bad in ["-", "-01", r#"{"x":0,}"#, r#"{"x" 1}"#, "\"a\nb\"", "\"a\tb\"", "\"abc", "\"abc\\"] {
+        assert(json.parse(bad).is_err())
+    }
+    print("ok")
+}
