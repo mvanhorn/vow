@@ -143,7 +143,7 @@ fn shared_dup(rc: &AtomicI32, mut cur: i32) {
     }
 }
 
-/// Drops one reference. At zero: finalize, drop every child, free.
+/// Drops one reference. At zero: drop every child, finalize, free.
 #[no_mangle]
 pub unsafe extern "C" fn vow_rt_drop(c: *mut VowCell) {
     if release_one(c) {
@@ -180,7 +180,7 @@ unsafe fn release_one(c: *mut VowCell) -> bool {
 }
 
 /// A release work-list entry. Cells are 16-byte aligned, so the low bit
-/// tags a deferred free: `Release(c)` finalizes `c` and queues its children;
+/// tags a deferred free: `Release(c)` queues `c`'s children and finalizes it;
 /// `Free(c)` frees `c`'s memory once everything below it is released.
 #[derive(Clone, Copy)]
 struct Frame(usize);
@@ -207,7 +207,7 @@ extern "C" fn drop_child(child: *mut VowCell) {
     }
 }
 
-/// Releases a cell whose count reached zero: finalize it, drop its children,
+/// Releases a cell whose count reached zero: drop its children, finalize it,
 /// and free it. The work list is a stack, and each cell's free frame sits
 /// below the frames of its children, so every descendant is finalized and
 /// freed before the parent's memory goes away, and a deep chain needs no
@@ -226,11 +226,14 @@ unsafe fn destroy(c: *mut VowCell) {
         }
         WORK.with(|w| w.borrow_mut().push(Frame::free(c)));
         if let Some(ty) = (*c).ty.as_ref() {
-            if let Some(fin) = ty.finalize {
-                fin(payload(c));
-            }
+            // Children first: visiting only queues their release, so they
+            // stay alive through the finalizer, and a finalizer may free
+            // memory the visit reads (a list's element buffer).
             if let Some(children) = ty.children {
                 children(payload(c), drop_child);
+            }
+            if let Some(fin) = ty.finalize {
+                fin(payload(c));
             }
         }
     }

@@ -44,7 +44,7 @@
 extern "C" {
 #endif
 
-#define VOW_PLATFORM_ABI_VERSION 2u
+#define VOW_PLATFORM_ABI_VERSION 3u
 uint32_t vow_platform_abi_version(void);
 /* Runtime start-up; call once from main first. Ignores SIGPIPE on Unix so
  * writes to a closed peer return VOW_E_CLOSED instead of killing the
@@ -328,6 +328,61 @@ vow_status vow_env_vars(vow_buf *out); /* "K=V\0" entries, sorted */
 vow_status vow_env_args(vow_buf *out); /* "arg\0" entries, program first */
 vow_status vow_env_cwd(vow_buf *out);
 vow_status vow_env_set_cwd(const uint8_t *path, size_t len);
+
+/* ---- Support for compiled code (plan U14) ------------------------------ */
+/* A list (and a string buffer or builder: a list of bytes) is one cell whose
+ * payload is vow_list. Elements are visited for counting through elem_visit,
+ * which is NULL when elements hold no cells. Index and length checks are the
+ * caller's: these functions assume valid arguments. Functions taking a
+ * VowCell ** first make the list unique, copying it when shared. */
+typedef void (*vow_elem_visit)(void *elem, void (*visit)(VowCell *child));
+typedef struct vow_list {
+    uint64_t len;
+    uint64_t cap;
+    uint8_t *data;
+    uint32_t elem_size;
+    uint32_t elem_align;
+    vow_elem_visit elem_visit;
+} vow_list;
+/* A string value: buffer cell (NULL for a constant), first byte, length. */
+typedef struct vow_str_value { VowCell *cell; const uint8_t *ptr; uint64_t len; } vow_str_value;
+VowCell *vow_list_new(uint64_t cap, uint32_t elem_size, uint32_t elem_align, vow_elem_visit elem_visit);
+void vow_list_unique(VowCell **cell);
+void vow_list_push(VowCell **cell, const uint8_t *src);
+void vow_list_pop(VowCell **cell, uint8_t *dst);
+void vow_list_set(VowCell **cell, uint64_t i, const uint8_t *src);
+void vow_list_insert(VowCell **cell, uint64_t i, const uint8_t *src);
+void vow_list_remove(VowCell **cell, uint64_t i, uint8_t *dst);
+void vow_list_truncate(VowCell **cell, int64_t n);
+void vow_list_swap(VowCell **cell, uint64_t i, uint64_t j);
+VowCell *vow_list_slice(VowCell *cell, uint64_t start, uint64_t end);
+void vow_bytes_push(VowCell **cell, const uint8_t *src, uint64_t len);
+int64_t vow_str_cmp(const uint8_t *a, uint64_t alen, const uint8_t *b, uint64_t blen);
+VowCell *vow_str_bytes(const uint8_t *p, uint64_t len);
+void vow_str_case(const uint8_t *p, uint64_t len, uint8_t upper, vow_str_value *out);
+uint8_t vow_str_class(const uint8_t *p, uint64_t len, int64_t cls);
+void vow_float_to_str(double x, uint8_t is32, vow_str_value *out);
+void vow_float_fixed(double x, int64_t digits, vow_str_value *out);
+double vow_str_to_float(const uint8_t *p, uint64_t len, uint8_t *ok);
+double vow_float_math(uint32_t op, double x, double y);
+void vow_read_stdin_all(vow_str_value *out);
+/* Traces: the compiler embeds a table mapping code ranges to source
+ * locations, and generated code keeps frame pointers. */
+typedef struct vow_trace_range { const uint8_t *func; uint32_t start; uint32_t end; uint32_t loc; uint32_t pad; } vow_trace_range;
+typedef struct vow_trace_loc { const uint8_t *func; uint32_t func_len; uint32_t line; const uint8_t *file; uint32_t file_len; uint32_t col; } vow_trace_loc;
+typedef struct vow_trace_table { uint64_t n_ranges; const vow_trace_range *ranges; uint64_t n_locs; const vow_trace_loc *locs; } vow_trace_table;
+void vow_rt_set_trace_table(const vow_trace_table *t);
+/* Prints "panic: <message>" and the trace from frame pointer fp, exits 101.
+ * kind: 0 msg; 1 integer overflow; 2 division by zero; 3 index a out of
+ * bounds for length b; 4 slice a..b out of bounds for length c; 5 slice a..b
+ * is not on a character boundary; 6 shift out of range; 7 value out of range
+ * for msg; 8 float out of range for msg; 9 stack overflow. */
+VOW_NORETURN void vow_rt_trap(uint32_t kind, int64_t a, int64_t b, int64_t c, const uint8_t *msg, uint64_t msg_len, const void *fp);
+/* Flushes standard output; with VOW_LEAK_CHECK set and code 0, reports cells
+ * still allocated and returns 3. Returns the exit code to use. */
+int32_t vow_rt_finish(int32_t code);
+/* For `vow test`: N when started as `<program> --vow-test N`, else -1. */
+int64_t vow_rt_test_index(int32_t argc, const char *const *argv);
 
 #ifdef __cplusplus
 }

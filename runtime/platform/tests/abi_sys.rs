@@ -143,7 +143,7 @@ fn self_cmd(test: &str, mode: &str) -> (String, Vec<String>) {
 
 #[test]
 fn abi_version() {
-    assert_eq!(unsafe { vow_platform_abi_version() }, 2);
+    assert_eq!(unsafe { vow_platform_abi_version() }, 3);
 }
 
 #[test]

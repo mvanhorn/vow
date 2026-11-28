@@ -23,6 +23,7 @@ vow_db = { path = "compiler/vow_db" }
 vow_hir = { path = "compiler/vow_hir" }
 vow_types = { path = "compiler/vow_types" }
 vow_ir = { path = "compiler/vow_ir" }
+vow_cranelift = { path = "compiler/vow_cranelift" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -31,6 +32,7 @@ unsafe_code = "forbid"
 salsa = { path = "vendor/salsa" }
 salsa-macros = { path = "vendor/salsa-macros" }
 salsa-macro-rules = { path = "vendor/salsa-macro-rules" }
+cranelift-object = { path = "vendor/cranelift-object" }
 
 [profile.dev]
 opt-level = 1

@@ -13,6 +13,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Exit codes (spec 16.6).
 mod build;
+mod native;
 
 const EXIT_ERRORS: u8 = 1;
 const EXIT_USAGE: u8 = 2;
@@ -62,6 +63,10 @@ fn main() -> ExitCode {
         },
         Some("test") => match build::parse(&args[1..], "test") {
             Ok(o) => build::test(o),
+            Err(e) => usage(&e),
+        },
+        Some("build") => match build::parse(&args[1..], "build") {
+            Ok(o) => build::build(o),
             Err(e) => usage(&e),
         },
         Some(cmd) => {

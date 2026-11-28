@@ -1,0 +1,622 @@
+//! Support for compiled Vow code (plan U14): lists, strings, number
+//! formatting, and panics with a Vow stack trace.
+//!
+//! The functions here implement the IR intrinsics that are too large to
+//! inline. Bounds and overflow checks stay in generated code, so a failure
+//! reports the Vow source location; these functions assume their inputs are
+//! valid.
+//!
+//! # Layouts
+//!
+//! A list (and a string buffer or builder, which is a list of bytes) is one
+//! cell whose payload is [`ListPayload`]. Every list shares the descriptor
+//! [`LIST_TYPE`]: its children are found through the element visitor stored
+//! in the payload, and its finalizer frees the element buffer.
+//!
+//! A string value is [`StrValue`]: the buffer cell (null for a string
+//! constant), a pointer to the first byte, and a length.
+//!
+//! # Traces
+//!
+//! Generated code keeps frame pointers. A panic raised by generated code
+//! passes the frame pointer of the generated function that raised it; this
+//! module walks the frame chain and maps each return address through the
+//! table the compiler embeds in the program (plan KTD5), so the trace is the
+//! same on every operating system.
+
+use crate::alloc::{vow_alloc, vow_free, vow_realloc};
+use crate::rc::{
+    vow_rt_alloc, vow_rt_drop, vow_rt_dup, vow_rt_is_unique, vow_rt_live_cells, VowCell,
+    VowCellType, VowVisit, VOW_CELL_HEADER,
+};
+use std::ffi::c_void;
+use std::io::Write;
+use std::sync::atomic::{AtomicPtr, Ordering};
+
+#[allow(dead_code)]
+#[path = "../../../compiler/vow_ir/src/fmt.rs"]
+mod fmt;
+
+/// Visits the cells held by one element: `visit` is called once for each.
+pub type VowElemVisit = extern "C" fn(elem: *mut c_void, visit: VowVisit);
+
+/// Payload of a list cell.
+#[repr(C)]
+pub struct ListPayload {
+    pub len: u64,
+    pub cap: u64,
+    pub data: *mut u8,
+    pub elem_size: u32,
+    pub elem_align: u32,
+    /// Null when elements hold no cells.
+    pub elem_visit: Option<VowElemVisit>,
+}
+
+/// A string value as generated code stores it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct StrValue {
+    pub cell: *mut VowCell,
+    pub ptr: *const u8,
+    pub len: u64,
+}
+
+extern "C" fn list_children(payload: *mut c_void, visit: VowVisit) {
+    // SAFETY: only list cells carry LIST_TYPE.
+    let p = unsafe { &*(payload as *const ListPayload) };
+    if let Some(f) = p.elem_visit {
+        for i in 0..p.len {
+            // SAFETY: the first `len` elements are initialized.
+            f(
+                unsafe { p.data.add((i * p.elem_size as u64) as usize) }.cast(),
+                visit,
+            );
+        }
+    }
+}
+
+extern "C" fn list_finalize(payload: *mut c_void) {
+    // SAFETY: only list cells carry LIST_TYPE.
+    let p = unsafe { &*(payload as *const ListPayload) };
+    if !p.data.is_null() {
+        let size = (p.cap * p.elem_size as u64) as usize;
+        // SAFETY: allocated by `grow` with this size and alignment.
+        unsafe { vow_free(p.data.cast(), size, p.elem_align as usize) };
+    }
+}
+
+static LIST_TYPE: VowCellType = VowCellType {
+    children: Some(list_children),
+    finalize: Some(list_finalize),
+};
+
+fn payload(c: *mut VowCell) -> *mut ListPayload {
+    // SAFETY: the payload follows the header.
+    unsafe { c.cast::<u8>().add(VOW_CELL_HEADER).cast() }
+}
+
+/// A new empty list with room for `cap` elements.
+#[no_mangle]
+pub extern "C" fn vow_list_new(
+    cap: u64,
+    elem_size: u32,
+    elem_align: u32,
+    elem_visit: Option<VowElemVisit>,
+) -> *mut VowCell {
+    let c = vow_rt_alloc(&LIST_TYPE, std::mem::size_of::<ListPayload>() as u64);
+    let p = payload(c);
+    // SAFETY: the payload is ours and large enough.
+    unsafe {
+        p.write(ListPayload {
+            len: 0,
+            cap: 0,
+            data: std::ptr::null_mut(),
+            elem_size,
+            elem_align: elem_align.max(1),
+            elem_visit,
+        });
+    }
+    if cap > 0 {
+        grow(c, cap);
+    }
+    c
+}
+
+/// Makes room for at least `want` elements. The cell must be unique.
+fn grow(c: *mut VowCell, want: u64) {
+    // SAFETY: the caller owns the unique cell.
+    let p = unsafe { &mut *payload(c) };
+    if want <= p.cap {
+        return;
+    }
+    let new_cap = want.max(p.cap.saturating_mul(2)).max(4);
+    let es = p.elem_size as u64;
+    let Some(bytes) = new_cap.checked_mul(es).filter(|b| *b <= isize::MAX as u64) else {
+        crate::alloc::vow_panic("out of memory")
+    };
+    if es == 0 {
+        p.cap = new_cap;
+        return;
+    }
+    let a = p.elem_align as usize;
+    p.data = if p.data.is_null() {
+        vow_alloc(bytes as usize, a).cast()
+    } else {
+        // SAFETY: data was allocated with cap * es bytes and alignment a.
+        unsafe { vow_realloc(p.data.cast(), (p.cap * es) as usize, a, bytes as usize).cast() }
+    };
+    p.cap = new_cap;
+}
+
+/// Makes `*cell` unique, copying it when shared: the copy holds new
+/// references to every element, and the old cell loses one reference.
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_unique(cell: *mut *mut VowCell) {
+    let c = *cell;
+    if vow_rt_is_unique(c) != 0 {
+        return;
+    }
+    let p = &*payload(c);
+    let n = vow_list_new(p.len, p.elem_size, p.elem_align, p.elem_visit);
+    let q = &mut *payload(n);
+    let bytes = (p.len * p.elem_size as u64) as usize;
+    if bytes > 0 {
+        std::ptr::copy_nonoverlapping(p.data, q.data, bytes);
+    }
+    q.len = p.len;
+    if let Some(f) = p.elem_visit {
+        for i in 0..q.len {
+            f(
+                q.data.add((i * q.elem_size as u64) as usize).cast(),
+                dup_visit,
+            );
+        }
+    }
+    vow_rt_drop(c);
+    *cell = n;
+}
+
+extern "C" fn dup_visit(c: *mut VowCell) {
+    // SAFETY: called on a live child cell.
+    unsafe { vow_rt_dup(c) }
+}
+
+extern "C" fn drop_visit(c: *mut VowCell) {
+    // SAFETY: called on a live child cell the caller releases.
+    unsafe { vow_rt_drop(c) }
+}
+
+/// The address of element `i`. Lists of zero-sized elements have no
+/// buffer (`data` stays null), so callers skip it for them and only
+/// update the length; such elements never carry an `elem_visit`.
+unsafe fn elem(p: &ListPayload, i: u64) -> *mut u8 {
+    p.data.add((i * p.elem_size as u64) as usize)
+}
+
+/// Appends the element at `src` (moved in).
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_push(cell: *mut *mut VowCell, src: *const u8) {
+    vow_list_unique(cell);
+    let c = *cell;
+    let len = (*payload(c)).len;
+    grow(c, len + 1);
+    let p = &mut *payload(c);
+    if p.elem_size > 0 {
+        std::ptr::copy_nonoverlapping(src, elem(p, p.len), p.elem_size as usize);
+    }
+    p.len += 1;
+}
+
+/// Removes the last element into `dst`. The list must not be empty.
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_pop(cell: *mut *mut VowCell, dst: *mut u8) {
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    p.len -= 1;
+    if p.elem_size > 0 {
+        std::ptr::copy_nonoverlapping(elem(p, p.len), dst, p.elem_size as usize);
+    }
+}
+
+/// Replaces element `i` (in bounds) with the one at `src`, releasing the old.
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_set(cell: *mut *mut VowCell, i: u64, src: *const u8) {
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    if p.elem_size == 0 {
+        return;
+    }
+    let e = elem(p, i);
+    if let Some(f) = p.elem_visit {
+        f(e.cast(), drop_visit);
+    }
+    std::ptr::copy_nonoverlapping(src, e, p.elem_size as usize);
+}
+
+/// Inserts the element at `src` before index `i` (at most the length).
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_insert(cell: *mut *mut VowCell, i: u64, src: *const u8) {
+    vow_list_unique(cell);
+    let c = *cell;
+    let len = (*payload(c)).len;
+    grow(c, len + 1);
+    let p = &mut *payload(c);
+    let es = p.elem_size as usize;
+    if es > 0 {
+        let at = elem(p, i);
+        std::ptr::copy(at, at.add(es), (p.len - i) as usize * es);
+        std::ptr::copy_nonoverlapping(src, at, es);
+    }
+    p.len += 1;
+}
+
+/// Removes element `i` (in bounds) into `dst`.
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_remove(cell: *mut *mut VowCell, i: u64, dst: *mut u8) {
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    let es = p.elem_size as usize;
+    if es > 0 {
+        let at = elem(p, i);
+        std::ptr::copy_nonoverlapping(at, dst, es);
+        std::ptr::copy(at.add(es), at, (p.len - i - 1) as usize * es);
+    }
+    p.len -= 1;
+}
+
+/// Shortens the list to `n` elements, releasing the rest.
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_truncate(cell: *mut *mut VowCell, n: i64) {
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    let n = n.max(0) as u64;
+    if n >= p.len {
+        return;
+    }
+    if let Some(f) = p.elem_visit {
+        for i in n..p.len {
+            f(elem(p, i).cast(), drop_visit);
+        }
+    }
+    p.len = n;
+}
+
+/// Swaps elements `i` and `j` (both in bounds).
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_swap(cell: *mut *mut VowCell, i: u64, j: u64) {
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    if i != j && p.elem_size > 0 {
+        std::ptr::swap_nonoverlapping(elem(p, i), elem(p, j), p.elem_size as usize);
+    }
+}
+
+/// A new list holding new references to elements `s..e` (in bounds).
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_slice(c: *mut VowCell, s: u64, e: u64) -> *mut VowCell {
+    let p = &*payload(c);
+    let n = vow_list_new(e - s, p.elem_size, p.elem_align, p.elem_visit);
+    let q = &mut *payload(n);
+    let es = p.elem_size as usize;
+    if e > s && es > 0 {
+        std::ptr::copy_nonoverlapping(elem(p, s), q.data, (e - s) as usize * es);
+    }
+    q.len = e - s;
+    if let Some(f) = q.elem_visit {
+        for i in 0..q.len {
+            f(elem(q, i).cast(), dup_visit);
+        }
+    }
+    n
+}
+
+/// A new byte list holding a copy of `len` bytes.
+fn bytes_list(b: &[u8]) -> *mut VowCell {
+    let c = vow_list_new(b.len() as u64, 1, 1, None);
+    // SAFETY: the new cell has room for the bytes.
+    unsafe {
+        let p = &mut *payload(c);
+        if !b.is_empty() {
+            std::ptr::copy_nonoverlapping(b.as_ptr(), p.data, b.len());
+        }
+        p.len = b.len() as u64;
+    }
+    c
+}
+
+/// A string value owning a new buffer with these bytes.
+fn new_str(b: &[u8]) -> StrValue {
+    let c = bytes_list(b);
+    // SAFETY: c is a byte list.
+    let p = unsafe { &*payload(c) };
+    StrValue {
+        cell: c,
+        ptr: p.data,
+        len: p.len,
+    }
+}
+
+/// Appends `len` bytes to a byte list (a string builder).
+#[no_mangle]
+pub unsafe extern "C" fn vow_bytes_push(cell: *mut *mut VowCell, src: *const u8, len: u64) {
+    vow_list_unique(cell);
+    let c = *cell;
+    let n = (*payload(c)).len;
+    grow(c, n + len);
+    let p = &mut *payload(c);
+    if len > 0 {
+        std::ptr::copy_nonoverlapping(src, p.data.add(p.len as usize), len as usize);
+    }
+    p.len += len;
+}
+
+unsafe fn bytes<'a>(p: *const u8, len: u64) -> &'a [u8] {
+    if len == 0 {
+        &[]
+    } else {
+        std::slice::from_raw_parts(p, len as usize)
+    }
+}
+
+/// Compares two strings by bytes: -1, 0 or 1.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u64) -> i64 {
+    bytes(a, an).cmp(bytes(b, bn)) as i8 as i64
+}
+
+/// A byte list with a copy of the string's bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_bytes(p: *const u8, n: u64) -> *mut VowCell {
+    bytes_list(bytes(p, n))
+}
+
+/// Upper- (`upper` nonzero) or lower-case mapping of a string.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_case(p: *const u8, n: u64, upper: u8, out: *mut StrValue) {
+    let s = String::from_utf8_lossy(bytes(p, n));
+    let r = if upper != 0 {
+        s.to_uppercase()
+    } else {
+        s.to_lowercase()
+    };
+    out.write(new_str(r.as_bytes()));
+}
+
+/// Whether every character is in `class` (see `fmt::char_class`).
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_class(p: *const u8, n: u64, class: i64) -> u8 {
+    let s = String::from_utf8_lossy(bytes(p, n));
+    fmt::all_in_class(&s, class) as u8
+}
+
+/// The printed form of a float (spec 2.17).
+#[no_mangle]
+pub unsafe extern "C" fn vow_float_to_str(x: f64, is32: u8, out: *mut StrValue) {
+    out.write(new_str(fmt::float(x, is32 != 0).as_bytes()));
+}
+
+/// A float with `digits` digits after the point.
+#[no_mangle]
+pub unsafe extern "C" fn vow_float_fixed(x: f64, digits: i64, out: *mut StrValue) {
+    let d = digits.clamp(0, 64) as usize;
+    out.write(new_str(fmt::fixed(x, d).as_bytes()));
+}
+
+/// Parses a float; NaN with `*ok` 0 when the text is not one.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_to_float(p: *const u8, n: u64, ok: *mut u8) -> f64 {
+    let s = String::from_utf8_lossy(bytes(p, n));
+    match fmt::parse_float(&s) {
+        Some(x) => {
+            *ok = 1;
+            x
+        }
+        None => {
+            *ok = 0;
+            f64::NAN
+        }
+    }
+}
+
+/// Float math by operation number, in the order of the IR's `FloatFn`.
+#[no_mangle]
+pub extern "C" fn vow_float_math(op: u32, x: f64, y: f64) -> f64 {
+    match op {
+        0 => x.sqrt(),
+        1 => x.floor(),
+        2 => x.ceil(),
+        3 => x.round(),
+        4 => x.trunc(),
+        5 => x.abs(),
+        6 => x.exp(),
+        7 => x.ln(),
+        8 => x.log10(),
+        9 => x.log2(),
+        10 => x.sin(),
+        11 => x.cos(),
+        12 => x.tan(),
+        13 => x.asin(),
+        14 => x.acos(),
+        15 => x.atan(),
+        16 => x.powf(y),
+        17 => x.atan2(y),
+        18 => x % y,
+        _ => f64::NAN,
+    }
+}
+
+/// All of standard input as a string.
+#[no_mangle]
+pub unsafe extern "C" fn vow_read_stdin_all(out: *mut StrValue) {
+    let mut b = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut std::io::stdin().lock(), &mut b);
+    out.write(new_str(&b));
+}
+
+// ---- Traces --------------------------------------------------------------
+
+/// One range of generated code and the source location it belongs to.
+#[repr(C)]
+pub struct TraceRange {
+    pub func: *const u8,
+    pub start: u32,
+    pub end: u32,
+    pub loc: u32,
+    pub _pad: u32,
+}
+
+/// A source location in a trace.
+#[repr(C)]
+pub struct TraceLoc {
+    pub func: *const u8,
+    pub func_len: u32,
+    pub line: u32,
+    pub file: *const u8,
+    pub file_len: u32,
+    pub col: u32,
+}
+
+/// The table the compiler embeds in a program.
+#[repr(C)]
+pub struct TraceTable {
+    pub n_ranges: u64,
+    pub ranges: *const TraceRange,
+    pub n_locs: u64,
+    pub locs: *const TraceLoc,
+}
+
+static TABLE: AtomicPtr<TraceTable> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Registers the program's trace table; generated `main` calls it first.
+#[no_mangle]
+pub extern "C" fn vow_rt_set_trace_table(t: *const TraceTable) {
+    TABLE.store(t as *mut TraceTable, Ordering::SeqCst);
+}
+
+unsafe fn lookup(t: &TraceTable, addr: usize) -> Option<&TraceLoc> {
+    let ranges = std::slice::from_raw_parts(t.ranges, t.n_ranges as usize);
+    for r in ranges {
+        let base = r.func as usize;
+        if addr >= base + r.start as usize && addr < base + r.end as usize {
+            return t.locs.add(r.loc as usize).as_ref();
+        }
+    }
+    None
+}
+
+unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
+    std::str::from_utf8(bytes(p, n as u64)).unwrap_or("?")
+}
+
+/// The trace lines for the frames from `fp` up: one per generated frame
+/// whose return address maps to a source location.
+unsafe fn trace(fp: *const usize) -> String {
+    let mut s = String::new();
+    let t = TABLE.load(Ordering::SeqCst);
+    if t.is_null() || fp.is_null() {
+        return s;
+    }
+    let t = &*t;
+    let mut fp = fp;
+    let mut first = true;
+    for _ in 0..100_000 {
+        let ret = *fp.add(1);
+        let Some(loc) = lookup(t, ret.wrapping_sub(1)) else {
+            break;
+        };
+        let file = text(loc.file, loc.file_len);
+        if file == "<caller>" && first {
+            // A precondition: blame the call site.
+        } else if loc.line != 0 {
+            s.push_str(&format!(
+                "  at {} ({}:{}:{})\n",
+                text(loc.func, loc.func_len),
+                file,
+                loc.line,
+                loc.col
+            ));
+        }
+        first = false;
+        let next = *fp as *const usize;
+        if next.is_null() || next <= fp {
+            break;
+        }
+        fp = next;
+    }
+    s
+}
+
+/// Raises a Vow panic from generated code. `fp` is the frame pointer of the
+/// generated function that called this one's caller-side wrapper; `kind`
+/// picks the message:
+///
+/// 0 `msg`; 1 integer overflow; 2 division by zero; 3 index `a` out of
+/// bounds for length `b`; 4 slice `a..b` out of bounds for length `c`;
+/// 5 slice `a..b` is not on a character boundary; 6 shift out of range;
+/// 7 value out of range for `msg`; 8 float out of range for `msg`;
+/// 9 stack overflow.
+#[no_mangle]
+pub unsafe extern "C" fn vow_rt_trap(
+    kind: u32,
+    a: i64,
+    b: i64,
+    c: i64,
+    msg: *const u8,
+    msg_len: u64,
+    fp: *const usize,
+) -> ! {
+    let m = String::from_utf8_lossy(bytes(msg, msg_len)).into_owned();
+    let text = match kind {
+        0 => m,
+        1 => "integer overflow".to_owned(),
+        2 => "division by zero".to_owned(),
+        3 => format!("index {a} out of bounds for length {b}"),
+        4 => format!("slice {a}..{b} out of bounds for length {c}"),
+        5 => format!("slice {a}..{b} is not on a character boundary"),
+        6 => "shift out of range".to_owned(),
+        7 => format!("value out of range for {m}"),
+        8 => format!("float out of range for {m}"),
+        _ => "stack overflow".to_owned(),
+    };
+    let _ = std::io::stdout().flush();
+    let t = trace(fp);
+    let mut err = std::io::stderr().lock();
+    let _ = write!(err, "panic: {text}\n{t}");
+    let _ = err.flush();
+    std::process::exit(101)
+}
+
+/// End of a program: flushes standard output and, when `VOW_LEAK_CHECK` is
+/// set, checks that every cell was released. Returns the exit code.
+#[no_mangle]
+pub extern "C" fn vow_rt_finish(code: i32) -> i32 {
+    let _ = std::io::stdout().flush();
+    if code == 0 && std::env::var_os("VOW_LEAK_CHECK").is_some() {
+        let n = vow_rt_live_cells();
+        if n != 0 {
+            let _ = writeln!(
+                std::io::stderr(),
+                "leak check: {n} cells still allocated at exit"
+            );
+            return 3;
+        }
+    }
+    code
+}
+
+/// For `vow test`: the index of the test to run when the program was started
+/// as `<program> --vow-test <index>`, otherwise -1.
+#[no_mangle]
+pub unsafe extern "C" fn vow_rt_test_index(argc: i32, argv: *const *const u8) -> i64 {
+    if argc < 3 || argv.is_null() {
+        return -1;
+    }
+    let arg = |i: usize| std::ffi::CStr::from_ptr((*argv.add(i)).cast()).to_bytes();
+    if arg(1) != b"--vow-test" {
+        return -1;
+    }
+    std::str::from_utf8(arg(2))
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(-1)
+}

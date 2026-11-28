@@ -46,6 +46,7 @@ pub mod net;
 pub mod poll;
 pub mod proc;
 pub mod rc;
+pub mod support;
 pub mod thread;
 pub mod time;
 pub mod tls;
@@ -55,7 +56,7 @@ pub use error::{vow_last_os_error, VowStatus};
 
 /// Version of the platform C ABI. Bumped whenever an exported signature or a
 /// layout in `vow_platform.h` changes incompatibly.
-pub const VOW_PLATFORM_ABI_VERSION: u32 = 2;
+pub const VOW_PLATFORM_ABI_VERSION: u32 = 3;
 
 /// Returns [`VOW_PLATFORM_ABI_VERSION`], so the compiler can check that a
 /// shipped library matches the header it was built against.

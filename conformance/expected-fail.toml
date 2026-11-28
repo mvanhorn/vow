@@ -5,9 +5,28 @@
 # passes fails the run, so remove entries as the compiler catches up.
 # The runner's lint rejects entries that match no test.
 
+# The Cranelift backend (plan U14) runs what the reference interpreter runs:
+# concurrency (13) and the foreign function interface (18) arrive with
+# later units, as do the standard library modules beyond the prelude and
+# the testing features that need them.
 [cranelift]
-sections = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "18"]
-tests = []
+sections = ["13", "18"]
+tests = [
+    "run/std_collections.vow",
+    "run/std_fmt_and_str.vow",
+    "run/std_fs.vow",
+    "run/std_json.vow",
+    "run/std_path.vow",
+    "run/std_proc_exit.vow",
+    "run/std_regex_and_hash.vow",
+    "run/std_time_and_rand.vow",
+    "testing/fake_clock.vow",
+    "testing/fake_fs.vow",
+    "testing/fake_io.vow",
+    "testing/property.vow",
+    "testing/property_shrinks.vow",
+    "testing/vacuous_contract.vow",
+]
 
 [llvm]
 sections = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "18"]

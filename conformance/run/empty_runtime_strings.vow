@@ -1,0 +1,12 @@
+// spec: 4.7, 15.2
+// Empty strings built at run time, sliced directly and through the
+// methods that slice them.
+fn main() uses io {
+    let s = "".to_upper()
+    print(s.starts_with(""))
+    print(s.ends_with(""))
+    print(s[0..0].len())
+    print("".to_lower().split(","))
+    print("ab".to_upper()[2..2].is_empty())
+    print("ab".to_upper().ends_with(""))
+}
