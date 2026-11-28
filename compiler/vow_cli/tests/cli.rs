@@ -383,3 +383,85 @@ fn check_json_matches_the_schema_for_every_error_test() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn change_query_traces_typed_calls_and_returns_exact_identifier_edits() {
+    let main = "import jobs\nfn main() uses io { print(jobs.amount()) }\n";
+    let jobs = "pub fn amount() -> Int { 2 }\n";
+    let path = file("main.vow", main);
+    let dir = path.parent().unwrap();
+    std::fs::write(dir.join("jobs.vow"), jobs).unwrap();
+    let query = |new: &str| {
+        vow(&[
+            "query",
+            "change",
+            "--symbol",
+            "main::jobs::amount",
+            "--rename-to",
+            new,
+            dir.to_str().unwrap(),
+        ])
+    };
+    let out = query("total");
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let v = json(&out);
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(v["calls"][0]["from"], "main::main::main");
+    assert_eq!(
+        v["nodes"][0]["declared_effects"]["names"],
+        serde_json::json!([])
+    );
+    let edits = v["rename"]["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    for edit in edits {
+        let source = std::fs::read_to_string(dir.join(edit[0].as_str().unwrap())).unwrap();
+        assert_eq!(
+            &source[edit[1].as_u64().unwrap() as usize..edit[2].as_u64().unwrap() as usize],
+            "amount"
+        );
+    }
+    assert_ne!(code(&query("jobs")), 0);
+    std::fs::write(
+        &path,
+        "import jobs\nfn main() uses io { let f = jobs.amount; print(f()) }\n",
+    )
+    .unwrap();
+    assert_ne!(code(&query("total")), 0);
+}
+
+#[test]
+fn api_reports_embedded_public_signatures_and_effects() {
+    let env = vow(&["api", "env"]);
+    assert_eq!(code(&env), 0);
+    let env = String::from_utf8(env.stdout).unwrap();
+    assert!(env.contains("pub fn args() -> [Str] uses env"));
+    assert!(env.contains("pub enum EnvError\n    NotFound(Str)"));
+
+    let proc = vow(&["api", "proc"]);
+    assert!(String::from_utf8(proc.stdout)
+        .unwrap()
+        .contains("pub fn exit(code: Int) -> Never uses proc"));
+    let text = vow(&["api", "prelude", "Str"]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("impl Str\n"));
+    assert!(text.contains("    pub fn bytes(self) -> [Byte]\n"));
+    assert!(!text.contains("__") && !text.contains("impl StrBuilder"));
+    let byte = vow(&["api", "prelude", "Byte"]);
+    assert_eq!(
+        String::from_utf8(byte.stdout).unwrap().trim(),
+        "pub type Byte = UInt8"
+    );
+    let path = vow(&["api", "path"]);
+    assert!(!String::from_utf8(path.stdout)
+        .unwrap()
+        .contains("PathParts"));
+}
+
+#[test]
+fn api_names_unknown_modules_and_types() {
+    let missing = vow(&["api", "unknown"]);
+    assert_eq!(code(&missing), 2);
+    let message = String::from_utf8(missing.stderr).unwrap();
+    assert!(message.contains("unknown standard module") && message.contains("prelude"));
+    assert_eq!(code(&vow(&["api", "env", "Unknown"])), 2);
+}
