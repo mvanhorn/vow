@@ -2412,6 +2412,20 @@ impl<'l, 'a> FnCx<'l, 'a> {
         v
     }
 
+    /// Integer arithmetic on literals and locals can trap, but cannot replace
+    /// the indexed list. Check the operand types to exclude user operators.
+    fn read_only_index(&self, n: &SyntaxNode) -> bool {
+        if !self.l.is_head(&self.node_vty(n), self.l.b.int) {
+            return false;
+        }
+        match n.kind() {
+            LITERAL => true,
+            PATH_EXPR | SELF_EXPR => self.named_local(n).is_some(),
+            PAREN_EXPR | PREFIX_EXPR | BIN_EXPR => exprs(n).all(|e| self.read_only_index(&e)),
+            _ => false,
+        }
+    }
+
     fn index_value(&mut self, n: &SyntaxNode, ty: TyId, loc: u32) -> Operand {
         let es: Vec<SyntaxNode> = exprs(n).collect();
         if n.child(TYPE_ARGS).is_some() {
@@ -2430,7 +2444,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
         if self.l.is_head(&bt, b.list) && self.l.is_head(&kt, b.int) {
             // An index expression can reassign the list. Borrow its local
             // directly only when evaluating the index cannot change it.
-            let local = if k.kind() == LITERAL || self.named_local(k).is_some() {
+            let local = if self.read_only_index(k) {
                 self.named_local(base)
             } else {
                 None

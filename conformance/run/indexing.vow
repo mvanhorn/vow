@@ -19,4 +19,8 @@ fn main() uses io {
     print(words[replace(inout words)])
     let i = 0
     print(words[i])
+    print(xs[(i + 2) * 2 - 1])
+    words = ["before"]
+    print(words[i + replace(inout words)])
+    print(words[i])
 }
