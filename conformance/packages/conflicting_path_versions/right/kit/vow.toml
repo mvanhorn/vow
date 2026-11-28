@@ -1,0 +1,4 @@
+[package]
+name = "demo/kit"
+version = "2.0.0" # error: E0811 @11-18
+vow = "1.0"

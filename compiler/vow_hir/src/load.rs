@@ -40,6 +40,8 @@ struct Loader<'a> {
     stack: Vec<(PathBuf, String)>,
     /// Each loaded package's version, when its manifest gives a valid one.
     versions: BTreeMap<u32, Version>,
+    /// The first path pin for each fully qualified name, including the root.
+    path_pins: BTreeMap<String, (Version, String)>,
 }
 
 /// Loads the standard library and the program at `path`: a `.vow` file, a
@@ -75,11 +77,12 @@ pub fn load(db: &mut Database, path: &Path) -> Result<Loaded, LoadError> {
         loaded: BTreeMap::new(),
         stack: Vec::new(),
         versions: BTreeMap::new(),
+        path_pins: BTreeMap::new(),
     };
     l.load_std();
     let entry = match kind {
         Kind::Package => {
-            let p = l.load_package(&root);
+            let p = l.load_package(&root, None);
             l.find(p, "main")
         }
         Kind::Dir => {
@@ -180,7 +183,7 @@ impl Loader<'_> {
         }
     }
 
-    fn load_package(&mut self, dir: &Path) -> u32 {
+    fn load_package(&mut self, dir: &Path, requirement: Option<&str>) -> u32 {
         let key = dir.canonicalize().unwrap_or(dir.to_path_buf());
         if let Some(&p) = self.loaded.get(&key) {
             return p;
@@ -257,6 +260,31 @@ impl Loader<'_> {
             if let Some(v) = pkg.get("version").and_then(|v| v.as_str()) {
                 match Version::parse(v) {
                     Some(ver) => {
+                        let name = &self.packages[p as usize].name;
+                        if is_package_name(name) {
+                            let source = self.display_path(&manifest_path);
+                            let origin = match self.stack.last() {
+                                Some((_, parent)) => format!(
+                                    "`{parent}` requires {} from `{source}`",
+                                    requirement.unwrap_or("the local version")
+                                ),
+                                None => format!("root manifest `{source}`"),
+                            };
+                            let (first, first_origin) = self.path_pins
+                                .entry(name.clone())
+                                .or_insert_with(|| (ver.clone(), origin.clone()));
+                            if *first != ver {
+                                self.diagnostics.push(
+                                    Diagnostic::error(
+                                        "E0811",
+                                        Loc::abs(manifest, find(&format!("\"{v}\""))),
+                                        format!("conflicting path versions of `{name}`: {first} and {ver}"),
+                                    )
+                                    .label("only one version of a package can be built")
+                                    .note(format!("{first_origin} ({first}); {origin} ({ver})")),
+                                );
+                            }
+                        }
                         self.versions.insert(p, ver);
                     }
                     None => self.diagnostics.push(
@@ -364,7 +392,7 @@ impl Loader<'_> {
                     );
                     continue;
                 }
-                let d = self.load_package(&dep_dir);
+                let d = self.load_package(&dep_dir, req.as_ref().map(|(text, _)| text.as_str()));
                 let declared = &self.packages[d as usize].name;
                 if declared != name && is_package_name(name) {
                     let reason = if declared.is_empty() {

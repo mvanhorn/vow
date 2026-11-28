@@ -1,0 +1,8 @@
+[package]
+name = "demo/app"
+version = "1.0.0"
+vow = "1.0"
+
+[dependencies]
+"demo/left" = { path = "left" }
+"demo/right" = { path = "right" }
