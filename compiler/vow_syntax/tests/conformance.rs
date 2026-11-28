@@ -59,7 +59,10 @@ fn rel(p: &Path) -> String {
 
 /// Tests whose E01 error depends on types: whether an integer literal fits
 /// is decided by the checker, which knows the literal's type.
-const CHECKER_RANGE_TESTS: &[&str] = &["errors/lexical/integer_out_of_range.vow"];
+const CHECKER_RANGE_TESTS: &[&str] = &[
+    "errors/lexical/integer_out_of_range.vow",
+    "errors/patterns/pattern_literal_out_of_range.vow",
+];
 
 #[test]
 fn every_file_round_trips() {

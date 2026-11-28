@@ -461,7 +461,12 @@ impl<'a> Infer<'a> {
                 }
                 let pairs: Vec<(Ty, Ty)> = xb
                     .iter()
-                    .map(|(n, t)| (t.clone(), yb.iter().find(|(m, _)| m == n).map(|(_, u)| u.clone())))
+                    .map(|(n, t)| {
+                        (
+                            t.clone(),
+                            yb.iter().find(|(m, _)| m == n).map(|(_, u)| u.clone()),
+                        )
+                    })
                     .map(|(t, u)| (t, u.unwrap_or(Ty::Error)))
                     .collect();
                 if xb.iter().any(|(n, _)| !yb.iter().any(|(m, _)| m == n)) {

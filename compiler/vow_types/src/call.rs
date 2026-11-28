@@ -887,7 +887,13 @@ impl Infer<'_> {
                             .children()
                             .filter(|c| crate::infer::is_expr(c.kind()))
                             .last()
-                            .and_then(|t| if t.kind() == BLOCK { crate::stmt::block_tail(&t) } else { Some(t) });
+                            .and_then(|t| {
+                                if t.kind() == BLOCK {
+                                    crate::stmt::block_tail(&t)
+                                } else {
+                                    Some(t)
+                                }
+                            });
                         leaks = tail.is_some_and(|t| self.captures_scope(&t));
                     }
                 }
@@ -1261,7 +1267,9 @@ impl Infer<'_> {
                 return;
             }
             let msg = if ts == UNKNOWN_FN && e.kind() != CLOSURE_EXPR {
-                format!("the spawned function `{name}` is {ts}, so it cannot be sent to another task")
+                format!(
+                    "the spawned function `{name}` is {ts}, so it cannot be sent to another task"
+                )
             } else {
                 format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task")
             };
@@ -1362,7 +1370,9 @@ impl Infer<'_> {
                 // A named function captures nothing.
                 None => None,
             },
-            PAREN_EXPR => exprs(e).next().and_then(|x| self.value_unsendable_in(&x, strict)),
+            PAREN_EXPR => exprs(e)
+                .next()
+                .and_then(|x| self.value_unsendable_in(&x, strict)),
             BLOCK => match crate::stmt::block_tail(e) {
                 Some(x) => self.value_unsendable_in(&x, strict),
                 None => None,
@@ -1414,10 +1424,10 @@ impl Infer<'_> {
         for (name, t) in caps {
             // A function-bounded parameter whose type is also bounded by
             // `Send` may cross tasks.
-            let send_bound = self
-                .b
-                .send
-                .is_some_and(|s| matches!(self.resolve(t), Ty::Param(..)) && self.env().implements(&self.resolve(t), s));
+            let send_bound = self.b.send.is_some_and(|s| {
+                matches!(self.resolve(t), Ty::Param(..))
+                    && self.env().implements(&self.resolve(t), s)
+            });
             if !send_bound && self.find_local(name).is_some_and(|at| self.local(at).star) {
                 return Some((name.clone(), STAR_PARAM.to_string()));
             }

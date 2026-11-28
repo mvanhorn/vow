@@ -240,11 +240,19 @@ impl Infer<'_> {
                 let inclusive = p.token(DOT2EQ).is_some();
                 // Bounds are integer literals or single-scalar strings (5.2).
                 let bad_bound = subs.iter().find_map(|b| {
-                    let tok = b.tokens().find(|t| !matches!(t.kind(), MINUS | WHITESPACE | NEWLINE | COMMENT))?;
+                    let tok = b
+                        .tokens()
+                        .find(|t| !matches!(t.kind(), MINUS | WHITESPACE | NEWLINE | COMMENT))?;
                     match tok.kind() {
                         INT => None,
-                        STRING_START | RAW_STRING | QUOTE_STRING if single_scalar(b.text().trim()) => None,
-                        STRING_START | RAW_STRING | QUOTE_STRING => Some((b.trimmed_span(), "a string that is not one character")),
+                        STRING_START | RAW_STRING | QUOTE_STRING
+                            if single_scalar(b.text().trim()) =>
+                        {
+                            None
+                        }
+                        STRING_START | RAW_STRING | QUOTE_STRING => {
+                            Some((b.trimmed_span(), "a string that is not one character"))
+                        }
                         FLOAT => Some((b.trimmed_span(), "a float")),
                         _ => Some((b.trimmed_span(), "not an integer or a one-character string")),
                     }
@@ -571,8 +579,12 @@ impl Infer<'_> {
                 // The literal must fit the scrutinee's type (1.6, E0102).
                 let neg = p.tokens().any(|t| t.kind() == MINUS);
                 if let Some(t) = p.tokens().find(|t| t.kind() == INT) {
-                    self.int_literals
-                        .push((p.trimmed_span(), t.text().to_string(), neg, v.clone()));
+                    self.int_literals.push((
+                        p.trimmed_span(),
+                        t.text().to_string(),
+                        neg,
+                        v.clone(),
+                    ));
                 }
                 v
             }

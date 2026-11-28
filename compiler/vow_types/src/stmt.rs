@@ -860,7 +860,9 @@ impl Infer<'_> {
         // A spawn earlier in the body than an assignment that makes the
         // value unsendable sends it on the next iteration (13.8).
         for (at, name, span) in &lp.spawned {
-            if at.0 >= self.scopes.len() || self.scopes[at.0].get(at.1).is_none_or(|l| &l.name != name) {
+            if at.0 >= self.scopes.len()
+                || self.scopes[at.0].get(at.1).is_none_or(|l| &l.name != name)
+            {
                 continue;
             }
             if let Some((inner, why)) = self.local(*at).unsendable.clone() {
