@@ -1,0 +1,26 @@
+// spec: 3.12, 13.2, 13.3
+import task
+
+fn main() uses io, task {
+    let task_result = task.scope(fn(s) {
+        let prefix = "worker".repeat(2)
+        let job = s.spawn(fn() => (prefix, [1, 2, 3]))
+        let _ = s.spawn(fn() { print("child finished") })
+        job
+    })
+    print(task_result.is_done())
+    let (name, values) = task_result.join()
+    var copy = values
+    copy.push(4)
+    let (_, again) = task_result.join()
+    print(name)
+    print(copy)
+    print(again)
+    let both = task.scope(fn(s) {
+        let result = s.spawn(fn() => "child".repeat(5))
+        let a = s.spawn(fn() => result.join())
+        let b = s.spawn(fn() => result.join())
+        (a.join(), b.join())
+    })
+    print(both.0 == both.1 && both.0 == "child".repeat(5))
+}

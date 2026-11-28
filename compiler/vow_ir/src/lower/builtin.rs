@@ -49,6 +49,9 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__exit" => (Exit, &[]),
         "__task_cancelled" => (TaskCancelled, &[]),
         "__task_scope" => (TaskScope, &[0]),
+        "__task_spawn" => (TaskSpawn, &[0, 1]),
+        "__task_join" => (TaskJoin, &[0]),
+        "__task_done" => (TaskDone, &[0]),
         "__live_cells" => (LiveCells, &[]),
         "__sqrt" => (FloatMath(FloatFn::Sqrt), &[]),
         "__floor" => (FloatMath(FloatFn::Floor), &[]),
@@ -122,9 +125,9 @@ impl FnCx<'_, '_> {
         &mut self,
         name: &str,
         self_ty: Option<&Ty>,
-        _avs: Vec<Arg>,
-        _ty: TyId,
-        _loc: u32,
+        avs: Vec<Arg>,
+        ty: TyId,
+        loc: u32,
     ) -> Operand {
         let on = match self_ty {
             Some(Ty::Named(h, _)) => vow_types::lower::info(self.l.db, *h)
@@ -132,6 +135,15 @@ impl FnCx<'_, '_> {
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        let intrinsic = match (on.as_str(), name) {
+            ("Scope", "spawn") => Some("__task_spawn"),
+            ("Task", "join") => Some("__task_join"),
+            ("Task", "is_done") => Some("__task_done"),
+            _ => None,
+        };
+        if let Some(name) = intrinsic {
+            return self.intrinsic(name, &[], avs, ty, loc);
+        }
         self.l.error(format!(
             "`{on}.{name}` from the standard library is not implemented yet"
         ));

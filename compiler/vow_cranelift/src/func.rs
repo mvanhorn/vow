@@ -582,14 +582,22 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 Type::List(e) => *e,
                 _ => self.unit_ty(),
             },
-            BoxGet => match self.ty(arg_ty(0)) {
-                Type::Box(e) => *e,
+            BoxGet | TaskJoin => match self.ty(arg_ty(0)) {
+                Type::Box(e) | Type::Task(e) => *e,
                 _ => self.unit_ty(),
             },
             BoxNew => {
                 let inner = arg_ty(0);
                 self.find_ty(&Type::Box(inner)).unwrap_or(TyId(0))
             }
+            TaskSpawn => match self.ty(arg_ty(1)) {
+                Type::Fn { ret, .. } => self.find_ty(&Type::Task(*ret)).expect("spawn result type"),
+                _ => unreachable!(),
+            },
+            TaskScope => match self.ty(arg_ty(0)) {
+                Type::Fn { ret, .. } => *ret,
+                _ => unreachable!(),
+            },
             StrBytes => self
                 .find_ty(&Type::Int {
                     bits: 8,
@@ -1494,14 +1502,18 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 self.store_val(inner, at, v);
                 Val::Scalar(cell)
             }
-            BoxGet => {
+            BoxGet | TaskJoin => {
                 let bt = self.arg_ty(&args[0]);
                 let inner = match self.ty(bt) {
-                    Type::Box(x) => *x,
+                    Type::Box(x) | Type::Task(x) => *x,
                     _ => bt,
                 };
                 let c = self.arg_val(&args[0]).v();
-                let at = self.fx.offset(c, 16);
+                let at = if i == TaskJoin {
+                    self.fx.rt(self.be, "vow_task_join", &[c])[0]
+                } else {
+                    self.fx.offset(c, 16)
+                };
                 let el = self.layout(inner);
                 let v = match el.repr {
                     Repr::Mem => {
@@ -1603,6 +1615,32 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 Val::Zst
             }
             TaskCancelled => Val::Scalar(self.fx.rt(self.be, "vow_coro_cancelled", &[])[0]),
+            TaskSpawn => {
+                let ft = self.arg_ty(&args[1]);
+                let Type::Fn { ret, .. } = *self.ty(ft) else {
+                    unreachable!()
+                };
+                let worker = self.arg_val(&args[0]).v();
+                let callback = self.arg_val(&args[1]);
+                let closure = self.spill(ft, callback);
+                let id = self.be.glue_func(crate::Glue::ScopeBody(ft));
+                let adapter = self.fx.func_addr(self.be, id);
+                let desc = self.be.descriptor(ret);
+                let desc = self.fx.data_addr(self.be, desc);
+                let size = self.layout(ret).size;
+                let size = self.fx.iconst(i64t, size as i64);
+                Val::Scalar(
+                    self.fx.rt(
+                        self.be,
+                        "vow_task_spawn",
+                        &[worker, adapter, closure, desc, size],
+                    )[0],
+                )
+            }
+            TaskDone => {
+                let task = self.arg_val(&args[0]).v();
+                Val::Scalar(self.fx.rt(self.be, "vow_task_done", &[task])[0])
+            }
             TaskScope => {
                 let ft = self.arg_ty(&args[0]);
                 let callback = self.arg_val(&args[0]);

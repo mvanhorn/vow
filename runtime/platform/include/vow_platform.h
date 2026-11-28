@@ -181,6 +181,13 @@ vow_status vow_sched_spawn(const VowSchedWorker *worker, vow_sched_entry entry, 
 uint8_t vow_sched_task_done(const VowSchedTask *task);
 void vow_sched_task_join(const VowSchedTask *task);
 void vow_sched_task_drop(const VowSchedTask *task);
+typedef struct VowTaskClosure { const void *code; VowCell *env; } VowTaskClosure;
+/* Spawn borrows closure and returns an owned task cell. Join borrows its
+ * result storage; copy and retain its children before releasing task. */
+VowCell *vow_task_spawn(const VowSchedWorker *worker, vow_scope_body body, const VowTaskClosure *closure,
+                        const VowCellType *result_type, uint64_t size);
+const void *vow_task_join(VowCell *task);
+uint8_t vow_task_done(VowCell *task);
 
 /* ---- Threads and parkers --------------------------------------------- */
 typedef struct VowThread VowThread;

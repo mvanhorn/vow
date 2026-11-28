@@ -1183,7 +1183,7 @@ impl<'p> Interp<'p> {
                 let v = std::mem::replace(&mut a[0], V::Undef);
                 Ok(V::Box(Some(self.alloc(CellData::Box(v)))))
             }
-            BoxGet => {
+            BoxGet | TaskJoin => {
                 let V::Box(Some(c)) = a[0] else {
                     return internal("BoxGet of an empty box");
                 };
@@ -1289,6 +1289,14 @@ impl<'p> Interp<'p> {
                 let (result, _) = self.call_inout(fid, vec![V::Box(env), V::Int(0)])?;
                 Ok(result)
             }
+            TaskSpawn => {
+                let V::Fn(fid, env) = a[1] else {
+                    return internal("spawn body is not callable");
+                };
+                let (result, _) = self.call_inout(fid, vec![V::Box(env)])?;
+                Ok(V::Box(Some(self.alloc(CellData::Box(result)))))
+            }
+            TaskDone => Ok(V::Bool(true)),
             TaskCancelled => {
                 Ok(V::Bool(self.cancelled.is_some_and(|flag| {
                     flag.load(std::sync::atomic::Ordering::Acquire)

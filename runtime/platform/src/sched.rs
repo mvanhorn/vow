@@ -2,6 +2,9 @@
 //! stolen. A worker runs each entry outside the queue lock.
 
 use crate::error::{from_io, status, VowStatus, VOW_E_INVALID_INPUT, VOW_OK};
+use crate::rc::{
+    payload, vow_rt_alloc, vow_rt_drop, vow_rt_dup, vow_rt_mark_shared, VowCell, VowCellType,
+};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -314,4 +317,93 @@ pub unsafe extern "C" fn vow_sched_task_join(task: *const VowSchedTask) {
 #[no_mangle]
 pub unsafe extern "C" fn vow_sched_task_drop(task: *const VowSchedTask) {
     drop(Arc::from_raw(task));
+}
+
+struct TaskValue {
+    completion: Arc<VowSchedTask>,
+    result: *mut VowCell,
+}
+
+extern "C" fn release_task_value(data: *mut c_void) {
+    // The worker owns a reference until the result is fully initialized.
+    let value = unsafe { data.cast::<TaskValue>().read() };
+    unsafe { vow_rt_drop(value.result) };
+}
+
+static TASK_TYPE: VowCellType = VowCellType {
+    children: None,
+    finalize: Some(release_task_value),
+};
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct VowTaskClosure {
+    code: *const c_void,
+    env: *mut VowCell,
+}
+
+/// The caller lends the closure. The job owns a shared reference to its
+/// environment, and publishes its complete result graph before waking joiners.
+#[no_mangle]
+pub unsafe extern "C" fn vow_task_spawn(
+    worker: *const VowSchedWorker<'_>,
+    body: VowScopeBody,
+    closure: *const VowTaskClosure,
+    result_type: *const VowCellType,
+    size: u64,
+) -> *mut VowCell {
+    struct Invocation {
+        body: VowScopeBody,
+        closure: VowTaskClosure,
+        handle: *mut VowCell,
+    }
+    extern "C" fn run(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        unsafe {
+            let job = Box::from_raw(arg.cast::<Invocation>());
+            let value = &*payload(job.handle).cast::<TaskValue>();
+            (job.body)(
+                worker,
+                std::ptr::from_ref(&job.closure).cast(),
+                payload(value.result),
+            );
+            vow_rt_mark_shared(value.result);
+            if !job.closure.env.is_null() {
+                vow_rt_drop(job.closure.env);
+            }
+            vow_rt_drop(job.handle);
+        }
+    }
+    let closure = *closure;
+    if !closure.env.is_null() {
+        vow_rt_mark_shared(closure.env);
+        vow_rt_dup(closure.env);
+    }
+    let completion = Arc::new(VowSchedTask::default());
+    let handle = vow_rt_alloc(&TASK_TYPE, std::mem::size_of::<TaskValue>() as u64);
+    payload(handle).cast::<TaskValue>().write(TaskValue {
+        completion: completion.clone(),
+        result: vow_rt_alloc(result_type, size),
+    });
+    vow_rt_mark_shared(handle);
+    vow_rt_dup(handle);
+    let job = Box::new(Invocation {
+        body,
+        closure,
+        handle,
+    });
+    enqueue(&*worker, run, Box::into_raw(job).cast(), Some(completion));
+    handle
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_task_join(task: *mut VowCell) -> *const c_void {
+    let value = &*payload(task).cast::<TaskValue>();
+    vow_sched_task_join(Arc::as_ptr(&value.completion));
+    payload(value.result)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_task_done(task: *mut VowCell) -> u8 {
+    let value = &*payload(task).cast::<TaskValue>();
+    vow_sched_task_done(Arc::as_ptr(&value.completion))
 }
