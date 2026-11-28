@@ -1604,6 +1604,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 self.fx.b.switch_to_block(next);
                 Val::Zst
             }
+            TaskCancelled => Val::Scalar(self.fx.rt(self.be, "vow_coro_cancelled", &[])[0]),
             LiveCells => {
                 let n = self.fx.rt(self.be, "vow_rt_live_cells", &[])[0];
                 Val::Scalar(self.int_to(n, t))

@@ -664,6 +664,7 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
         "vow_rt_alloc" => (&[P, I64], &[P]),
         "vow_rt_dup" | "vow_rt_drop" => (&[P], &[]),
         "vow_rt_is_unique" => (&[P], &[I32]),
+        "vow_coro_cancelled" => (&[], &[I8]),
         "vow_rt_live_cells" => (&[], &[I64]),
         "vow_list_new" => (&[I64, I32, I32, P], &[P]),
         "vow_list_unique" => (&[P], &[]),

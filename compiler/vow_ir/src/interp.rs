@@ -88,6 +88,7 @@ pub fn run_on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 
 pub struct Interp<'p> {
     p: &'p Program,
+    cancelled: Option<&'p std::sync::atomic::AtomicBool>,
     heap: Vec<Option<Cell>>,
     free: Vec<usize>,
     statics: Vec<Option<usize>>,
@@ -122,6 +123,7 @@ impl<'p> Interp<'p> {
     pub fn new(p: &'p Program) -> Interp<'p> {
         Interp {
             p,
+            cancelled: None,
             heap: Vec::new(),
             free: Vec::new(),
             statics: vec![None; p.strings.len()],
@@ -135,6 +137,13 @@ impl<'p> Interp<'p> {
             passthrough: false,
             dest: TyId(0),
         }
+    }
+
+    /// Read the enclosing task's live flag when interpreting task.cancelled().
+    /// The root invocation has no enclosing task.
+    pub fn with_cancellation(mut self, flag: &'p std::sync::atomic::AtomicBool) -> Self {
+        self.cancelled = Some(flag);
+        self
     }
 
     pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
@@ -1273,6 +1282,11 @@ impl<'p> Interp<'p> {
                 panic(msg)
             }
             Exit => Err(Trap::Exit(Self::int(&a[0])? as i32)),
+            TaskCancelled => {
+                Ok(V::Bool(self.cancelled.is_some_and(|flag| {
+                    flag.load(std::sync::atomic::Ordering::Acquire)
+                })))
+            }
             LiveCells => Ok(V::Int(self.live as i128)),
         }
     }

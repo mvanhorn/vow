@@ -47,6 +47,7 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__read_stdin" => (ReadStdin, &[]),
         "__panic" => (Panic, &[]),
         "__exit" => (Exit, &[]),
+        "__task_cancelled" => (TaskCancelled, &[]),
         "__live_cells" => (LiveCells, &[]),
         "__sqrt" => (FloatMath(FloatFn::Sqrt), &[]),
         "__floor" => (FloatMath(FloatFn::Floor), &[]),
