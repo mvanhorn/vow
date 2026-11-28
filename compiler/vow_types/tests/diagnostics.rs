@@ -255,6 +255,29 @@ fn discarded_break_suggestions_preserve_label_and_sibling_break_types() {
 }
 
 #[test]
+fn enum_variant_member_lookups_report_unknown_names() {
+    for call in [
+        "Color.Red.missing(1)",
+        "Color.Red.missing[Int](1)",
+        "Color.Red.missing",
+    ] {
+        let src = format!("enum Color {{ Red, Blue }}\nfn main() {{ let _ = {call} }}\n");
+        let path = scratch("main.vow", &src);
+        assert!(!error_codes(&path).is_empty(), "{call}");
+    }
+}
+
+#[test]
+fn missing_generic_receiver_preserves_qualified_call() {
+    let src = "import task\nfn run(s: task.Scope) uses task { let _ = s; let _ = task.Scope.spawn[Int](fn() => 1) }\nfn main() {}\n";
+    let path = scratch("main.vow", src);
+    assert_eq!(error_codes(&path), ["E0230"]);
+    assert!(apply_safe_fixes(&path).is_none());
+    std::fs::write(&path, src.replace("spawn[Int](", "spawn[Int](s, ")).unwrap();
+    assert!(error_codes(&path).is_empty());
+}
+
+#[test]
 fn safe_fixes_introduce_no_new_errors() {
     let mut files = Vec::new();
     collect_vow(&root().join("conformance/errors"), &mut files);

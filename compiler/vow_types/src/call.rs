@@ -439,6 +439,10 @@ impl Infer<'_> {
                                     explicit,
                                 )
                             }
+                            Some(Res::Error) => {
+                                self.skip_args(args.as_ref());
+                                return Ty::Error;
+                            }
                             _ => {}
                         }
                     }
@@ -1191,7 +1195,7 @@ impl Infer<'_> {
                     explicit,
                 )
             }
-            Some(Res::Variant(..)) | Some(Res::Error) => {
+            Some(Res::Error) => {
                 self.skip_args(args.as_ref());
                 return Ty::Error;
             }
@@ -2085,6 +2089,7 @@ impl Infer<'_> {
         }
         match self.env().method(&r, name) {
             Some(m) => {
+                let has_explicit_args = explicit.is_some();
                 let c = self.callee_of(m.item, Some(&m), explicit);
                 let mut c = c;
                 if fn_sig(self.db, m.item).sig.self_param.is_some() {
@@ -2092,7 +2097,7 @@ impl Infer<'_> {
                     if given == c.params.len() {
                         // `Counter.get()`: the arguments fit the method
                         // without a receiver.
-                        self.no_receiver(&r, name, tspan, span);
+                        self.no_receiver(&r, name, tspan, span, has_explicit_args);
                         self.skip_args(args);
                         return self.normalize(&c.ret);
                     }
@@ -2116,7 +2121,14 @@ impl Infer<'_> {
     }
 
     /// E0230: a method called on its type with no value to work on.
-    fn no_receiver(&mut self, r: &Ty, name: &str, tspan: Span, span: Span) {
+    fn no_receiver(
+        &mut self,
+        r: &Ty,
+        name: &str,
+        tspan: Span,
+        span: Span,
+        has_explicit_args: bool,
+    ) {
         let tn = self.show(r);
         let mut d = Diagnostic::error("E0230", self.loc(span), format!("`{name}` is a method of `{tn}`, so it needs a value: `value.{name}(...)`"))
             .label("no receiver")
@@ -2136,6 +2148,13 @@ impl Infer<'_> {
             }
         }
         match candidates.as_slice() {
+            [one] if has_explicit_args => {
+                // Replacing the qualifier would turn this into a value method
+                // with explicit type arguments, which cannot be resolved.
+                d = d.note(format!(
+                    "pass `{one}` as the first argument to the qualified call"
+                ));
+            }
             [one] => {
                 // The fix reads the variable, so it is not unused.
                 if let Some(at) = self.find_local(one) {
@@ -2320,7 +2339,7 @@ impl Infer<'_> {
                     }
                 };
             }
-            Some(Res::Variant(..)) | Some(Res::Error) => return Ty::Error,
+            Some(Res::Error) => return Ty::Error,
             _ => {}
         }
         let bt = self.expr(&base, None);
