@@ -72,6 +72,11 @@ pub fn compile(program: &vow_ir::ir::Program, triple: &str) -> Result<(Vec<u8>, 
     lower::lower(&ctx, &module, program)?;
     entry::define(&ctx, &module, program)?;
     optimize(&module, &machine)?;
+    if let Some(path) = std::env::var_os("VOW_DUMP_LLVM_IR") {
+        module
+            .print_to_file(std::path::Path::new(&path))
+            .map_err(|e| e.to_string())?;
+    }
     // Export only surviving bodies after O3 has specialized and eliminated private functions.
     for f in module.get_functions() {
         if f.get_name().to_bytes().starts_with(b"vow_f") && f.count_basic_blocks() > 0 {

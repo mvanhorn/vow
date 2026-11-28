@@ -1,0 +1,12 @@
+// spec: 4.7, 4.11, 10.4
+// exit: 101
+// stderr: panic: index 2 out of bounds for length 2
+// stderr: at sum (indexed_sum_bounds.vow:7:
+fn sum(xs: [Int], n: Int) -> Int {
+    var total = 0
+    for i in 0..n { total += xs[i] }
+    total
+}
+fn main() uses io {
+    print(sum([1, 2], 3))
+}

@@ -1,0 +1,13 @@
+// spec: 4.4, 4.11
+fn sum(xs: [Int], start: Int, end: Int, seed: Int) -> Int {
+    var total = seed
+    for i in start..end { total += xs[i] }
+    total
+}
+fn main() uses io {
+    print(sum(List.repeat(3, 256), 0, 256, 0))
+    print(sum([9223372036854775807, -1], 0, 2, 0))
+    print(sum([], 0, 0, 31))
+    print(sum([1, 2, 3], 1, 3, 7))
+    print(sum([1, 2, 3], 0, 2, 0))
+}

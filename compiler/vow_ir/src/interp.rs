@@ -1166,6 +1166,7 @@ impl<'p> Interp<'p> {
                 }
                 Ok(V::Unit)
             }
+            TryListSum => Ok(V::Bool(false)),
             ListSortInteger(_) => {
                 let c = self.unique_list(&mut a[0])?;
                 self.list_mut(c)?.sort_unstable_by_key(|v| match v {

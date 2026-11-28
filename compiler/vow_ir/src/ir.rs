@@ -293,6 +293,8 @@ pub enum Intrinsic {
     /// (capacity) -> [T]
     ListNew,
     ListLen,
+    /// Try a checked i64 prefix sum. On failure leave the accumulator unchanged.
+    TryListSum,
     /// (xs, i) -> T, bounds checked
     ListGet,
     /// (inout xs, i, v)

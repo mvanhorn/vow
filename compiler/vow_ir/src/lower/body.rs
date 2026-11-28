@@ -3144,6 +3144,49 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
     }
 
+    // Recognize a side-effect-free reduction by binding identity. The guard
+    // checks the actual range and initial value before bypassing the scalar loop.
+    fn indexed_sum(&self, pat: &SyntaxNode, body: &SyntaxNode) -> Option<(LocalId, LocalId)> {
+        let stmt = body.children().next()?;
+        if pat.kind() != BIND_PAT
+            || pat.children().next().is_some()
+            || body.children().count() != 1
+            || stmt.kind() != ASSIGN_STMT
+            || !stmt.child_tokens().any(|t| t.kind() == PLUSEQ)
+        {
+            return None;
+        }
+        let mut sides = exprs(&stmt);
+        let total = self.named_local(&sides.next()?)?;
+        let rhs = sides.next()?;
+        if rhs.kind() != INDEX_EXPR {
+            return None;
+        }
+        let mut operands = exprs(&rhs);
+        let list = self.named_local(&operands.next()?)?;
+        let index = operands.next()?;
+        let binding = ident(pat)?.span();
+        let span = index.trimmed_span();
+        if index.kind() != PATH_EXPR
+            || self.rec.rec.uses.get(&(span.start, span.end)) != Some(&(binding.start, binding.end))
+        {
+            return None;
+        }
+        let ty = self.f.local_ty(total);
+        if !matches!(
+            self.l.p.types.get(ty),
+            Type::Int {
+                bits: 64,
+                signed: true
+            }
+        ) || !matches!(self.l.p.types.get(self.f.local_ty(list)), Type::List(elem) if *elem == ty)
+            || self.f.params.contains(&(total, ParamMode::Inout))
+        {
+            return None;
+        }
+        Some((list, total))
+    }
+
     fn for_loop(&mut self, n: &SyntaxNode, label: Option<String>, head: BlockId, brk: BlockId) {
         let pat = n.children().find(|c| vow_types::pats::is_pattern(c.kind()));
         let Some(iter_e) = exprs(n).find(|e| e.kind() != BLOCK) else {
@@ -3185,7 +3228,26 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 && iter_e.child_tokens().any(|token| token.kind() == DOT2);
             let body_b = self.new_block();
             let done_flag = if exclusive {
-                self.goto_(head);
+                let reduction = pat
+                    .as_ref()
+                    .zip(body.as_ref())
+                    .and_then(|(p, b)| self.indexed_sum(p, b));
+                if let Some((list, total)) = reduction.filter(|_| etid == int) {
+                    let ok = self.call_intr(
+                        Intrinsic::TryListSum,
+                        vec![
+                            Arg::Borrow(Operand::Copy(list)),
+                            Arg::Val(Operand::Copy(i)),
+                            Arg::Val(Operand::Copy(hi)),
+                            Arg::Inout(Place::local(total)),
+                        ],
+                        bt,
+                        loc,
+                    );
+                    self.terminate(Terminator::If(ok, brk, head));
+                } else {
+                    self.goto_(head);
+                }
                 self.cur = head;
                 None
             } else {

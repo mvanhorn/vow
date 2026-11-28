@@ -178,6 +178,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Verify vectorized checked integer sum
+        run: |
+          VOW_DUMP_LLVM_IR=indexed-sum.ll target/debug/vow build --release bench/micro/indexed_sum.vow -o indexed-sum
+          grep -Eq 'call i64 @llvm.vector.reduce.add.v[0-9]+i64' indexed-sum.ll
+          grep -Eq 'call i64 @llvm.vector.reduce.or.v[0-9]+i64' indexed-sum.ll
       - name: Measure release compute benchmarks
         run: |
           compiler=target/debug/vow

@@ -436,6 +436,38 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 )
                 .map(|v| Some(v.into()));
             }
+            if op == Intrinsic::TryListSum {
+                let name = "vow_try_list_sum";
+                let fun = if let Some(fun) = module.get_function(name) {
+                    fun
+                } else {
+                    let ir = inkwell::memory_buffer::MemoryBuffer::create_from_memory_range_copy(
+                        include_bytes!("checked_sum.ll"),
+                        name,
+                    );
+                    let helper = ctx.create_module_from_ir(ir).map_err(|e| e.to_string())?;
+                    helper.set_triple(&module.get_triple());
+                    helper.set_data_layout(&module.get_data_layout());
+                    module.link_in_module(helper).map_err(|e| e.to_string())?;
+                    let fun = module.get_function(name).ok_or("missing checked sum")?;
+                    fun.set_linkage(Linkage::Internal);
+                    fun
+                };
+                return Ok(builder
+                    .build_call(
+                        fun,
+                        &[
+                            arg(0)?.into(),
+                            arg(1)?.into(),
+                            arg(2)?.into(),
+                            arg(3)?.into(),
+                        ],
+                        "summed",
+                    )
+                    .map_err(|e| e.to_string())?
+                    .try_as_basic_value()
+                    .basic());
+            }
             if let Intrinsic::ListSortInteger(kind) = op {
                 let ptr = ctx.ptr_type(Default::default());
                 let name = vow_ir::ir::integer_sort_symbol(kind);

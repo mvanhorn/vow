@@ -1473,6 +1473,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 self.fx.rt(self.be, "vow_list_truncate", &[xs, k]);
                 Val::Zst
             }
+            TryListSum => Val::Scalar(self.fx.iconst(types::I8, 0)),
             ListSortInteger(kind) => {
                 let xs = self.arg_addr(&args[0]);
                 self.fx
