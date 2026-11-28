@@ -1,0 +1,24 @@
+// spec: 9.3, 9.5, 10.4
+// exit: 101
+// stderr: panic: ensures failed: result == old(n) + 1
+// stderr: interface_contract_old.vow:7
+interface Step {
+    fn step(self, n: Int) -> Int
+        ensures result == old(n) + 1
+}
+
+struct Up {}
+
+impl Step for Up {
+    fn step(self, n: Int) -> Int
+        ensures result > old(n)
+    {
+        if n > 5 { n + 2 } else { n + 1 }
+    }
+}
+
+fn main() uses io {
+    let u = Up {}
+    print(u.step(1))
+    print(u.step(9))
+}

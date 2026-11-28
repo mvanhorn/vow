@@ -56,8 +56,10 @@ pub struct FnCx<'l, 'a> {
     pub fn_name: String,
     pub ret_block: BlockId,
     pub ret_local: LocalId,
-    /// `old(e)` values computed on entry, by node.
-    pub olds: HashMap<(u32, u32, vow_syntax::SyntaxKind), LocalId>,
+    /// `old(e)` values computed on entry, by the item whose contract holds
+    /// the node (an interface method's and its impl's both run here) and
+    /// the node.
+    pub olds: HashMap<(ItemId, (u32, u32, vow_syntax::SyntaxKind)), LocalId>,
     /// Closures nested in this body, lowered after it.
     pub closure_range: Option<(u32, u32)>,
     /// The body's frames are left out of panic traces: `assert_eq` and
@@ -340,7 +342,7 @@ impl FnCx<'_, '_> {
                         let t = self.node_ty(&arg);
                         let lid = self.local(t, "old");
                         self.assign(lid, Rvalue::Use(v), 0);
-                        self.olds.insert(key(&d), lid);
+                        self.olds.insert((self.item, key(&d)), lid);
                     }
                 }
             }
@@ -1699,7 +1701,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let s = n.trimmed_span();
         let Some(c) = self.rec.rec.calls.get(&(s.start, s.end)).cloned() else {
             // `old(x)` in an `ensures` clause.
-            if let Some(l) = self.olds.get(&key(n)).copied() {
+            if let Some(l) = self.olds.get(&(self.item, key(n))).copied() {
                 let t = self.f.local_ty(l);
                 return self.tmp(t, Rvalue::Use(Operand::Copy(l)), 0);
             }
@@ -1957,25 +1959,17 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let isig = fn_sig(self.l.db, item).sig.clone();
         let iret = self.l.normalize(&sub.apply(&isig.ret));
         let iret_t = self.l.ty(&iret);
-        // Shifts and `checked_rem` depend on the receiver's width.
-        let widthful = matches!(
-            name,
-            "wrapping_shl"
-                | "wrapping_shr"
-                | "checked_shl"
-                | "checked_shr"
-                | "saturating_shl"
-                | "saturating_shr"
-                | "checked_rem"
-        );
-        let helper = if widthful {
-            self.l.prelude_item(&format!("__int_f_{name}"))
-        } else {
-            None
+        // Shifts and `checked_rem` depend on the receiver's width: a type
+        // narrower than `Int`, or unsigned, runs the prelude's
+        // `__int_f_<name>` helper with its width and signedness; `Int`
+        // itself keeps the method's lean 64-bit body.
+        let narrow = match self.l.p.types.get(stid).clone() {
+            Type::Int { bits, signed } if bits < 64 || !signed => Some((bits, signed)),
+            _ => None,
         };
-        let r = if let (Some(h), Type::Int { bits, signed }) =
-            (helper, self.l.p.types.get(stid).clone())
-        {
+        let helper =
+            narrow.and_then(|n| Some((self.l.prelude_item(&format!("__int_f_{name}"))?, n)));
+        let r = if let Some((h, (bits, signed))) = helper {
             let it = self.l.int_ty();
             let bt = self.l.bool_ty();
             out.push(Arg::Val(Operand::Const(Const::Int(i128::from(bits)), it)));

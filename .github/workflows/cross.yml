@@ -66,7 +66,11 @@ jobs:
         if: matrix.tool == 'llvm-mingw'
         working-directory: ${{ runner.temp }}
         run: |
-          curl -fsSL "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/${LLVM_MINGW}.tar.xz" | tar xJ
+          curl -fsSLo llvm-mingw.tar.xz "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/${LLVM_MINGW}.tar.xz"
+          # Its CRT goes into the Windows sysroots, so the release asset is
+          # pinned by content.
+          echo "e7a15a49a2ea95e9f3d8a9d0cfabe5052a4b10fb4777cc54de5a8c27b64bb701  llvm-mingw.tar.xz" | sha256sum -c -
+          tar xJf llvm-mingw.tar.xz
           echo "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
           echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW" >> "$GITHUB_ENV"
           var="$(echo "$TARGET" | tr '-' '_')"

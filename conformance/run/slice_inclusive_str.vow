@@ -1,0 +1,8 @@
+// spec: 4.7
+// exit: 101
+// stderr: panic: slice 0..=9223372036854775807 out of bounds for length 2
+fn main() uses io {
+    let s = "ab"
+    print(s[0..=1])
+    print(s[0..=Int.MAX])
+}

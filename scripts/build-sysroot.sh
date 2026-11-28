@@ -2,21 +2,23 @@
 # Assembles the link sysroot for one target (by default the host's Vow
 # target, as for build-platform.sh) next to
 # its runtime platform library, where `vow build` finds it in a development
-# checkout, and copies the bundled LLD (the rust-lld of the pinned Rust
+# checkout, and copies the bundled LLD (the rust-lld of the Rust
 # toolchain) to runtime/platform/target/bin. A release archive ships the
 # same files under <prefix>/lib/vow (KTD6, plan U15).
 #
 # Usage: scripts/build-sysroot.sh [<target>] [<package dir>]
 #
-# Sources, all pinned:
+# Sources:
 #   *-linux-musl     the self-contained musl objects of Rust's rust-std
 #                    (rustup target add <target>)
 #   *-linux-gnu      glibc 2.36 and libgcc_s from Debian 12, fetched from
 #                    snapshot.debian.org by content hash
 #   *-apple-darwin   the libSystem text stub zig 0.16.0 ships (zig on PATH)
 #   *-windows-gnullvm the mingw-w64 CRT and import libraries, LLVM libunwind
-#                    and compiler-rt of llvm-mingw 20261117 ($LLVM_MINGW_DIR,
-#                    or downloaded)
+#                    and compiler-rt of llvm-mingw 20261117 ($LLVM_MINGW_DIR;
+#                    CI checks the release archive's sha256 before use)
+#   rust-lld         the toolchain running this script; CI uses current
+#                    stable, so the linker version follows it
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 host="$(rustc -vV | sed -n 's/^host: //p')"

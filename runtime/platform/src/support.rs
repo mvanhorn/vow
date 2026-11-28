@@ -494,15 +494,42 @@ pub extern "C" fn vow_rt_set_trace_table(t: *const TraceTable) {
     TABLE.store(t as *mut TraceTable, Ordering::SeqCst);
 }
 
-unsafe fn lookup(t: &TraceTable, addr: usize) -> Option<&TraceLoc> {
-    let ranges = std::slice::from_raw_parts(t.ranges, t.n_ranges as usize);
-    for r in ranges {
-        let base = r.func as usize;
-        if addr >= base + r.start as usize && addr < base + r.end as usize {
-            return t.locs.add(r.loc as usize).as_ref();
-        }
+/// The trace table's ranges as absolute addresses sorted by start, so a
+/// frame's location is a binary search: an overflow trace walks every frame
+/// of a full stack, and a linear scan per frame is frames x ranges. The
+/// compiler emits each function's located spans (disjoint) and then one
+/// range over the whole function with location 0, which covers what the
+/// spans do not; those go in `funcs`.
+struct Index {
+    spans: Vec<(usize, usize, u32)>,
+    funcs: Vec<(usize, usize, u32)>,
+}
+
+impl Index {
+    unsafe fn new(t: &TraceTable) -> Index {
+        let raw = std::slice::from_raw_parts(t.ranges, t.n_ranges as usize);
+        let (mut spans, mut funcs): (Vec<_>, Vec<_>) = raw
+            .iter()
+            .map(|r| {
+                let base = r.func as usize;
+                (base + r.start as usize, base + r.end as usize, r.loc)
+            })
+            .partition(|r| r.2 != 0);
+        spans.sort_unstable_by_key(|r| r.0);
+        funcs.sort_unstable_by_key(|r| r.0);
+        Index { spans, funcs }
     }
-    None
+
+    fn find(v: &[(usize, usize, u32)], addr: usize) -> Option<u32> {
+        let i = v.partition_point(|r| r.0 <= addr).checked_sub(1)?;
+        let (_, end, loc) = v[i];
+        (addr < end).then_some(loc)
+    }
+
+    unsafe fn lookup<'a>(&self, t: &'a TraceTable, addr: usize) -> Option<&'a TraceLoc> {
+        let loc = Self::find(&self.spans, addr).or_else(|| Self::find(&self.funcs, addr))?;
+        t.locs.add(loc as usize).as_ref()
+    }
 }
 
 unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
@@ -517,13 +544,23 @@ unsafe fn trace(fp: *const usize) -> String {
         return String::new();
     }
     let t = &*t;
+    let index = Index::new(t);
     let mut frames = Vec::new();
     let mut fp = fp;
     let mut first = true;
+    // Deep recursion repeats a few return addresses.
+    let mut last: Option<(usize, &TraceLoc)> = None;
     loop {
         let ret = *fp.add(1);
-        let Some(loc) = lookup(t, ret.wrapping_sub(1)) else {
-            break;
+        let loc = match last {
+            Some((a, loc)) if a == ret => loc,
+            _ => {
+                let Some(loc) = index.lookup(t, ret.wrapping_sub(1)) else {
+                    break;
+                };
+                last = Some((ret, loc));
+                loc
+            }
         };
         let file = text(loc.file, loc.file_len);
         if file == "<caller>" && first {

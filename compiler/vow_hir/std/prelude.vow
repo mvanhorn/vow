@@ -963,10 +963,10 @@ impl Int {
         __convert(__int_m_wrapping_rem(__convert(self), __convert(other)))
     }
     pub fn wrapping_shl(self, n: Int) -> Self {
-        __convert(__int_f_wrapping_shl(__convert(self), n, 64, true))
+        __convert(__int_m_wrapping_shl(__convert(self), n))
     }
     pub fn wrapping_shr(self, n: Int) -> Self {
-        __convert(__int_f_wrapping_shr(__convert(self), n, 64, true))
+        __convert(__int_m_wrapping_shr(__convert(self), n))
     }
     pub fn wrapping_neg(self) -> Self {
         __convert(__int_m_wrapping_neg(__convert(self)))
@@ -984,13 +984,13 @@ impl Int {
         __conv_opt(__int_m_checked_div(__convert(self), __convert(other)))
     }
     pub fn checked_rem(self, other: Self) -> Self? {
-        __conv_opt(__int_f_checked_rem(__convert(self), __convert(other), 64, true))
+        __conv_opt(__int_m_checked_rem(__convert(self), __convert(other)))
     }
     pub fn checked_shl(self, n: Int) -> Self? {
-        __conv_opt(__int_f_checked_shl(__convert(self), n, 64, true))
+        __conv_opt(__int_m_checked_shl(__convert(self), n))
     }
     pub fn checked_shr(self, n: Int) -> Self? {
-        __conv_opt(__int_f_checked_shr(__convert(self), n, 64, true))
+        __conv_opt(__int_m_checked_shr(__convert(self), n))
     }
     pub fn checked_neg(self) -> Self? {
         __conv_opt(__int_m_checked_neg(__convert(self)))
@@ -1011,10 +1011,10 @@ impl Int {
         __convert(__int_m_saturating_rem(__convert(self), __convert(other)))
     }
     pub fn saturating_shl(self, n: Int) -> Self {
-        __convert(__int_f_saturating_shl(__convert(self), n, 64, true))
+        __convert(__int_m_saturating_shl(__convert(self), n))
     }
     pub fn saturating_shr(self, n: Int) -> Self {
-        __convert(__int_f_saturating_shr(__convert(self), n, 64, true))
+        __convert(__int_m_saturating_shr(__convert(self), n))
     }
     pub fn saturating_neg(self) -> Self {
         __convert(__int_m_saturating_neg(__convert(self)))
@@ -4213,6 +4213,35 @@ fn __int_f_saturating_shr(x: Int, n: Int, bits: Int, signed: Bool) -> Int {
 fn __int_f_checked_rem(x: Int, other: Int, bits: Int, signed: Bool) -> Int? {
     let min = if !signed { 0 } else if bits >= 64 { Int.MIN } else { 0 - __wrapping_shl(1, bits - 1) }
     if other == 0 || (other == -1 && x == min) { None } else if other == -1 { Some(0) } else { Some(x % other) }
+}
+
+// The same for `Int` itself, without the width arguments.
+fn __int_m_wrapping_shl(x: Int, n: Int) -> Int {
+    __wrapping_shl(x, n & 63)
+}
+
+fn __int_m_wrapping_shr(x: Int, n: Int) -> Int {
+    x >> (n & 63)
+}
+
+fn __int_m_checked_shl(x: Int, n: Int) -> Int? {
+    if n < 0 || n >= 64 { None } else { Some(__wrapping_shl(x, n)) }
+}
+
+fn __int_m_checked_shr(x: Int, n: Int) -> Int? {
+    if n < 0 || n >= 64 { None } else { Some(x >> n) }
+}
+
+fn __int_m_saturating_shl(x: Int, n: Int) -> Int {
+    if n >= 64 { 0 } else { __int_m_wrapping_shl(x, n) }
+}
+
+fn __int_m_saturating_shr(x: Int, n: Int) -> Int {
+    if n >= 64 { if x < 0 { -1 } else { 0 } } else { __int_m_wrapping_shr(x, n) }
+}
+
+fn __int_m_checked_rem(x: Int, other: Int) -> Int? {
+    if other == 0 || (other == -1 && x == Int.MIN) { None } else if other == -1 { Some(0) } else { Some(x % other) }
 }
 
 fn __int_m_wrapping_add(x: Int, other: Int) -> Int {
