@@ -135,6 +135,15 @@ case "$target" in
       if [ -f "$c" ]; then tbd="$c"; break; fi
     done
     [ -n "$tbd" ] || { echo "no libc/darwin/libSystem.tbd in zig's lib directory under $zdir" >&2; exit 1; }
+    # Record the SDK that supplied the stub, including for cross builds
+    # on hosts without Xcode. macOS uses this separately from the minimum
+    # deployment target when selecting runtime compatibility behavior.
+    header="$(dirname "$tbd")/../include/any-darwin-any/AvailabilityInternal.h"
+    sdk="$(awk '$2 == "__MAC_OS_X_VERSION_MAX_ALLOWED" && $3 ~ /^__MAC_[0-9]+(_[0-9]+)+$/ {
+      sub(/^__MAC_/, "", $3); gsub(/_/, ".", $3); print $3; exit
+    }' "$header")"
+    [ -n "$sdk" ] || { echo "no macOS SDK version in $header" >&2; exit 1; }
+    echo "$sdk" > "$out/macos-sdk-version"
     mkdir -p "$out/usr/lib"
     # The stub lists arm64e; Vow emits plain arm64, which links against
     # the same libSystem.

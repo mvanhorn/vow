@@ -124,7 +124,7 @@ fn sysroot(pkg: &Path, target: &str) -> Result<PathBuf, String> {
 /// object, which goes where `{obj}` stands, and the platform libraries,
 /// which go where `{lib}` stands (the inputs' order matters to ELF and
 /// PE links).
-fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
+fn lld_args(target: &str, sys: &Path, release: bool) -> Result<Vec<String>, String> {
     let s = |f: &str| sys.join(f).display().to_string();
     let root = sys.display().to_string();
     let arch = target.split('-').next().unwrap_or("x86_64");
@@ -135,13 +135,20 @@ fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
     if target.contains("apple") {
         let arch = if arch == "aarch64" { "arm64" } else { arch };
         add(&mut a, &["-flavor", "darwin", "-arch", arch]);
-        add(&mut a, &["-platform_version", "macos", "11.0", "11.0"]);
+        let version_file = sys.join("macos-sdk-version");
+        let sdk = match std::fs::read_to_string(&version_file) {
+            Ok(version) => version,
+            // Existing platform archives predate the SDK stamp.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "11.0".into(),
+            Err(e) => return Err(format!("reading {}: {e}", version_file.display())),
+        };
+        add(&mut a, &["-platform_version", "macos", "11.0", sdk.trim()]);
         add(&mut a, &["-syslibroot", &root]);
         add(&mut a, &["{obj}", "{lib}", "-lSystem", "-dead_strip"]);
         if release {
             add(&mut a, &["-x", "-S"]);
         }
-        return a;
+        return Ok(a);
     }
     add(&mut a, &["-flavor", "gnu"]);
     if target.contains("windows") {
@@ -191,7 +198,7 @@ fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
     if release {
         a.push("-s".into());
     }
-    a
+    Ok(a)
 }
 
 /// System libraries the platform package asks for that the sysroot must
@@ -314,7 +321,7 @@ pub fn build(
             }
             cmd.env(var, path);
         }
-        for a in lld_args(target, &sys, release) {
+        for a in lld_args(target, &sys, release)? {
             match a.as_str() {
                 "{obj}" => {
                     cmd.args(&objects);
@@ -393,4 +400,25 @@ pub fn default_output(path: &Path, target: &str) -> PathBuf {
             .unwrap_or_else(|| "main".into())
     };
     PathBuf::from(format!("{stem}{}", exe_suffix(target)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn darwin_link_reads_packaged_sdk_and_preserves_deployment_target() {
+        let dir = scratch_dir().unwrap();
+        for (stamp, expected) in [(None, "11.0"), (Some("26.4\n"), "26.4")] {
+            if let Some(version) = stamp {
+                std::fs::write(dir.path().join("macos-sdk-version"), version).unwrap();
+            }
+            for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+                let args = lld_args(target, dir.path(), true).unwrap();
+                assert!(args
+                    .windows(4)
+                    .any(|args| args == ["-platform_version", "macos", "11.0", expected]));
+            }
+        }
+    }
 }
