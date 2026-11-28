@@ -1,0 +1,24 @@
+// spec: 9.3, 9.5, 10.4
+// exit: 101
+// stderr: panic: ensures failed: result == x
+// stderr: interface_contract_generic.vow:7
+interface Keep[T: Eq] {
+    fn keep(self, x: T) -> T
+        ensures result == x
+}
+
+struct Box[T] {
+    v: T,
+}
+
+impl[T: Eq] Keep[T] for Box[T] {
+    fn keep(self, x: T) -> T {
+        self.v
+    }
+}
+
+fn main() uses io {
+    let b = Box { v: 1 }
+    print(b.keep(1))
+    print(b.keep(2))
+}

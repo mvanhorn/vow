@@ -33,7 +33,7 @@ fn push_twice(inout xs: [Int], x: Int)
 }
 ```
 
-`result` and `old` with these meanings are allowed only in `ensures` (E0701, E0702). In an `ensures` clause, a parameter name refers to the parameter's value at return.
+`result` and `old` with these meanings are allowed only in `ensures` (E0701, E0702). In an `ensures` clause, a parameter name refers to the parameter's value at return. The `old` values are captured on entry after the `requires` clauses hold, so a precondition can guard an `old` expression such as `old(xs[0])`.
 
 ## 9.3 Purity
 

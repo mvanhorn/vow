@@ -1,0 +1,10 @@
+// spec: 4.7
+// exit: 101
+// stderr: panic: slice 1..=0 out of bounds for length 2
+fn main() uses io {
+    let s = "ab"
+    print(s[1..=1])
+    let xs = [10, 20]
+    print(xs[1..=1])
+    print(xs[1..=0])
+}

@@ -151,14 +151,6 @@ pub fn lower_item(l: &mut Lowerer, fid: FuncId, item: ItemId, sub: Subst) -> Fun
     // Contracts: on entry the interface method's (spec 9.5), then the
     // function's own; on exit the function's, then the interface method's.
     let iface_m = iface_method(cx.l, item);
-    // `old(e)` in ensures clauses is evaluated on entry.
-    if let Some((m, args)) = &iface_m {
-        if let Some((mn, sw)) = cx.enter_iface(*m, args) {
-            cx.contract_olds(&mn);
-            cx.leave_iface(sw);
-        }
-    }
-    cx.contract_olds(&n);
     // `requires` clauses, blamed on the caller.
     if let Some((m, args)) = &iface_m {
         if let Some((mn, sw)) = cx.enter_iface(*m, args) {
@@ -167,6 +159,15 @@ pub fn lower_item(l: &mut Lowerer, fid: FuncId, item: ItemId, sub: Subst) -> Fun
         }
     }
     cx.contract_requires(&n);
+    // `old(e)` in ensures clauses is evaluated on entry, once the
+    // preconditions that may guard it hold (spec 9.2).
+    if let Some((m, args)) = &iface_m {
+        if let Some((mn, sw)) = cx.enter_iface(*m, args) {
+            cx.contract_olds(&mn);
+            cx.leave_iface(sw);
+        }
+    }
+    cx.contract_olds(&n);
     // The body.
     if kind == Some(ItemKind::Const) || kind == Some(ItemKind::AssocConst) {
         if let Some(e) = exprs(&n).next() {
@@ -255,7 +256,19 @@ impl FnCx<'_, '_> {
         let sig = fn_sig(self.l.db, m).sig.clone();
         let rec = vow_types::record::typed_body(self.l.db, m);
         let (file, offset, text) = self.l.item_pos(m);
-        let sub = self.sub.clone().with(args.0, &args.1);
+        // The interface's arguments are written in the impl's terms, and
+        // the interface method's own type parameters stand for this
+        // method's, by position: resolve both under this instance.
+        let iface_args: Vec<Ty> = args.1.iter().map(|t| self.sub.apply(t)).collect();
+        let n = vow_types::lower::generic_count(self.l.db, m) as u32;
+        let method_args: Vec<Ty> = (0..n)
+            .map(|i| self.sub.apply(&Ty::Param(self.item, i, Arc::from("_"))))
+            .collect();
+        let sub = self
+            .sub
+            .clone()
+            .with(args.0, &iface_args)
+            .with(m, &method_args);
         let mut spans: Vec<((u32, u32), LocalId)> = Vec::new();
         let mut k = 0;
         if sig.self_param.is_some() {

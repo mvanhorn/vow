@@ -3701,7 +3701,7 @@ fn __str_index_range(s: Str, r: Range[Int]) -> Str {
 // An inclusive slice range is checked as written, before `end + 1` can
 // overflow (spec 4.7).
 fn __check_inclusive(start: Int, end: Int, n: Int) {
-    if start < 0 || end >= n || start > end + 1 {
+    if start < 0 || end >= n || start > end {
         var sb = __sb_new(64)
         __sb_push_str(inout sb, "slice ")
         __push(inout sb, start)
