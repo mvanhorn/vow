@@ -28,6 +28,7 @@ extern "C" {
     fn vow_rt_test_index(argc: i32, argv: *const *const u8) -> i64;
     fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u64) -> i64;
     fn vow_str_hash(p: *const u8, n: u64, seed: i64) -> i64;
+    fn vow_str_eq(a: *const u8, an: u64, b: *const u8, bn: u64) -> u8;
 }
 
 /// Live cells are counted process-wide.
@@ -239,6 +240,25 @@ fn strings_compare_by_bytes() {
         assert_eq!(vow_str_cmp(b.as_ptr(), 3, a.as_ptr(), 3), 1);
         assert_eq!(vow_str_cmp(a.as_ptr(), 2, a.as_ptr(), 3), -1);
         assert_eq!(vow_str_cmp(a.as_ptr(), 3, a.as_ptr(), 3), 0);
+    }
+}
+
+#[test]
+fn string_equality_checks_each_byte_in_unaligned_windows() {
+    let a = [19; 18];
+    for len in 0..=16 {
+        let mut b = a;
+        let p = a[1..].as_ptr();
+        let q = b[2..].as_ptr();
+        unsafe {
+            assert_eq!(vow_str_eq(p, len, q, len), 1);
+            assert_eq!(vow_str_eq(p, len, p, len + 1), 0);
+            for i in 0..len as usize {
+                b[i + 2] ^= 1;
+                assert_eq!(vow_str_eq(p, len, b[2..].as_ptr(), len), 0);
+                b[i + 2] ^= 1;
+            }
+        }
     }
 }
 

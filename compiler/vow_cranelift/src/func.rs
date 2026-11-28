@@ -1288,12 +1288,13 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
             StrEq | StrCmp => {
                 let (p1, n1) = self.str_parts(&args[0]);
                 let (p2, n2) = self.str_parts(&args[1]);
-                let r = self.fx.rt(self.be, "vow_str_cmp", &[p1, n1, p2, n2])[0];
-                if i == StrEq {
-                    Val::Scalar(self.fx.b.ins().icmp_imm_s(IntCC::Equal, r, 0))
+                let symbol = if i == StrEq {
+                    "vow_str_eq"
                 } else {
-                    Val::Scalar(self.int_to(r, t))
-                }
+                    "vow_str_cmp"
+                };
+                let r = self.fx.rt(self.be, symbol, &[p1, n1, p2, n2])[0];
+                Val::Scalar(self.int_to(r, t))
             }
             StrFromBytes | SbFinish => {
                 let cell = self.arg_val(&args[0]).v();

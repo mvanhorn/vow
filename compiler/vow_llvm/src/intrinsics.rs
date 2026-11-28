@@ -337,30 +337,23 @@ pub(crate) fn lower<'ctx>(
         Intrinsic::StrEq | Intrinsic::StrCmp => {
             let (a, n) = parts(0)?;
             let (c, m) = parts(1)?;
-            let cmp = module.get_function("vow_str_cmp").unwrap_or_else(|| {
+            let (symbol, result_type) = if op == Intrinsic::StrEq {
+                ("vow_str_eq", ctx.i8_type())
+            } else {
+                ("vow_str_cmp", word)
+            };
+            let cmp = module.get_function(symbol).unwrap_or_else(|| {
                 module.add_function(
-                    "vow_str_cmp",
-                    word.fn_type(&[ptr, word.into(), ptr, word.into()], false),
+                    symbol,
+                    result_type.fn_type(&[ptr, word.into(), ptr, word.into()], false),
                     None,
                 )
             });
-            let result = b
-                .build_call(cmp, &[a.into(), n.into(), c.into(), m.into()], "cmp")
+            b.build_call(cmp, &[a.into(), n.into(), c.into(), m.into()], "cmp")
                 .map_err(|e| e.to_string())?
                 .try_as_basic_value()
                 .basic()
                 .unwrap()
-                .into_int_value();
-            if op == Intrinsic::StrEq {
-                let eq = b
-                    .build_int_compare(IntPredicate::EQ, result, word.const_zero(), "equal")
-                    .map_err(|e| e.to_string())?;
-                b.build_int_z_extend(eq, ctx.i8_type(), "bool")
-                    .map_err(|e| e.to_string())?
-                    .into()
-            } else {
-                result.into()
-            }
         }
         Intrinsic::StrToFloat | Intrinsic::StrIsFloat => {
             let (data, len) = parts(0)?;

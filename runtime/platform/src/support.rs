@@ -479,6 +479,24 @@ pub unsafe extern "C" fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u6
     bytes(a, an).cmp(bytes(b, bn)) as i8 as i64
 }
 
+/// Checks byte equality without ordering the strings. Small strings can be
+/// compared with two overlapping word loads, including unaligned slices.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_eq(a: *const u8, an: u64, b: *const u8, bn: u64) -> u8 {
+    if an != bn {
+        return 0;
+    }
+    if a == b || an == 0 {
+        return 1;
+    }
+    if (4..=8).contains(&an) {
+        let end = an as usize - 4;
+        let word = |p: *const u8| p.cast::<u32>().read_unaligned();
+        return ((word(a) == word(b)) & (word(a.add(end)) == word(b.add(end)))) as u8;
+    }
+    (bytes(a, an) == bytes(b, bn)) as u8
+}
+
 /// A byte list with a copy of the string's bytes.
 #[no_mangle]
 pub unsafe extern "C" fn vow_str_bytes(p: *const u8, n: u64) -> *mut VowCell {
