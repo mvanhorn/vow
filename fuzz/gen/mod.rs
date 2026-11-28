@@ -18,6 +18,46 @@ impl Random {
         (z ^ (z >> 31)) % limit
     }
 
+    fn map_updates(&mut self) -> String {
+        use std::fmt::Write;
+        let mut code = String::from("    var counts: Map[Str, Int] = {}\n");
+        let mut snapshots = Vec::new();
+        // A small key space produces both insertions and overwrites. Keep a
+        // snapshot alive across later writes to exercise copy-on-write.
+        for step in 0..9 {
+            let key = format!("k{}", self.below(3));
+            let item = self.below(3);
+            let action = match step {
+                0 => 0,
+                1 => 1,
+                _ => self.below(5),
+            };
+            match action {
+                0 | 2 => writeln!(
+                    code,
+                    "    counts[\"{key}\"] = counts.get_or(\"{key}\", 0) + xs[{item}]"
+                )
+                .unwrap(),
+                1 => {
+                    let name = format!("snapshot{step}");
+                    writeln!(code, "    let {name} = counts").unwrap();
+                    snapshots.push(name);
+                }
+                3 => writeln!(code, "    let _ = counts.remove(\"{key}\")").unwrap(),
+                _ => writeln!(code, "    counts[\"{key}\"] = mix(xs[{item}], delta)").unwrap(),
+            }
+        }
+        // Compare membership and values independently of map iteration order.
+        for map in snapshots.iter().map(String::as_str).chain(["counts"]) {
+            writeln!(
+                code,
+                "    print(({map}.len(), {map}.get(\"k0\"), {map}.get(\"k1\"), {map}.get(\"k2\")))"
+            )
+            .unwrap();
+        }
+        code
+    }
+
     fn int(&mut self, depth: usize) -> String {
         if depth == 0 {
             return match self.below(3) {
@@ -55,19 +95,25 @@ pub fn generate(seed: u64) -> Case {
         1 => "xs[i] = mix(bonus, xs[i])",
         _ => "xs[i] = recur(2, xs[i])",
     };
-    let exit = if seed % 4 == 3 {
+    let exit = if seed % 8 == 6 {
+        101
+    } else if seed % 4 == 3 {
         (rng.below(60) + 3) as i32
     } else {
         0
     };
     let (import, effects, finish) = if exit == 0 {
         ("", "io", String::new())
+    } else if exit == 101 {
+        ("", "io", "print(pick(xs, xs.len()))".into())
     } else {
         ("import proc", "io, proc", format!("proc.exit({exit})"))
     };
+    let map_updates = rng.map_updates();
     let source = format!(
         r#"{import}
 fn mix(x: Int, y: Int) -> Int {{ {expr} }}
+fn pick(xs: [Int], index: Int) -> Int {{ xs[index] }}
 fn recur(n: Int, x: Int) -> Int {{
     if n == 0 {{ x }} else {{ mix(recur(n - 1, x), n) }}
 }}
@@ -91,7 +137,7 @@ fn main() uses {effects} {{
     bytes[0] = 97
     print(text)
     print(bytes)
-    {finish}
+{map_updates}    {finish}
 }}
 "#
     );

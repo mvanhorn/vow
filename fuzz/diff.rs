@@ -34,14 +34,19 @@ fn check(case: &gen::Case, vow: &impl Compiler, dir: &Path) -> Result<(), String
             if output.stdout.is_empty() {
                 return Err("interp produced no output for a program with print statements".into());
             }
-            reference = Some(output.stdout);
-        } else if let Some(expected) = &reference {
-            if expected != &output.stdout {
-                return Err(format!(
-                    "{stage} stdout differs from interp\ninterp:\n{}\n{stage}:\n{}",
-                    String::from_utf8_lossy(expected),
-                    String::from_utf8_lossy(&output.stdout)
-                ));
+            reference = Some((output.stdout, output.stderr));
+        } else if let Some((stdout, stderr)) = &reference {
+            for (stream, expected, actual) in [
+                ("stdout", stdout, &output.stdout),
+                ("stderr", stderr, &output.stderr),
+            ] {
+                if expected != actual {
+                    return Err(format!(
+                        "{stage} {stream} differs from interp\ninterp:\n{}\n{stage}:\n{}",
+                        String::from_utf8_lossy(expected),
+                        String::from_utf8_lossy(actual)
+                    ));
+                }
             }
         }
     }
