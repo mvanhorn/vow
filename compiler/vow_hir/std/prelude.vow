@@ -2343,7 +2343,7 @@ impl Show for Int {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int {
@@ -2413,7 +2413,7 @@ impl Show for Int8 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int8 {
@@ -2483,7 +2483,7 @@ impl Show for Int16 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int16 {
@@ -2553,7 +2553,7 @@ impl Show for Int32 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int32 {
@@ -2623,7 +2623,7 @@ impl Show for UInt8 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for UInt8 {
@@ -2688,7 +2688,7 @@ impl Show for UInt16 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for UInt16 {
@@ -2753,7 +2753,7 @@ impl Show for UInt32 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for UInt32 {
@@ -2818,7 +2818,7 @@ impl Show for UInt64 {
         __int_to_str(__wrap(self), true)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), true))
+        __sb_push_int(inout out, __wrap(self), true)
     }
 }
 impl Default for UInt64 {
@@ -3520,6 +3520,7 @@ fn __str_class(s: Str, class: Int) -> Bool
 fn __sb_new(cap: Int) -> StrBuilder
 fn __sb_push_str(inout sb: StrBuilder, s: Str)
 fn __sb_push_byte(inout sb: StrBuilder, b: UInt8)
+fn __sb_push_int(inout sb: StrBuilder, x: Int, unsigned: Bool)
 fn __sb_len(sb: StrBuilder) -> Int
 fn __sb_finish(sb: StrBuilder) -> Str
 fn __list_new[T](cap: Int) -> [T]

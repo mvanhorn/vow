@@ -1034,6 +1034,16 @@ impl<'p> Interp<'p> {
                 self.sb_bytes(c)?.extend_from_slice(&s);
                 Ok(V::Unit)
             }
+            SbPushInt => {
+                let x = Self::int(&a[1])? as i64;
+                let V::Bool(unsigned) = a[2] else {
+                    return internal("SbPushInt flag");
+                };
+                let c = self.unique_list(&mut a[0])?;
+                self.sb_bytes(c)?
+                    .extend_from_slice(crate::fmt::integer(x, unsigned, &mut [0; 20]));
+                Ok(V::Unit)
+            }
             SbPushByte => {
                 let b = Self::int(&a[1])? as u8;
                 let c = self.unique_list(&mut a[0])?;

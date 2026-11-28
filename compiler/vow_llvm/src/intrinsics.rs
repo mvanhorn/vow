@@ -60,6 +60,29 @@ pub(crate) fn lower<'ctx>(
             .basic()
             .unwrap()
         }
+        Intrinsic::SbPushInt => {
+            let byte = ctx.i8_type();
+            let unsigned = b
+                .build_int_cast(arg(2)?.into_int_value(), byte, "unsigned")
+                .map_err(|e| e.to_string())?;
+            let append = module
+                .get_function("vow_builder_push_int")
+                .unwrap_or_else(|| {
+                    module.add_function(
+                        "vow_builder_push_int",
+                        ctx.void_type()
+                            .fn_type(&[ptr, word.into(), byte.into()], false),
+                        None,
+                    )
+                });
+            b.build_call(
+                append,
+                &[arg(0)?.into(), arg(1)?.into(), unsigned.into()],
+                "",
+            )
+            .map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
         Intrinsic::SbPushStr | Intrinsic::SbPushByte => {
             let (data, len) = if op == Intrinsic::SbPushByte {
                 let byte = b

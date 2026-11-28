@@ -24,6 +24,7 @@ pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> 
         "__sb_new" => (SbNew, &[]),
         "__sb_push_str" => (SbPushStr, &[1]),
         "__sb_push_byte" => (SbPushByte, &[]),
+        "__sb_push_int" => (SbPushInt, &[]),
         "__sb_len" => (SbLen, &[0]),
         "__sb_finish" => (SbFinish, &[]),
         "__list_new" => (ListNew, &[]),

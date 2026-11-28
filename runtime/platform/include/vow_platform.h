@@ -370,6 +370,7 @@ void vow_list_sort_u32(VowCell **cell);
 void vow_list_sort_u64(VowCell **cell);
 VowCell *vow_list_slice(VowCell *cell, uint64_t start, uint64_t end);
 void vow_bytes_push(VowCell **cell, const uint8_t *src, uint64_t len);
+void vow_builder_push_int(VowCell **cell, int64_t x, uint8_t unsigned_value);
 int64_t vow_str_cmp(const uint8_t *a, uint64_t alen, const uint8_t *b, uint64_t blen);
 VowCell *vow_str_bytes(const uint8_t *p, uint64_t len);
 void vow_str_case(const uint8_t *p, uint64_t len, uint8_t upper, vow_str_value *out);

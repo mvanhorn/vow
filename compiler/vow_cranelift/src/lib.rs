@@ -679,6 +679,7 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
         "vow_str_case" => (&[P, I64, I8, P], &[]),
         "vow_str_class" => (&[P, I64, I64], &[I8]),
         "vow_int_to_str" => (&[I64, I8, P], &[]),
+        "vow_builder_push_int" => (&[P, I64, I8], &[]),
         "vow_float_to_str" => (&[F64, I8, P], &[]),
         "vow_float_fixed" => (&[F64, I64, P], &[]),
         "vow_str_to_float" => (&[P, I64, P], &[F64]),

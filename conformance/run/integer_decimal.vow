@@ -8,4 +8,13 @@ fn main() uses io {
     print(high.to_str())
     print(UInt64.MAX.to_str())
     print("{high} {UInt64.MAX}")
+    var b = StrBuilder.new()
+    b.push(-1)
+    let snapshot = b
+    b.push_str(" ")
+    b.push(Int.MIN)
+    b.push_str(" ")
+    b.push(UInt64.MAX)
+    print(b.finish())
+    print(snapshot.finish())
 }

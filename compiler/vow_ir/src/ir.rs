@@ -283,6 +283,8 @@ pub enum Intrinsic {
     SbPushStr,
     /// (inout sb, byte)
     SbPushByte,
+    /// (inout sb, integer bits, unsigned) appends decimal digits.
+    SbPushInt,
     SbLen,
     /// (sb owned) -> Str
     SbFinish,

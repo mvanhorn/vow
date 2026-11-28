@@ -441,6 +441,14 @@ pub unsafe extern "C" fn vow_str_class(p: *const u8, n: u64, class: i64) -> u8 {
     fmt::all_in_class(&s, class) as u8
 }
 
+/// Appends a decimal integer without constructing an intermediate Str.
+#[no_mangle]
+pub unsafe extern "C" fn vow_builder_push_int(cell: *mut *mut VowCell, x: i64, unsigned_value: u8) {
+    let mut buf = [0; 20];
+    let digits = fmt::integer(x, unsigned_value != 0, &mut buf);
+    vow_bytes_push(cell, digits.as_ptr(), digits.len() as u64);
+}
+
 /// Formats the 64-bit bit pattern as a signed or unsigned decimal.
 #[no_mangle]
 pub unsafe extern "C" fn vow_int_to_str(x: i64, unsigned_value: u8, out: *mut StrValue) {

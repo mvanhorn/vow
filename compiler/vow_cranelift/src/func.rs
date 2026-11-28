@@ -1338,6 +1338,14 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 self.fx.rt(self.be, "vow_bytes_push", &[sb, p, n]);
                 Val::Zst
             }
+            SbPushInt => {
+                let sb = self.arg_addr(&args[0]);
+                let x = self.arg_val(&args[1]).v();
+                let unsigned = self.arg_val(&args[2]).v();
+                self.fx
+                    .rt(self.be, "vow_builder_push_int", &[sb, x, unsigned]);
+                Val::Zst
+            }
             SbPushByte => {
                 let sb = self.arg_addr(&args[0]);
                 let b = self.arg_val(&args[1]).v();
