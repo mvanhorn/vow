@@ -203,10 +203,14 @@ jobs:
           export VOW_PLATFORM_DIR="$PWD/runtime/platform/target/$target/release"
           export VOW_LLD="$PWD/runtime/platform/target/bin/rust-lld"
           cargo build --manifest-path "$RUNNER_TEMP/base/Cargo.toml" --target-dir "$RUNNER_TEMP/base-target" --locked --features vow_cli/llvm --bin vow
+          "$RUNNER_TEMP/base/scripts/build-platform.sh" "$target"
+          "$RUNNER_TEMP/base/scripts/build-sysroot.sh" "$target"
           while IFS= read -r workload; do
             src="bench/programs/$workload/main.vow"
             target/debug/vow build --release "$src" -o "$RUNNER_TEMP/current"
-            "$RUNNER_TEMP/base-target/debug/vow" build --release "$src" -o "$RUNNER_TEMP/frozen"
+            VOW_PLATFORM_DIR="$RUNNER_TEMP/base/runtime/platform/target/$target/release" \
+              VOW_LLD="$RUNNER_TEMP/base/runtime/platform/target/bin/rust-lld" \
+              "$RUNNER_TEMP/base-target/debug/vow" build --release "$src" -o "$RUNNER_TEMP/frozen"
             python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt"
           done <<< "$workloads"
       - name: Upload compute runtime measurements
