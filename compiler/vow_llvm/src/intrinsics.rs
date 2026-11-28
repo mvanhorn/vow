@@ -351,6 +351,23 @@ pub(crate) fn lower<'ctx>(
             b.build_load(repr, slot, "string")
                 .map_err(|e| e.to_string())?
         }
+        Intrinsic::ReadStdin => {
+            let p = ctx.ptr_type(Default::default());
+            let ty = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
+            let out = scratch(ty.into(), "stdin_buffer")?;
+            let fun = module
+                .get_function("vow_read_stdin_all")
+                .unwrap_or_else(|| {
+                    module.add_function(
+                        "vow_read_stdin_all",
+                        ctx.void_type().fn_type(&[ptr], false),
+                        None,
+                    )
+                });
+            b.build_call(fun, &[out.into()], "")
+                .map_err(|e| e.to_string())?;
+            b.build_load(ty, out, "stdin").map_err(|e| e.to_string())?
+        }
         Intrinsic::Panic => {
             let (data, len) = parts(0)?;
             let panic = module.get_function("vow_rt_panic").unwrap_or_else(|| {
@@ -416,6 +433,7 @@ pub(crate) fn lower<'ctx>(
                 | Intrinsic::FloatToStr
                 | Intrinsic::FloatFixed
                 | Intrinsic::StrCase
+                | Intrinsic::ReadStdin
                 | Intrinsic::StrFromBytes
                 | Intrinsic::StrBytes
         )

@@ -650,6 +650,11 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                             builder.build_store(ptr, v).map_err(|e| e.to_string())?;
                         }
                     }
+                    StmtKind::Eval(Rvalue::Use(o)) => {
+                        if let Some(v) = read(o)? {
+                            crate::rc::adjust(ctx, module, &builder, &p.types, op_ty(o), v, false)?;
+                        }
+                    }
                     StmtKind::Eval(Rvalue::Call(Callee::Intrinsic(op), args)) => {
                         intrinsic(*op, args, None)?;
                     }
