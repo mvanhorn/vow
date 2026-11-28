@@ -540,40 +540,44 @@ unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
 /// whose return address maps to a source location.
 unsafe fn trace(fp: *const usize) -> String {
     let t = TABLE.load(Ordering::SeqCst);
-    if t.is_null() || fp.is_null() {
+    if t.is_null() {
         return String::new();
     }
     let t = &*t;
     let index = Index::new(t);
     let mut frames = Vec::new();
-    let mut fp = fp;
     let mut first = true;
     // Deep recursion repeats a few return addresses.
     let mut last: Option<(usize, &TraceLoc)> = None;
-    loop {
-        let ret = *fp.add(1);
+    let mut visit = |ret: usize| {
         let loc = match last {
             Some((a, loc)) if a == ret => loc,
             _ => {
                 let Some(loc) = index.lookup(t, ret.wrapping_sub(1)) else {
-                    break;
+                    return false;
                 };
                 last = Some((ret, loc));
                 loc
             }
         };
-        let file = text(loc.file, loc.file_len);
-        if file == "<caller>" && first {
-            // A precondition: blame the call site.
-        } else if loc.line != 0 {
+        if loc.line != 0 && !(first && text(loc.file, loc.file_len) == "<caller>") {
             frames.push(loc);
         }
         first = false;
-        let next = *fp as *const usize;
-        if next.is_null() || next <= fp {
-            break;
+        true
+    };
+    if fp.is_null() {
+        #[cfg(windows)]
+        walk_windows_frames(&mut visit);
+    } else {
+        let mut fp = fp;
+        while visit(*fp.add(1)) {
+            let next = *fp as *const usize;
+            if next.is_null() || next <= fp {
+                break;
+            }
+            fp = next;
         }
-        fp = next;
     }
     let mut s = String::new();
     for (i, loc) in frames.iter().enumerate() {
@@ -593,6 +597,42 @@ unsafe fn trace(fp: *const usize) -> String {
         }
     }
     s
+}
+
+/// LLVM uses Windows unwind metadata for both supported architectures.
+#[cfg(windows)]
+fn walk_windows_frames(mut visit: impl FnMut(usize) -> bool) {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn RtlCaptureStackBackTrace(skip: u32, count: u32, out: *mut usize, hash: *mut u32) -> u16;
+    }
+    // Skip the leading runtime frames. Stop at the first native caller
+    // beyond the Vow frames, just as the frame-pointer walker does.
+    let mut started = false;
+    let mut skip = 0;
+    let mut addresses = vec![0; 64];
+    loop {
+        let count = unsafe {
+            RtlCaptureStackBackTrace(
+                skip,
+                addresses.len() as u32,
+                addresses.as_mut_ptr(),
+                std::ptr::null_mut(),
+            )
+        } as usize;
+        for &addr in &addresses[..count] {
+            if visit(addr) {
+                started = true;
+            } else if started {
+                return;
+            }
+        }
+        if count < addresses.len() {
+            return;
+        }
+        skip += count as u32;
+        addresses.resize((addresses.len() * 2).min(8192), 0);
+    }
 }
 
 /// Frames kept at each end of a long panic trace (spec 10.5).

@@ -293,15 +293,25 @@ pub(crate) fn trap_wrapper<'ctx>(
     );
     let b = ctx.create_builder();
     b.position_at_end(ctx.append_basic_block(f, "entry"));
-    let address = Intrinsic::find("llvm.frameaddress")
-        .and_then(|i| i.get_declaration(module, &[ptr.into()]))
-        .ok_or("missing LLVM frameaddress")?;
-    let fp = b
-        .build_call(address, &[ctx.i32_type().const_zero().into()], "frame")
-        .map_err(|e| e.to_string())?
-        .try_as_basic_value()
-        .basic()
-        .unwrap();
+    // Win64 frame pointer offsets depend on each function's prologue.
+    // A null frame asks the runtime to walk the platform unwind tables.
+    let fp = if module
+        .get_triple()
+        .as_str()
+        .to_string_lossy()
+        .contains("-windows-")
+    {
+        ptr.const_null().into()
+    } else {
+        let address = Intrinsic::find("llvm.frameaddress")
+            .and_then(|i| i.get_declaration(module, &[ptr.into()]))
+            .ok_or("missing LLVM frameaddress")?;
+        b.build_call(address, &[ctx.i32_type().const_zero().into()], "frame")
+            .map_err(|e| e.to_string())?
+            .try_as_basic_value()
+            .basic()
+            .unwrap()
+    };
     params.push(ptr.into());
     let rt = module.add_function("vow_rt_trap", ctx.void_type().fn_type(&params, false), None);
     let mut args: Vec<_> = f.get_param_iter().map(Into::into).collect();
