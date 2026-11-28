@@ -264,10 +264,15 @@ jobs:
           "$RUNNER_TEMP/base/scripts/build-sysroot.sh" "$target"
           while IFS= read -r workload; do
             src="bench/programs/$workload/main.vow"
-            "target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/current$suffix"
+            evidence="$PWD/compiler-comparison/$workload"
+            mkdir -p "$evidence"
+            VOW_SAVE_OBJ="$evidence/current.o" \
+              "target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/current$suffix"
             VOW_PLATFORM_DIR="$RUNNER_TEMP/base/runtime/platform/target/$target/release" \
               VOW_LLD="$RUNNER_TEMP/base/runtime/platform/target/bin/rust-lld$suffix" \
+              VOW_SAVE_OBJ="$evidence/frozen.o" \
               "$RUNNER_TEMP/base-target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/frozen$suffix"
+            cp "$RUNNER_TEMP/current$suffix" "$RUNNER_TEMP/frozen$suffix" "$evidence/"
             python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt" >> compiler-comparison.jsonl
           done <<< "$workloads"
           cat compiler-comparison.jsonl
@@ -285,6 +290,7 @@ jobs:
             compute-runtime.json
             runtime-score.json
             compiler-comparison.jsonl
+            compiler-comparison/
       - name: Measure release startup
         if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
         run: |
