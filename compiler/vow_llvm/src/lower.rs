@@ -7,7 +7,9 @@ use inkwell::module::{Linkage, Module};
 use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, PointerValue};
 use inkwell::IntPredicate;
-use vow_ir::ir::{Const, Func, Operand, ParamMode, Program, Rvalue, StmtKind, Terminator, Type};
+use vow_ir::ir::{
+    BinOp, Const, Func, Operand, ParamMode, Program, Rvalue, StmtKind, Terminator, Type,
+};
 
 /// Declare the entire program first so later lowering can reference forward and recursive calls.
 pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Result<(), String> {
@@ -78,10 +80,40 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             builder.position_at_end(blocks[i]);
             for stmt in &block.stmts {
                 match &stmt.kind {
-                    StmtKind::Assign(place, Rvalue::Use(op)) if place.proj.is_empty() => {
-                        if let Some(v) = read(op)? {
-                            let (_, ptr) = slots[place.local.0 as usize]
+                    StmtKind::Assign(place, rhs) if place.proj.is_empty() => {
+                        let value = match rhs {
+                            Rvalue::Use(op) => read(op)?,
+                            Rvalue::Read(src) if src.proj.is_empty() => {
+                                read(&Operand::Copy(src.local))?
+                            }
+                            Rvalue::BinOp(op, lhs, rhs) => {
+                                let (
+                                    Some(BasicValueEnum::IntValue(a)),
+                                    Some(BasicValueEnum::IntValue(b)),
+                                ) = (read(lhs)?, read(rhs)?)
+                                else {
+                                    return Err(unsupported(f, rhs));
+                                };
+                                let v = match op {
+                                    BinOp::WAdd => builder.build_int_add(a, b, "wrap_add"),
+                                    BinOp::WSub => builder.build_int_sub(a, b, "wrap_sub"),
+                                    BinOp::WMul => builder.build_int_mul(a, b, "wrap_mul"),
+                                    BinOp::And => builder.build_and(a, b, "and"),
+                                    BinOp::Or => builder.build_or(a, b, "or"),
+                                    BinOp::Xor => builder.build_xor(a, b, "xor"),
+                                    other => return Err(unsupported(f, other)),
+                                }
+                                .map_err(|e| e.to_string())?;
+                                Some(v.into())
+                            }
+                            other => return Err(unsupported(f, other)),
+                        };
+                        if let Some(v) = value {
+                            let (ty, ptr) = slots[place.local.0 as usize]
                                 .ok_or("assignment into zero-sized local")?;
+                            if v.get_type() != ty {
+                                return Err(format!("assignment type mismatch in {}", f.name));
+                            }
                             builder.build_store(ptr, v).map_err(|e| e.to_string())?;
                         }
                     }
@@ -198,7 +230,14 @@ mod tests {
             BlockId(2),
         ));
         entry.stmts.push(Stmt {
-            kind: StmtKind::Assign(Place::local(local), Rvalue::Use(constant(42))),
+            kind: StmtKind::Assign(
+                Place::local(local),
+                Rvalue::BinOp(
+                    BinOp::WAdd,
+                    constant(i32::MIN as i128),
+                    constant(i32::MIN as i128 + 42),
+                ),
+            ),
             loc: 0,
         });
         program.funcs.push(Func {
