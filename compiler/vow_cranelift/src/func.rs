@@ -1603,6 +1603,21 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 Val::Zst
             }
             TaskCancelled => Val::Scalar(self.fx.rt(self.be, "vow_coro_cancelled", &[])[0]),
+            TaskScope => {
+                let ft = self.arg_ty(&args[0]);
+                let callback = self.arg_val(&args[0]);
+                let closure = self.spill(ft, callback);
+                let out = self.temp(t);
+                let id = self.be.glue_func(crate::Glue::ScopeBody(ft));
+                let adapter = self.fx.func_addr(self.be, id);
+                self.fx
+                    .rt(self.be, "vow_task_scope", &[adapter, closure, out]);
+                match self.be.repr(t) {
+                    Repr::Zst => Val::Zst,
+                    Repr::Scalar(ct) => Val::Scalar(self.fx.load(ct, out, 0)),
+                    Repr::Mem => Val::Mem(out),
+                }
+            }
             LiveCells => {
                 let n = self.fx.rt(self.be, "vow_rt_live_cells", &[])[0];
                 Val::Scalar(self.int_to(n, t))

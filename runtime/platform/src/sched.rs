@@ -9,6 +9,17 @@ use std::sync::{Arc, Condvar, Mutex};
 
 pub type VowSchedEntry = extern "C" fn(*const VowSchedWorker<'_>, *mut c_void);
 
+thread_local! {
+    // Points into the synchronous invocation on this thread only.
+    static WORKER: std::cell::Cell<*const c_void> = const { std::cell::Cell::new(std::ptr::null()) };
+}
+
+fn invoke(worker: &VowSchedWorker<'_>, entry: VowSchedEntry, arg: *mut c_void) {
+    let previous = WORKER.replace(std::ptr::from_ref(worker).cast());
+    entry(worker, arg);
+    WORKER.set(previous);
+}
+
 #[derive(Default)]
 struct Group {
     // Accessed under the pool state lock, shared by all entries in this scope.
@@ -70,7 +81,7 @@ fn work(pool: &Pool, index: usize, joining: Option<&Arc<Group>>) {
                 index,
                 group: job.group.as_ref(),
             };
-            (job.entry)(&worker, job.arg);
+            invoke(&worker, job.entry, job.arg);
             state = pool.state.lock().unwrap();
             if let Some(group) = job.group {
                 if group.pending.fetch_sub(1, Ordering::Relaxed) == 1 {
@@ -104,7 +115,7 @@ pub unsafe extern "C" fn vow_sched_scope(
         index: parent.index,
         group: Some(&group),
     };
-    entry(&nested, arg);
+    invoke(&nested, entry, arg);
     work(parent.pool, parent.index, Some(&group));
     VOW_OK
 }
@@ -125,13 +136,13 @@ pub unsafe extern "C" fn vow_sched_run(
     }
     let pool = Pool {
         state: Mutex::new(State {
-            queues: Vec::new(),
+            queues: vec![VecDeque::new()],
             pending: 1,
         }),
         ready: Condvar::new(),
     };
     std::thread::scope(|scope| {
-        for index in 0..workers {
+        for index in 1..workers {
             pool.state.lock().unwrap().queues.push(VecDeque::new());
             let pool = &pool;
             if let Err(error) = std::thread::Builder::new().spawn_scoped(scope, move || {
@@ -143,14 +154,51 @@ pub unsafe extern "C" fn vow_sched_run(
                 return from_io(&error);
             }
         }
-        pool.state.lock().unwrap().queues[0].push_back(Job {
+        let root = VowSchedWorker {
+            pool: &pool,
+            index: 0,
             group: None,
-            entry,
-            arg,
-        });
-        pool.ready.notify_one();
+        };
+        let limit = crate::stack::vow_rt_current_stack_limit();
+        if limit == 0 {
+            crate::stack::set_active_limit(crate::stack::thread_limit());
+        }
+        invoke(&root, entry, arg);
+        pool.state.lock().unwrap().pending -= 1;
+        pool.ready.notify_all();
+        work(&pool, 0, None);
+        crate::stack::set_active_limit(limit);
         VOW_OK
     })
+}
+
+/// Invoke a compiler-generated adapter on the calling thread. Its closure
+/// and result slot can be borrowed until the scope returns.
+pub type VowScopeBody = extern "C" fn(*const VowSchedWorker<'_>, *const c_void, *mut c_void);
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_task_scope(
+    body: VowScopeBody,
+    closure: *const c_void,
+    out: *mut c_void,
+) {
+    struct Frame(VowScopeBody, *const c_void, *mut c_void);
+    extern "C" fn enter(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        let frame = unsafe { &*arg.cast::<Frame>() };
+        (frame.0)(worker, frame.1, frame.2);
+    }
+    let mut frame = Frame(body, closure, out);
+    let arg = std::ptr::from_mut(&mut frame).cast();
+    let parent = WORKER.get();
+    let status = if parent.is_null() {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        vow_sched_run(workers, Some(enter), arg)
+    } else {
+        vow_sched_scope(parent.cast(), Some(enter), arg)
+    };
+    if status != VOW_OK {
+        crate::alloc::vow_panic("could not start task scope");
+    }
 }
 
 /// Queue a new entry while the submitting entry still owns a worker context.

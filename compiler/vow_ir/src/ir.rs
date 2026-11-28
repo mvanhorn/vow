@@ -342,6 +342,7 @@ pub enum Intrinsic {
     /// () -> Int: live cells, for tests of the leak checker
     LiveCells,
     TaskCancelled,
+    TaskScope,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

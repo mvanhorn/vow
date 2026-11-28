@@ -76,6 +76,46 @@ fn idle_worker_steals_from_an_occupied_submitter() {
 }
 
 #[test]
+fn lexical_scope_runs_on_the_caller_and_joins_its_nested_work() {
+    use vow_platform::sched::vow_task_scope;
+    struct State(std::thread::ThreadId, AtomicUsize);
+    extern "C" fn add(_: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        unsafe { &*arg.cast::<State>() }
+            .1
+            .fetch_add(1, Ordering::Relaxed);
+    }
+    extern "C" fn nested(
+        worker: *const VowSchedWorker<'_>,
+        context: *const c_void,
+        _: *mut c_void,
+    ) {
+        let state = unsafe { &*context.cast::<State>() };
+        assert_eq!(state.0, std::thread::current().id());
+        for _ in 0..32 {
+            assert_eq!(
+                unsafe { vow_sched_submit(worker, Some(add), context.cast_mut()) },
+                0
+            );
+        }
+    }
+    extern "C" fn outer(_: *const VowSchedWorker<'_>, context: *const c_void, out: *mut c_void) {
+        unsafe { vow_task_scope(nested, context, out) };
+        let state = unsafe { &*context.cast::<State>() };
+        unsafe { out.cast::<usize>().write(state.1.load(Ordering::Relaxed)) };
+    }
+    let state = State(std::thread::current().id(), AtomicUsize::new(0));
+    let mut result = 0usize;
+    unsafe {
+        vow_task_scope(
+            outer,
+            std::ptr::from_ref(&state).cast(),
+            std::ptr::from_mut(&mut result).cast(),
+        )
+    };
+    assert_eq!(result, 32);
+}
+
+#[test]
 fn nested_scopes_join_descendants_without_draining_unrelated_work() {
     use vow_platform::sched::vow_sched_scope;
     extern "C" fn add(_: *const VowSchedWorker<'_>, arg: *mut c_void) {

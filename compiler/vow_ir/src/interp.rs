@@ -1282,6 +1282,13 @@ impl<'p> Interp<'p> {
                 panic(msg)
             }
             Exit => Err(Trap::Exit(Self::int(&a[0])? as i32)),
+            TaskScope => {
+                let V::Fn(fid, env) = a[0] else {
+                    return internal("scope body is not callable");
+                };
+                let (result, _) = self.call_inout(fid, vec![V::Box(env), V::Int(0)])?;
+                Ok(result)
+            }
             TaskCancelled => {
                 Ok(V::Bool(self.cancelled.is_some_and(|flag| {
                     flag.load(std::sync::atomic::Ordering::Acquire)

@@ -462,6 +462,9 @@ impl<'a> Lowerer<'a> {
         if Some(h) == b.never {
             return self.never();
         }
+        if Some(h) == b.scope {
+            return self.intern(Type::CodePtr);
+        }
         if Some(h) == b.list {
             let e = self.ty(&args[0]);
             return self.intern(Type::List(e));

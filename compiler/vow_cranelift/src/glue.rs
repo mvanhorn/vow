@@ -18,6 +18,44 @@ pub(crate) fn flags() -> MemFlagsData {
     MemFlagsData::trusted()
 }
 
+/// Adapt the scheduler callback ABI to the monomorphized Vow closure ABI.
+pub(crate) fn scope_body(
+    be: &mut Backend,
+    ft: TyId,
+    func: &mut Function,
+    fbc: &mut FunctionBuilderContext,
+) {
+    let Type::Fn { ret, .. } = be.p.types.get(ft) else {
+        unreachable!()
+    };
+    let repr = be.repr(*ret);
+    let sig = be.fn_value_sig(ft);
+    let mut fx = Fx::new(be, func, fbc);
+    let entry = fx.b.create_block();
+    fx.b.append_block_params_for_function_params(entry);
+    fx.b.switch_to_block(entry);
+    let scope = fx.b.block_params(entry)[0];
+    let closure = fx.b.block_params(entry)[1];
+    let out = fx.b.block_params(entry)[2];
+    let code = fx.load(PTR, closure, 0);
+    let env = fx.load(PTR, closure, 8);
+    let sr = fx.b.import_signature(sig);
+    let args = [out, env, scope];
+    let args = if repr == Repr::Mem {
+        &args[..]
+    } else {
+        &args[1..]
+    };
+    let call = fx.b.ins().call_indirect(sr, code, args);
+    if let Repr::Scalar(_) = repr {
+        let value = fx.b.inst_results(call)[0];
+        fx.store(value, out, 0);
+    }
+    fx.b.ins().return_(&[]);
+    fx.b.seal_all_blocks();
+    fx.finish();
+}
+
 /// A function under construction, with caches of imported references.
 pub(crate) struct Fx<'a> {
     pub b: FunctionBuilder<'a>,

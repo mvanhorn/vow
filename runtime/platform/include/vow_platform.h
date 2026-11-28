@@ -157,6 +157,10 @@ void vow_coro_free(VowCoro *c);
 /* ---- Runnable tasks --------------------------------------------------- */
 typedef struct VowSchedWorker VowSchedWorker;
 typedef void (*vow_sched_entry)(const VowSchedWorker *worker, void *arg);
+typedef void (*vow_scope_body)(const VowSchedWorker *worker, const void *closure, void *out);
+/* Invoke body on the caller and wait for its descendants. The closure and
+ * result slot remain owned by the caller. Nested calls reuse the pool. */
+void vow_task_scope(vow_scope_body body, const void *closure, void *out);
 /* Run root and every transitively submitted entry, once each, on a pool of
  * workers (>0). Returns after all entries and worker threads have exited.
  * Worker creation failure returns an error without invoking root. */

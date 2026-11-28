@@ -135,6 +135,7 @@ enum Glue {
     Visit(TyId),
     /// `unique_T(cell) -> cell`: a box of `T` made unique.
     BoxUnique(TyId),
+    ScopeBody(TyId),
 }
 
 pub(crate) struct Backend<'p> {
@@ -306,6 +307,10 @@ impl<'p> Backend<'p> {
         }
         let mut s = Signature::new(self.call_conv);
         let name = match g {
+            Glue::ScopeBody(t) => {
+                s.params.extend([AbiParam::new(PTR); 3]);
+                format!("vow_scope_body_{}", t.0)
+            }
             Glue::Visit(t) => {
                 s.params.push(AbiParam::new(PTR));
                 s.params.push(AbiParam::new(PTR));
@@ -470,6 +475,7 @@ impl<'p> Backend<'p> {
                 .signature
                 .clone();
             match g {
+                Glue::ScopeBody(t) => glue::scope_body(self, t, &mut ctx.func, fbc),
                 Glue::Visit(t) => glue::visit(self, t, &mut ctx.func, fbc),
                 Glue::BoxUnique(t) => glue::box_unique(self, t, &mut ctx.func, fbc),
             }
@@ -650,6 +656,7 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
         "vow_rt_dup" | "vow_rt_drop" => (&[P], &[]),
         "vow_rt_is_unique" => (&[P], &[I32]),
         "vow_coro_cancelled" => (&[], &[I8]),
+        "vow_task_scope" => (&[P, P, P], &[]),
         "vow_rt_live_cells" => (&[], &[I64]),
         "vow_list_new" => (&[I64, I32, I32, P], &[P]),
         "vow_list_unique" => (&[P], &[]),
