@@ -94,6 +94,16 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                 else {
                                     return Err(unsupported(f, rhs));
                                 };
+                                let operand_ty = match lhs {
+                                    Operand::Copy(local) | Operand::Move(local) => {
+                                        f.local_ty(*local)
+                                    }
+                                    Operand::Const(_, ty) => *ty,
+                                };
+                                let signed = matches!(
+                                    p.types.get(operand_ty),
+                                    Type::Int { signed: true, .. }
+                                );
                                 let v = match op {
                                     BinOp::WAdd => builder.build_int_add(a, b, "wrap_add"),
                                     BinOp::WSub => builder.build_int_sub(a, b, "wrap_sub"),
@@ -101,6 +111,35 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                     BinOp::And => builder.build_and(a, b, "and"),
                                     BinOp::Or => builder.build_or(a, b, "or"),
                                     BinOp::Xor => builder.build_xor(a, b, "xor"),
+                                    BinOp::Eq
+                                    | BinOp::Ne
+                                    | BinOp::Lt
+                                    | BinOp::Le
+                                    | BinOp::Gt
+                                    | BinOp::Ge => {
+                                        let pred = match (op, signed) {
+                                            (BinOp::Eq, _) => IntPredicate::EQ,
+                                            (BinOp::Ne, _) => IntPredicate::NE,
+                                            (BinOp::Lt, true) => IntPredicate::SLT,
+                                            (BinOp::Lt, false) => IntPredicate::ULT,
+                                            (BinOp::Le, true) => IntPredicate::SLE,
+                                            (BinOp::Le, false) => IntPredicate::ULE,
+                                            (BinOp::Gt, true) => IntPredicate::SGT,
+                                            (BinOp::Gt, false) => IntPredicate::UGT,
+                                            (BinOp::Ge, true) => IntPredicate::SGE,
+                                            (BinOp::Ge, false) => IntPredicate::UGE,
+                                            _ => unreachable!(),
+                                        };
+                                        builder.build_int_compare(pred, a, b, "compare").and_then(
+                                            |bit| {
+                                                builder.build_int_z_extend(
+                                                    bit,
+                                                    ctx.i8_type(),
+                                                    "bool",
+                                                )
+                                            },
+                                        )
+                                    }
                                     other => return Err(unsupported(f, other)),
                                 }
                                 .map_err(|e| e.to_string())?;
@@ -268,6 +307,66 @@ mod tests {
             .run_passes("default<O3>", &machine, PassBuilderOptions::create())
             .unwrap();
         assert!(module.print_to_string().to_string().contains("ret i32 42"));
+    }
+    #[test]
+    fn compares_the_same_high_bit_as_signed_and_unsigned() {
+        for signed in [true, false] {
+            for (op, expected) in [
+                (BinOp::Eq, false),
+                (BinOp::Ne, true),
+                (BinOp::Lt, signed),
+                (BinOp::Le, signed),
+                (BinOp::Gt, !signed),
+                (BinOp::Ge, !signed),
+            ] {
+                let mut program = Program::default();
+                let byte = program.types.intern(Type::Int { bits: 8, signed });
+                let flag = program.types.intern(Type::Bool);
+                let result = LocalId(0);
+                let constant = |n| Operand::Const(Const::Int(n), byte);
+                let hi = if signed { -128 } else { 128 };
+                program.funcs.push(Func {
+                    name: "compare".into(),
+                    user: true,
+                    env: false,
+                    params: vec![],
+                    ret: flag,
+                    locals: vec![LocalDecl {
+                        ty: flag,
+                        name: "result".into(),
+                    }],
+                    blocks: vec![Block {
+                        stmts: vec![Stmt {
+                            kind: StmtKind::Assign(
+                                Place::local(result),
+                                Rvalue::BinOp(op, constant(hi), constant(1)),
+                            ),
+                            loc: 0,
+                        }],
+                        term: Terminator::Return(Operand::Move(result)),
+                        term_loc: 0,
+                    }],
+                });
+                let ctx = Context::create();
+                let module = ctx.create_module("compare");
+                let machine = crate::configure(&module, "aarch64-apple-darwin").unwrap();
+                lower(&ctx, &module, &program).unwrap();
+                module
+                    .get_function("vow_f0")
+                    .unwrap()
+                    .set_linkage(Linkage::External);
+                module
+                    .run_passes("default<O3>", &machine, PassBuilderOptions::create())
+                    .unwrap();
+                assert!(
+                    module
+                        .print_to_string()
+                        .to_string()
+                        .contains(&format!("ret i8 {}", u8::from(expected))),
+                    "{op:?}, signed={signed}"
+                );
+            }
+        }
     }
     #[test]
     fn switch_uses_the_discriminant_width_and_falls_back_to_default() {
