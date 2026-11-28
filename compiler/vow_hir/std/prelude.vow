@@ -1177,12 +1177,13 @@ impl Str {
     }
     pub fn starts_with(self, prefix: Str) -> Bool {
         let n = __str_len(prefix)
-        n <= __str_len(self) && __str_slice(self, 0, n) == prefix
+        let len = __str_len(self)
+        n <= len && (n == len || __str_byte(self, n) & 192 != 128) && __str_slice(self, 0, n) == prefix
     }
     pub fn ends_with(self, suffix: Str) -> Bool {
         let n = __str_len(suffix)
         let len = __str_len(self)
-        n <= len && __str_slice(self, len - n, len) == suffix
+        n <= len && (n == 0 || __str_byte(self, len - n) & 192 != 128) && __str_slice(self, len - n, len) == suffix
     }
     pub fn find(self, needle: Str) -> Int? {
         let i = __str_find(self, needle, 0)
