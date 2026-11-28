@@ -57,3 +57,18 @@ fn safe_sibling(g: fn() -> Int uses *) -> Int {
     let ((_, x), _) = pair
     x
 }
+fn direct_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] { List.map(xs, (f)) }
+fn direct_fold[I, A](it: I, init: A, f: fn(A, I.Item) -> A uses *) -> A where I: Iterator {
+    it.fold(init, f)
+}
+fn function_results(xs: [Int], f: fn(Int) -> (fn() -> Int) uses *) -> [fn() -> Int] {
+    xs.map(f)
+}
+fn both[T, U, A: fn() -> T, B: fn() -> U](a: A, b: B) -> (T, U) { (a(), b()) }
+fn use_both[T, U](f: fn() -> T uses *, g: fn() -> U uses *) -> (T, U) {
+    both(f, fn() => g())
+}
+interface Mapper { fn apply[R](self, f: fn() -> R uses *) -> R }
+struct Runner {}
+impl Mapper for Runner { fn apply[R](self, f: fn() -> R uses *) -> R { f() } }
+fn concrete[T](r: Runner, f: fn() -> T uses *) -> T { r.apply(fn() => f()) }
