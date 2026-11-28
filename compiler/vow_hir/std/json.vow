@@ -143,6 +143,16 @@ impl Reader {
         JsonError.Syntax(message, line, col)
     }
     fn literal(inout self, word: Str, value: Json) -> Result[Json, JsonError] {
+        let start = self.pos
+        let length = self.bytes.len()
+        if word.len() <= length - start {
+            let end = start + word.len()
+            if (end == length || self.bytes[end] & 192 != 128) && self.text[start..end] == word {
+                self.pos = end
+                return Ok(value)
+            }
+        }
+        // Diagnose the first differing byte, even in a truncated token.
         for b in word.bytes() {
             if !self.take(b.to_int()) { return Err(self.error("invalid literal")) }
         }
