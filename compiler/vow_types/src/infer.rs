@@ -453,7 +453,22 @@ impl<'a> Infer<'a> {
                 ok & self.unify(&f.ret, &g.ret)
             }
             (Ty::Param(..), Ty::Param(..)) => a == b,
-            (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
+            // `any I[Item = A]` and `any I[Item = B]` are the same type only
+            // when the bindings are (7.10).
+            (Ty::Any(x, xb), Ty::Any(y, yb)) => {
+                if x != y || xb.len() != yb.len() {
+                    return false;
+                }
+                let pairs: Vec<(Ty, Ty)> = xb
+                    .iter()
+                    .map(|(n, t)| (t.clone(), yb.iter().find(|(m, _)| m == n).map(|(_, u)| u.clone())))
+                    .map(|(t, u)| (t, u.unwrap_or(Ty::Error)))
+                    .collect();
+                if xb.iter().any(|(n, _)| !yb.iter().any(|(m, _)| m == n)) {
+                    return false;
+                }
+                pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+            }
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
                 let ra = self.where_eq(&self.resolve(&a));
                 let rb = self.where_eq(&self.resolve(&b));
@@ -483,12 +498,24 @@ impl<'a> Infer<'a> {
         if self.is_never(&f) {
             return true;
         }
-        if let Ty::Any(i, _) = &w {
+        if let Ty::Any(i, binds) = &w {
             if !matches!(f, Ty::Any(..) | Ty::Var(_) | Ty::Error) {
                 let rf = self.resolve(&f);
                 if self.env().implements(&rf, *i) {
-                    self.rec_coercion(span, &w);
-                    return true;
+                    // The value's associated types must be the ones the
+                    // `any` type fixes (7.10).
+                    let mut ok = true;
+                    for (name, bt) in binds.iter() {
+                        if let Some(at) = self.env().assoc(&rf, *i, name) {
+                            ok &= self.unify(&at, bt);
+                        }
+                    }
+                    if ok {
+                        self.rec_coercion(span, &w);
+                        return true;
+                    }
+                    self.mismatch(found, want, span);
+                    return false;
                 }
             }
         }
