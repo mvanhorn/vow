@@ -92,10 +92,7 @@ impl<'ctx> DebugInfo<'ctx> {
             })
             .filter_map(|index| p.locs.get(index as usize))
             .find(|l| source_line(l));
-        if f.user && first.is_none() {
-            return None;
-        }
-        // The runtime walks physical frames, including calls in tail position.
+        // Even a source-less adapter must link its caller's physical frame.
         let ctx = value.get_type().get_context();
         value.add_attribute(
             AttributeLoc::Function,
