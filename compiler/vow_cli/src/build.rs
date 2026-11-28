@@ -21,7 +21,7 @@ pub struct BuildOpts {
 
 pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
     let mut o = BuildOpts {
-        backend: "cranelift".into(),
+        backend: String::new(),
         target: None,
         output: None,
         path: PathBuf::from("."),
@@ -83,6 +83,9 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
     }
     if let Some(p) = path {
         o.path = p;
+    }
+    if o.backend.is_empty() {
+        o.backend = if o.release { "llvm" } else { "cranelift" }.into();
     }
     Ok(o)
 }
@@ -424,6 +427,26 @@ pub fn run(o: BuildOpts) -> ExitCode {
         Err(e) => {
             eprintln!("internal compiler error: {e}");
             ExitCode::from(EXIT_BUG)
+        }
+    }
+}
+
+#[cfg(test)]
+mod backend_selection {
+    use super::parse;
+
+    #[test]
+    fn release_defaults_and_explicit_overrides_apply_to_all_build_commands() {
+        for cmd in ["build", "run", "test"] {
+            for (args, backend) in [
+                (vec![], "cranelift"),
+                (vec!["--release"], "llvm"),
+                (vec!["--backend", "cranelift", "--release"], "cranelift"),
+                (vec!["--release", "--backend", "interp"], "interp"),
+            ] {
+                let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+                assert_eq!(parse(&args, cmd).unwrap().backend, backend);
+            }
         }
     }
 }
