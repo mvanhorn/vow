@@ -1,15 +1,114 @@
-// path (spec 15.10): pure path manipulation on Str. Output uses `/`; `\` and
-// drive letters are accepted on input.
+// Pure lexical paths (spec 15.10). Keep the root separate so that walking
+// up cannot remove a drive or a network share.
+struct PathParts { root: Str, names: [Str] }
 
-pub fn join(base: Str, part: Str) -> Str
-pub fn parent(p: Str) -> Str?
-pub fn file_name(p: Str) -> Str?
-pub fn stem(p: Str) -> Str?
-pub fn extension(p: Str) -> Str?
-pub fn with_extension(p: Str, ext: Str) -> Str
-// Removes `.` and resolves `..` lexically.
-pub fn normalize(p: Str) -> Str
-pub fn is_absolute(p: Str) -> Bool
-// p relative to base, or None when p is not below base.
-pub fn relative_to(p: Str, base: Str) -> Str?
-pub fn components(p: Str) -> [Str]
+fn parse(p: Str) -> PathParts {
+    var rest = p.replace("\\", "/")
+    var root = ""
+    let first = rest.char_at(0).or("")
+    if first != "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".contains(first) && rest.char_at(1) == Some(":") {
+        root = first + ":"
+        rest = rest.strip_prefix(root).unwrap()
+        if rest.starts_with("/") { root = root + "/" }
+    } else if rest.starts_with("/") {
+        root = "/"
+    }
+    var names: [Str] = []
+    for name in rest.split("/") {
+        if name != "" { names.push(name) }
+    }
+    if root == "/" && rest.starts_with("//") && !rest.starts_with("///") && names.len() >= 2 {
+        root = "//" + names[0] + "/" + names[1] + "/"
+        names = names[2..names.len()]
+    }
+    PathParts { root: root, names: names }
+}
+
+fn render(path: PathParts) -> Str {
+    path.root + path.names.join("/")
+}
+
+fn cleaned(p: Str) -> PathParts {
+    let path = parse(p)
+    var names: [Str] = []
+    for name in path.names {
+        if name == "." { continue }
+        if name == ".." {
+            if !names.is_empty() && names[names.len() - 1] != ".." {
+                let _ = names.pop()
+                continue
+            }
+            if path.root.ends_with("/") { continue }
+        }
+        names.push(name)
+    }
+    PathParts { root: path.root, names: names }
+}
+
+pub fn join(base: Str, part: Str) -> Str {
+    let child = parse(part)
+    if child.root != "" { return render(child) }
+    let path = parse(base)
+    render(PathParts { root: path.root, names: path.names + child.names })
+}
+
+pub fn parent(p: Str) -> Str? {
+    var path = parse(p)
+    if path.names.is_empty() { return None }
+    let _ = path.names.pop()
+    Some(render(path))
+}
+
+pub fn file_name(p: Str) -> Str? {
+    let path = parse(p)
+    let name = path.names.last()?
+    if name == "." || name == ".." { None } else { Some(name) }
+}
+
+pub fn stem(p: Str) -> Str? {
+    let name = file_name(p)?
+    if let Some(ext) = extension(p) {
+        return name.strip_suffix("." + ext)
+    }
+    Some(name)
+}
+
+pub fn extension(p: Str) -> Str? {
+    let name = file_name(p)?
+    let pieces = name.split(".")
+    if pieces.len() < 2 || (pieces.len() == 2 && pieces[0] == "") { return None }
+    pieces.last()
+}
+
+pub fn with_extension(p: Str, ext: Str) -> Str {
+    var path = parse(p)
+    let Some(name) = stem(p) else { return render(path) }
+    let i = path.names.len() - 1
+    path.names[i] = if ext == "" { name } else { name + "." + ext }
+    render(path)
+}
+
+pub fn normalize(p: Str) -> Str {
+    let value = render(cleaned(p))
+    if value == "" { "." } else { value }
+}
+
+pub fn is_absolute(p: Str) -> Bool { parse(p).root.ends_with("/") }
+
+pub fn relative_to(p: Str, base: Str) -> Str? {
+    let path = cleaned(p)
+    let parent = cleaned(base)
+    if path.root != parent.root || path.names.len() < parent.names.len() { return None }
+    for i in 0..parent.names.len() {
+        if path.names[i] != parent.names[i] { return None }
+    }
+    let suffix = path.names[parent.names.len()..path.names.len()]
+    if suffix.first() == Some("..") { return None }
+    Some(suffix.join("/"))
+}
+
+pub fn components(p: Str) -> [Str] {
+    let path = parse(p)
+    if path.root == "" { return path.names }
+    [path.root] + path.names
+}

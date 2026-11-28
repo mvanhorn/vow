@@ -4,3 +4,21 @@ Some("txt")
 Some("archive.tar")
 a/c
 Some("x.csv")
+../../b
+/
+C:/café
+//server/share/file
+false
+true
+/new
+None
+["/", "a", "b"]
+None
+Some("b/c")
+None
+Some(".profile")
+None
+Some("")
+dir/日本語.md
+dir/.profile.bak
+archive.tar
