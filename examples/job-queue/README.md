@@ -60,3 +60,5 @@ python3 "$EVAL/experiments/accepted-changes/queue_accept.py" python3 examples/jo
 ```
 
 SQLite serialization and process creation per request are part of this application's cost. The functional demonstration alone cannot establish a speedup, an agent cost advantage, or behavior at million-line scale.
+
+For repeated declaration checks, start `vow query effects --snapshots --symbol main::queue::submit examples/job-queue`. Send one JSON object per line mapping every project-relative Vow source path to its complete text. Each reply covers exactly that in-memory revision. The process retains the compiler database and rechecks workspace errors before emitting facts. A broken revision returns null facts, and a later repair can recover in the same session. A changed file set requires starting a new process. This prototype supports standalone directories and reads the standard library from the compiler. It does not write snapshots to disk.

@@ -13,6 +13,9 @@ pub(super) fn effects(o: Opts) -> ExitCode {
     if o.symbols.is_empty() {
         return usage("query effects requires at least one --symbol");
     }
+    if o.snapshots {
+        return effect_snapshots(o);
+    }
     let analysis = match analyze(&o.path) {
         Ok(a) => a,
         Err(code) => return code,
@@ -21,11 +24,15 @@ pub(super) fn effects(o: Opts) -> ExitCode {
         print_diagnostics(&analysis.sources, &analysis.diagnostics, true, o.max);
         return ExitCode::from(EXIT_ERRORS);
     }
-    let db = &analysis.db;
+    println!("{}", declaration_effects(&analysis.db, &o.symbols));
+    ExitCode::SUCCESS
+}
+
+fn declaration_effects(db: &vow_db::Database, symbols: &[String]) -> serde_json::Value {
     let ws = Workspace::get(db);
-    let mut declarations: BTreeMap<_, _> = o
-        .symbols
-        .into_iter()
+    let mut declarations: BTreeMap<_, _> = symbols
+        .iter()
+        .cloned()
         .map(|symbol| (symbol, serde_json::Value::Null))
         .collect();
     for module in ws.modules(db) {
@@ -44,7 +51,62 @@ pub(super) fn effects(o: Opts) -> ExitCode {
             }
         }
     }
-    println!("{}", json!({"schema":1, "declared_effects":declarations}));
+    json!({"schema":1, "declared_effects":declarations})
+}
+
+/// Each line supplies the entire virtual source tree for this revision.
+fn effect_snapshots(o: Opts) -> ExitCode {
+    use std::io::{BufRead, Write};
+    use vow_db::Setter;
+    if !o.path.join("main.vow").is_file() || o.path.join("vow.toml").exists() {
+        return usage("effect snapshots require a standalone directory containing main.vow");
+    }
+    let mut db = vow_db::Database::default();
+    let loaded = match vow_hir::load::load(&mut db, &o.path) {
+        Ok(loaded) if loaded.diagnostics.is_empty() => loaded,
+        _ => return usage("cannot load snapshot workspace"),
+    };
+    let files: BTreeMap<_, _> = loaded
+        .workspace
+        .modules(&db)
+        .iter()
+        .filter(|m| !loaded.workspace.packages(&db)[m.package as usize].is_std)
+        .map(|m| (m.file.path(&db).clone(), m.file))
+        .collect();
+    let mut stdout = std::io::stdout().lock();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else {
+            return usage("cannot read snapshot");
+        };
+        let Ok(sources) = serde_json::from_str::<BTreeMap<String, String>>(&line) else {
+            return usage("expected a JSON object mapping source paths to text");
+        };
+        if sources.keys().ne(files.keys()) {
+            return usage("source set changed; start a new session for this workspace");
+        }
+        for (name, text) in sources {
+            let file = files[&name];
+            if file.text(&db) != &text {
+                file.set_text(&mut db).to(text);
+            }
+        }
+        let errors = vow_types::check_program(&db)
+            .iter()
+            .any(|diag| diag.severity == vow_diag::Severity::Error);
+        let facts = if errors {
+            serde_json::Value::Null
+        } else {
+            declaration_effects(&db, &o.symbols)
+        };
+        let executed = db.take_executed().len();
+        let reply = json!({"facts":facts, "executed_queries":executed});
+        if writeln!(stdout, "{reply}")
+            .and_then(|()| stdout.flush())
+            .is_err()
+        {
+            return usage("cannot write snapshot result");
+        }
+    }
     ExitCode::SUCCESS
 }
 

@@ -92,6 +92,7 @@ struct Opts {
     max: usize,
     plan: bool,
     code: Option<String>,
+    snapshots: bool,
     symbols: Vec<String>,
     rename_to: Option<String>,
     path: PathBuf,
@@ -108,6 +109,7 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
         max: render::DEFAULT_MAX,
         plan: false,
         code: None,
+        snapshots: false,
         symbols: Vec::new(),
         rename_to: None,
         path: PathBuf::from("."),
@@ -132,6 +134,7 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
                         .clone(),
                 );
             }
+            "--snapshots" if cmd == "query effects" => o.snapshots = true,
             "--json" => o.json = true,
             "--max" if cmd == "check" => {
                 i += 1;
