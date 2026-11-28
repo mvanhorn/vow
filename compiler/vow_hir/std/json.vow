@@ -107,13 +107,13 @@ impl Reader {
         if self.pos < self.bytes.len() { self.bytes[self.pos].to_int() } else { -1 }
     }
     fn take(inout self, byte: Int) -> Bool {
-        if self.peek() != byte { return false }
+        if self.pos >= self.bytes.len() || self.bytes[self.pos].to_int() != byte { return false }
         self.pos += 1
         true
     }
     fn space(inout self) {
-        loop {
-            match self.peek() { 32 | 9 | 10 | 13 => { self.pos += 1 }, _ => break }
+        while self.pos < self.bytes.len() {
+            match self.bytes[self.pos] { 32 | 9 | 10 | 13 => { self.pos += 1 }, _ => break }
         }
     }
     fn error(self, message: Str) -> JsonError {
