@@ -199,6 +199,18 @@ pub(crate) fn trap_if<'ctx>(
     kind: u64,
     message: Option<&str>,
 ) -> Result<(), String> {
+    emit_trap_if(ctx, module, builder, condition, kind, message, None)
+}
+
+pub(crate) fn emit_trap_if<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    builder: &Builder<'ctx>,
+    condition: IntValue<'ctx>,
+    kind: u64,
+    message: Option<&str>,
+    operands: Option<(IntValue<'ctx>, IntValue<'ctx>)>,
+) -> Result<(), String> {
     let f = builder
         .get_insert_block()
         .and_then(|b| b.get_parent())
@@ -241,8 +253,8 @@ pub(crate) fn trap_if<'ctx>(
             trap,
             &[
                 ctx.i32_type().const_int(kind, false).into(),
-                zero,
-                zero,
+                operands.map_or(zero, |(a, _)| a.into()),
+                operands.map_or(zero, |(_, b)| b.into()),
                 zero,
                 text,
                 length,

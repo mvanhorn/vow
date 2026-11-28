@@ -12,6 +12,10 @@ pub(crate) fn lower<'ctx>(
     op: Intrinsic,
     arg: impl Fn(usize) -> Result<BasicValueEnum<'ctx>, String>,
     discard: bool,
+    scratch: impl Fn(
+        inkwell::types::BasicTypeEnum<'ctx>,
+        &'static str,
+    ) -> Result<inkwell::values::PointerValue<'ctx>, String>,
 ) -> Result<Option<BasicValueEnum<'ctx>>, String> {
     let parts = |i| {
         let BasicValueEnum::StructValue(s) = arg(i)? else {
@@ -56,8 +60,17 @@ pub(crate) fn lower<'ctx>(
             .basic()
             .unwrap()
         }
-        Intrinsic::SbPushStr => {
-            let (data, len) = parts(1)?;
+        Intrinsic::SbPushStr | Intrinsic::SbPushByte => {
+            let (data, len) = if op == Intrinsic::SbPushByte {
+                let byte = b
+                    .build_int_cast(arg(1)?.into_int_value(), ctx.i8_type(), "byte")
+                    .map_err(|e| e.to_string())?;
+                let slot = scratch(ctx.i8_type().into(), "one_byte")?;
+                b.build_store(slot, byte).map_err(|e| e.to_string())?;
+                (slot.into(), word.const_int(1, false).into())
+            } else {
+                parts(1)?
+            };
             let append = module.get_function("vow_bytes_push").unwrap_or_else(|| {
                 module.add_function(
                     "vow_bytes_push",
@@ -69,7 +82,7 @@ pub(crate) fn lower<'ctx>(
                 .map_err(|e| e.to_string())?;
             return Ok(None);
         }
-        Intrinsic::SbLen | Intrinsic::SbFinish => {
+        Intrinsic::SbLen | Intrinsic::ListLen | Intrinsic::SbFinish => {
             let cell = arg(0)?.into_pointer_value();
             let p = ctx.ptr_type(Default::default());
             // VowCell header, then vow_list.len, cap and data (platform ABI).
@@ -90,7 +103,7 @@ pub(crate) fn lower<'ctx>(
             let len = b
                 .build_load(word, len_addr, "length")
                 .map_err(|e| e.to_string())?;
-            if op == Intrinsic::SbLen {
+            if matches!(op, Intrinsic::SbLen | Intrinsic::ListLen) {
                 len
             } else {
                 let data_addr = b
@@ -138,6 +151,41 @@ pub(crate) fn lower<'ctx>(
             } else {
                 result.into()
             }
+        }
+        Intrinsic::FloatToStr | Intrinsic::FloatFixed => {
+            let x = arg(0)?.into_float_value();
+            let is32 = x.get_type() == ctx.f32_type();
+            let x = if is32 {
+                b.build_float_ext(x, ctx.f64_type(), "promoted")
+                    .map_err(|e| e.to_string())?
+            } else {
+                x
+            };
+            let p = ctx.ptr_type(Default::default());
+            let repr = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
+            let slot = scratch(repr.into(), "formatted")?;
+            let (name, param) = if op == Intrinsic::FloatToStr {
+                (
+                    "vow_float_to_str",
+                    ctx.i8_type().const_int(u64::from(is32), false),
+                )
+            } else {
+                ("vow_float_fixed", arg(1)?.into_int_value())
+            };
+            let format = module.get_function(name).unwrap_or_else(|| {
+                module.add_function(
+                    name,
+                    ctx.void_type().fn_type(
+                        &[ctx.f64_type().into(), param.get_type().into(), ptr],
+                        false,
+                    ),
+                    None,
+                )
+            });
+            b.build_call(format, &[x.into(), param.into(), slot.into()], "")
+                .map_err(|e| e.to_string())?;
+            b.build_load(repr, slot, "string")
+                .map_err(|e| e.to_string())?
         }
         Intrinsic::Panic => {
             let (data, len) = parts(0)?;
@@ -196,7 +244,12 @@ pub(crate) fn lower<'ctx>(
         }
         _ => return Err(format!("LLVM lowering is not implemented for {op:?}")),
     };
-    if discard && matches!(op, Intrinsic::SbNew | Intrinsic::SbFinish) {
+    if discard
+        && matches!(
+            op,
+            Intrinsic::SbNew | Intrinsic::SbFinish | Intrinsic::FloatToStr | Intrinsic::FloatFixed
+        )
+    {
         let cell = if op == Intrinsic::SbNew {
             value
         } else {

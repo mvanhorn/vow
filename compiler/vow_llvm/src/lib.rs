@@ -4,6 +4,7 @@ pub mod abi;
 mod arithmetic;
 mod entry;
 mod intrinsics;
+mod list;
 pub mod lower;
 mod rc;
 

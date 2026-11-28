@@ -478,3 +478,55 @@ fn main() uses io { print("before"); die("something broke") }"#,
         "{stderr}"
     );
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_lists_visit_owned_fields_when_copying_and_dropping() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"struct Entry { label: Str, n: Int }
+fn main() uses io {
+    let who = "Vow"
+    let old = [Entry { label: "hello, {who}", n: 4 }]
+    var xs = old
+    xs.push(Entry { label: "bye, {who}", n: 5 })
+    if xs.len() == 2 && old.len() == 1 {
+        print(old[0].label)
+        print(xs[1].label)
+    }
+}"#,
+    );
+    let result = Command::new(env!("CARGO_BIN_EXE_vow"))
+        .args(["run", "--backend", "llvm", src.to_str().unwrap()])
+        .env("VOW_LEAK_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"hello, Vow\nbye, Vow\n");
+}
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_list_index_checks_both_bounds() {
+    if !native() {
+        return;
+    }
+    for idx in [-1, 2] {
+        let src = file(&format!(
+            "fn main() {{ let xs = [5, 7]; let _ = xs[{idx}] }}"
+        ));
+        let result = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(101), "{stderr}");
+        assert!(
+            stderr.contains(&format!("index {idx} out of bounds for length 2")),
+            "{stderr}"
+        );
+    }
+}
