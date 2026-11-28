@@ -279,7 +279,19 @@ pub fn build(
         driver_cmd(&l, target, release, &obj_path, &pkg, &flags)
     } else {
         let sys = sysroot(&pkg, target)?;
-        let mut cmd = Command::new(lld()?);
+        let lld = lld()?;
+        let mut cmd = Command::new(&lld);
+        // Linux rust-lld loads the shared LLVM library shipped beside it.
+        if cfg!(target_os = "linux") {
+            if let Some(dir) = lld.parent() {
+                let mut path = std::ffi::OsString::from(dir);
+                if let Some(old) = std::env::var_os("LD_LIBRARY_PATH") {
+                    path.push(":");
+                    path.push(old);
+                }
+                cmd.env("LD_LIBRARY_PATH", path);
+            }
+        }
         for a in lld_args(target, &sys, release) {
             match a.as_str() {
                 "{obj}" => {

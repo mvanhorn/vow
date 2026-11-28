@@ -28,7 +28,8 @@ Every conformance test is currently listed in `conformance/expected-fail.toml`. 
 | `conformance/` | the conformance suite and `expected-fail.toml` |
 | `docs/plans/` | design plans |
 | `PARITY.md` | capabilities compared with Rust and Go |
-| `scorecard/` | the scorecard's frozen metric definitions |
+| `scorecard/` | the scorecard's frozen metric definitions, and development baselines in `scorecard/baseline/` |
+| `scripts/` | platform library and sysroot builds, and the cross-compile smoke check |
 | `SCORECARD.md` | the generated scorecard |
 
 ## Building and testing
@@ -43,7 +44,16 @@ target/debug/vow --version
 target/debug/vow-conformance
 ```
 
-CI runs the same steps on Linux, macOS and Windows.
+Native builds (`vow run`, `vow build`, the Cranelift conformance target) also need the runtime platform library, its link sysroot and the bundled linker. Build them once per target:
+
+```
+scripts/build-platform.sh [<target>]   # runtime/platform/target/<target>/release
+scripts/build-sysroot.sh [<target>]    # its sysroot/, and target/bin/rust-lld
+```
+
+The target defaults to the host's: `*-unknown-linux-musl` on Linux, `*-apple-darwin` on macOS, `*-pc-windows-gnullvm` on Windows. Building the platform library needs a C compiler for that target (musl-gcc on Linux, llvm-mingw on Windows, or `VOW_CARGO_BUILD=zigbuild` with cargo-zigbuild); the sysroot script needs zig 0.16.0 for macOS targets and `LLVM_MINGW_DIR` for Windows targets. After that, `vow build --target <triple>` works for any of the eight targets from any host.
+
+CI runs the same steps on Linux, macOS and Windows, and the Cross workflow builds all eight targets on each and runs them.
 
 ## Updating expected failures
 

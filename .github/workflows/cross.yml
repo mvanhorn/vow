@@ -123,7 +123,10 @@ jobs:
           exe=""
           if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
           host="$(rustc -vV | sed -n 's/^host: //p')"
-          cp "$(rustc --print sysroot)/lib/rustlib/$host/bin/rust-lld$exe" bin/
+          sys="$(rustc --print sysroot)"
+          cp "$sys/lib/rustlib/$host/bin/rust-lld$exe" bin/
+          # Linux rust-lld loads the toolchain's shared LLVM library.
+          for l in "$sys"/lib/libLLVM*.so*; do [ -f "$l" ] && cp "$l" bin/ || true; done
           cp "$GITHUB_WORKSPACE/target/release/vow$exe" "$prefix/bin/"
           ls "$prefix/lib/vow"
       - name: Build the smoke program for every target, with no C toolchain
@@ -192,6 +195,9 @@ jobs:
       - name: Verify every binary and run what this runner can
         run: |
           status=0
+          for h in ubuntu-24.04 macos-15 windows-2025; do
+            [ -d "smoke/smoke-from-$h" ] || { echo "no binaries built on $h"; status=1; }
+          done
           for d in smoke/*; do
             echo "== built on ${d#smoke/smoke-from-}"
             python scripts/cross/check.py "$d" ${{ matrix.run }} || status=1

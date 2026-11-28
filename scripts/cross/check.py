@@ -12,6 +12,7 @@ or under qemu-user with --qemu) and its output compared with smoke.out.
 Exits nonzero on any failure, or when a --run target has no binary.
 """
 
+import re
 import struct
 import subprocess
 import sys
@@ -29,10 +30,14 @@ TARGETS = [
     "x86_64-pc-windows-gnullvm",
     "aarch64-pc-windows-gnullvm",
 ]
-# DLLs every supported Windows ships: the UCRT forwarders and system DLLs.
-SYSTEM_DLLS = ("api-ms-win-", "kernel32", "ntdll", "advapi32", "shell32", "user32",
-               "ws2_32", "userenv", "bcrypt", "bcryptprimitives", "secur32", "crypt32",
-               "ncrypt", "ole32", "oleaut32", "synchronization", "ucrtbase")
+# DLLs every supported Windows ships, by exact name, and the API sets that
+# forward to the UCRT and the core system DLLs.
+SYSTEM_DLLS = {f"{n}.dll" for n in (
+    "kernel32", "ntdll", "advapi32", "shell32", "user32", "ws2_32", "userenv",
+    "bcrypt", "bcryptprimitives", "secur32", "crypt32", "ncrypt", "ole32",
+    "oleaut32", "dbghelp", "ucrtbase")}
+API_SET = re.compile(r"api-ms-win-(crt|core)-[a-z0-9-]+-l\d+-\d+-\d+\.dll")
+PROFILES = ("release", "debug")
 
 
 def elf(b, target):
@@ -117,7 +122,7 @@ def pe(b, target):
         n = at(name_rva)
         dlls.append(b[n:b.index(b"\0", n)].decode().lower())
         d += 20
-    odd = [x for x in dlls if not x.startswith(SYSTEM_DLLS)]
+    odd = [x for x in dlls if x not in SYSTEM_DLLS and not API_SET.fullmatch(x)]
     if odd:
         return f"imports DLLs Windows does not ship: {', '.join(odd)}"
     return None
@@ -180,9 +185,11 @@ def main():
     for t in run:
         if t not in ran:
             failed.append(f"{t}: no binary ran")
-    missing = [t for t in TARGETS if not any(p.name.startswith(f"smoke-{t}-") for p in bins)]
-    for t in missing:
-        failed.append(f"{t}: no binary was built")
+    names = {p.name.removesuffix(".exe") for p in bins}
+    for t in TARGETS:
+        for prof in PROFILES:
+            if f"smoke-{t}-{prof}" not in names:
+                failed.append(f"smoke-{t}-{prof}: not built")
     if failed:
         print("\nFAILED:\n  " + "\n  ".join(failed))
         sys.exit(1)

@@ -26,6 +26,8 @@ cache="${VOW_SYSROOT_CACHE:-$root/runtime/platform/target/sysroot-cache}"
 out="$pkg/sysroot"
 rm -rf "$out"
 mkdir -p "$out" "$cache"
+cache="$(cd "$cache" && pwd)"
+out="$(cd "$out" && pwd)"
 sysroot="$(rustc --print sysroot)"
 if command -v cygpath > /dev/null; then sysroot="$(cygpath -u "$sysroot")"; fi
 rustlib="$sysroot/lib/rustlib"
@@ -37,6 +39,11 @@ mkdir -p "$bin"
 exe=""
 case "$host" in *windows*) exe=".exe" ;; esac
 cp "$rustlib/$host/bin/rust-lld$exe" "$bin/rust-lld$exe"
+# On Linux rust-lld loads the toolchain's shared LLVM library; it ships
+# beside the linker, and vow points the loader at that directory.
+for l in "$sysroot"/lib/libLLVM*.so*; do
+  [ -f "$l" ] && cp "$l" "$bin/"
+done
 
 fetch() { # <url> <sha256> <file>
   local f="$cache/$3"
@@ -111,9 +118,20 @@ case "$target" in
     cp "$out/lib/$multi/libgcc_s.so.1" "$out/usr/lib/$multi/libgcc_s.so"
     ;;
   *-apple-darwin)
-    tbd="$(dirname "$(command -v zig)")/../lib/zig/libc/darwin/libSystem.tbd"
-    [ -f "$tbd" ] || tbd="$(zig env | sed -n 's/.*"lib_dir": "\(.*\)".*/\1/p')/libc/darwin/libSystem.tbd"
-    [ -f "$tbd" ] || { echo "zig 0.16.0 must be on PATH for the libSystem stub" >&2; exit 1; }
+    # zig's lib directory: next to the binary in a release archive, under
+    # lib/zig in a package manager's layout.
+    zbin="$(command -v zig || true)"
+    [ -n "$zbin" ] || { echo "zig 0.16.0 must be on PATH for the libSystem stub" >&2; exit 1; }
+    zdir="$(cd "$(dirname "$zbin")" && pwd -P)"
+    if [ -L "$zbin" ]; then
+      zdir="$(cd "$(dirname "$zbin")" && cd "$(dirname "$(readlink "$zbin")")" && pwd -P)"
+    fi
+    tbd=""
+    for c in "$zdir/lib/libc/darwin/libSystem.tbd" "$zdir/../lib/zig/libc/darwin/libSystem.tbd" \
+      "$zdir/lib/zig/libc/darwin/libSystem.tbd"; do
+      if [ -f "$c" ]; then tbd="$c"; break; fi
+    done
+    [ -n "$tbd" ] || { echo "no libc/darwin/libSystem.tbd in zig's lib directory under $zdir" >&2; exit 1; }
     mkdir -p "$out/usr/lib"
     # The stub lists arm64e; Vow emits plain arm64, which links against
     # the same libSystem.
