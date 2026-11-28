@@ -1,0 +1,11 @@
+// spec: 13.5, 2.6
+import task
+
+fn die(x: Int) -> Never uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    return select { // error: E0301 @12-9:6
+        send(tx, 1) => x,
+        default => x,
+    }
+}
+fn main() {}

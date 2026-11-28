@@ -1,0 +1,11 @@
+// spec: 13.5, 10.2
+import fs
+import task
+
+fn main() uses fs, task {
+    let (tx, _rx) = task.channel[Int](1)
+    select {
+        send(tx, 1) => fs.write("a", "b"), // error: E0306 @24-42
+        default => { fs.write("c", "d") }, // error: E0306 @22-40
+    }
+}

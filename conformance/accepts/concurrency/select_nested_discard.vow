@@ -1,0 +1,14 @@
+// spec: 13.5, 4.1
+// mode: check
+import task
+
+fn output() -> Str uses io { print("ok"); "ok" }
+fn main() uses task, io {
+    let (tx, _rx) = task.channel[Int](1)
+    match true {
+        _ => select {
+            send(tx, if true { 1 } else { 2 }) => output(),
+            default => { output() },
+        },
+    }
+}

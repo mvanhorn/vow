@@ -2353,7 +2353,13 @@ impl Infer<'_> {
                     return bt;
                 }
                 self.check(l, &bt);
+                let lhs_diverges = self.diverged;
+                let before = self.assigned_in_branch.len();
+                self.branch_depth += 1;
                 self.check(r, &bt);
+                self.branch_depth -= 1;
+                self.assigned_in_branch.truncate(before);
+                self.diverged = lhs_diverges;
                 bt
             }
             EQ2 | NEQ | LT | LTEQ | GT | GTEQ => {

@@ -42,7 +42,8 @@ impl Infer<'_> {
                 EXPR_STMT => {
                     let Some(e) = exprs(s).next() else { continue };
                     if i == last && discard {
-                        self.discard_tail = matches!(e.kind(), IF_EXPR | MATCH_EXPR | BLOCK);
+                        self.discard_tail =
+                            matches!(e.kind(), IF_EXPR | MATCH_EXPR | SELECT_EXPR | BLOCK);
                         let t = self.expr(&e, None);
                         self.discard_tail = false;
                         self.discarded(&e, &t);
@@ -50,6 +51,7 @@ impl Infer<'_> {
                     } else if i == last {
                         ty = self.expr(&e, want);
                     } else {
+                        self.discard_tail = e.kind() == SELECT_EXPR;
                         let t = self.expr(&e, None);
                         self.discarded(&e, &t);
                     }
@@ -1147,19 +1149,22 @@ impl Infer<'_> {
     }
 
     pub fn select_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let discard = std::mem::take(&mut self.discard_tail);
         let arms: Vec<SyntaxNode> = n.children_of(SELECT_ARM).collect();
         if arms.is_empty() {
             let d = Diagnostic::error("E0902", self.loc(n.trimmed_span()), "`select` needs at least one arm")
                 .label("no arms")
                 .note("a `select` with no arms would wait forever (13.5); add a `recv`, `send`, `after` or `default` arm");
             self.err(d);
-            return self.never_ty();
+            return Ty::Error;
         }
-        let mut result = want.cloned();
+        let mut result = want.filter(|t| !self.is_never(t)).cloned();
         let mut default_seen: Option<Span> = None;
-        let mut all_diverge = true;
+        let mut header_diverges = self.diverged;
+        let mut live_assignments: Option<Vec<String>> = None;
+        let mut bodies = Vec::with_capacity(arms.len());
         for arm in arms {
-            self.push_scope();
+            self.diverged = false;
             let kw = arm
                 .first_token()
                 .map(|t| t.text().to_string())
@@ -1245,7 +1250,7 @@ impl Infer<'_> {
             let expect = |cx: &mut Self, i: usize, what: &str| {
                 if let (Some(a), Some(t)) = (args.get(i), arg_tys.get(i)) {
                     let r = cx.literal_defaults(&cx.resolve(t));
-                    if !matches!(r, Ty::Error | Ty::Var(_)) {
+                    if !matches!(r, Ty::Error | Ty::Var(_)) && !cx.is_never(&r) {
                         let ts = cx.show(&r);
                         let d = Diagnostic::error("E0301", cx.loc(a.trimmed_span()), format!("`{kw}` takes {what}, found `{ts}`"))
                             .label(format!("this is `{ts}`"))
@@ -1290,29 +1295,44 @@ impl Infer<'_> {
                 }
                 _ => {}
             }
-            if kw == "recv" {
-                let item = match arg_tys.first().map(|t| self.resolve(t)) {
-                    Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),
-                    _ => Ty::Error,
-                };
-                if let Some(p) = arm.children().find(|c| crate::pats::is_pattern(c.kind())) {
-                    self.check_pattern(&p, &item);
-                    self.bind_pattern(&p, &item, false, true);
-                }
+            let received = (kw == "recv").then(|| match arg_tys.first().map(|t| self.resolve(t)) {
+                Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),
+                _ => Ty::Error,
+            });
+            header_diverges |= self.diverged;
+            bodies.push((arm, received));
+        }
+        if header_diverges {
+            result = None;
+        }
+        for (arm, received) in bodies {
+            self.push_scope();
+            if let (Some(item), Some(p)) = (
+                received,
+                arm.children().find(|c| crate::pats::is_pattern(c.kind())),
+            ) {
+                self.check_pattern(&p, &item);
+                self.bind_pattern(&p, &item, false, true);
             }
             let body = arm
                 .children()
                 .filter(|c| crate::infer::is_expr(c.kind()) && c.kind() != ARG_LIST)
                 .last();
+            self.diverged = false;
+            let before = self.assigned_in_branch.len();
+            self.branch_depth += 1;
             if let Some(b) = body {
-                if args.iter().any(|a| a == &b) {
-                    self.pop_scope();
-                    continue;
-                }
-                self.diverged = false;
                 let t = self.expr(&b, result.as_ref());
-                if !self.diverged && !self.is_never(&t) {
-                    all_diverge = false;
+                if !self.is_never(&t) {
+                    if discard {
+                        if b.kind() == BLOCK {
+                            if let Some(tail) = block_tail(&b) {
+                                self.discarded(&tail, &t);
+                            }
+                        } else {
+                            self.discarded(&b, &t);
+                        }
+                    }
                     if let Some(r) = &result {
                         self.coerce(&t, r, crate::call::tail_span(&b));
                     } else {
@@ -1320,12 +1340,24 @@ impl Infer<'_> {
                     }
                 }
             }
+            self.branch_depth -= 1;
+            let assigned: Vec<_> = self.assigned_in_branch.drain(before..).collect();
+            if !self.diverged {
+                if let Some(live) = &mut live_assignments {
+                    live.retain(|name| assigned.contains(name));
+                } else {
+                    live_assignments = Some(assigned);
+                }
+            }
             self.pop_scope();
         }
-        self.diverged = all_diverge;
-        if all_diverge {
+        self.diverged = header_diverges || live_assignments.is_none();
+        if self.diverged {
             self.never_ty()
         } else {
+            for name in live_assignments.unwrap_or_default() {
+                self.mark_init(&name);
+            }
             result.unwrap_or_else(Ty::unit)
         }
     }

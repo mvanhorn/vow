@@ -541,6 +541,10 @@ impl<'a> Infer<'a> {
         if self.is_never(&f) {
             return true;
         }
+        if self.is_never(&w) && !matches!(f, Ty::Error | Ty::Var(_)) {
+            self.mismatch(found, want, span);
+            return false;
+        }
         if let Ty::Any(i, binds) = &w {
             if !matches!(f, Ty::Any(..) | Ty::Var(_) | Ty::Error) {
                 let rf = self.resolve(&f);
