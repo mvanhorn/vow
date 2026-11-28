@@ -1,0 +1,29 @@
+// spec: 2.12, 3.6
+struct Batch {
+    values: [Int],
+    label: Str,
+}
+
+fn replace(inout batch: Batch) -> [Int] {
+    let old = batch.values
+    batch.values = [9]
+    old
+}
+
+fn make(inout calls: Int) -> Batch {
+    calls += 1
+    Batch { values: [calls], label: "temp" }
+}
+
+fn main() uses io {
+    var batch = Batch { values: [3, 4], label: "first" }
+    let old = replace(inout batch)
+    let copy = fn() => batch.values
+    batch.values.push(10)
+    print(old)
+    print(copy())
+    print(batch.values)
+    var calls = 0
+    print(make(inout calls).values)
+    print(calls)
+}

@@ -2200,9 +2200,15 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 .error(format!("cannot generate code for `{}`", n.text().trim()));
             return self.unit_const();
         };
-        let bv = self.expr(&base);
-        let btid = self.op_ty(&bv);
-        let bl = self.into_local(bv, btid);
+        // Reading a field borrows its base. Copying a local aggregate here
+        // would retain and release every managed sibling as well.
+        let bl = if let Some(local) = self.named_local(&base) {
+            local
+        } else {
+            let value = self.expr(&base);
+            let base_ty = self.op_ty(&value);
+            self.into_local(value, base_ty)
+        };
         let p = Place {
             local: bl,
             proj: vec![proj],
