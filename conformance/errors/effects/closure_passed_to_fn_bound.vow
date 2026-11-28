@@ -1,0 +1,18 @@
+// spec: 8.5
+// The closure's `io` is charged to the caller once, at the call.
+fn apply[F: fn(Int) -> Int](f: F) -> Int {
+    f(1)
+}
+
+fn shout(x: Int) -> Int uses io {
+    print(x)
+    x
+}
+
+fn quiet() -> Int {
+    apply(fn(x) => shout(x)) // error: E0404 @5-29
+}
+
+fn main() uses io {
+    print(quiet())
+}

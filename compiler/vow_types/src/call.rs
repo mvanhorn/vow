@@ -636,7 +636,10 @@ impl Infer<'_> {
                 };
                 let (t, _) = self.closure(&e, wf.clone());
                 if let (Ty::Fn(cf), Some(wf)) = (&t, &wf) {
-                    if charge_arg || (wf.star && !is_star) {
+                    if c.bound_star.contains(&i) {
+                        // A function-bounded parameter: the closure's effects
+                        // are charged where the body can run it (8.5).
+                    } else if charge_arg || (wf.star && !is_star) {
                         need = need.union(cf.effects);
                     } else {
                         let extra = cf.effects.minus(wf.effects);

@@ -1,0 +1,24 @@
+// spec: 8.5
+// mode: check
+// A closure passed for a function-bounded parameter may use effects the
+// caller declares: they are charged where the body runs it.
+fn apply[F: fn(Int) -> Int](f: F) -> Int {
+    f(1)
+}
+
+fn shout(x: Int) -> Int uses io {
+    print(x)
+    x
+}
+
+fn loud() -> Int uses io {
+    apply(fn(x) => shout(x))
+}
+
+fn quiet() -> Int {
+    apply(fn(x) => x + 1)
+}
+
+fn main() uses io {
+    print(loud() + quiet())
+}
