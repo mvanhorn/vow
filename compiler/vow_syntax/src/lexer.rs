@@ -259,7 +259,7 @@ impl<'a> Lexer<'a> {
         let rest = &self.text[self.pos..];
         let rest = &rest[..rest.find('\n').unwrap_or(rest.len())];
         let d = self
-            .error("E0110", span, "Vow has no block comments")
+            .error("E0110", span, "block comments do not exist in Vow")
             .label("block comment")
             .note("comments start with `//` and run to the end of the line");
         if rest.trim().is_empty() {
