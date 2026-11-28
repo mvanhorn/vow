@@ -2476,6 +2476,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
         self.binary_values(op, &at, av, bv, loc)
     }
 
+    /// Implements Eq for collection keys and derived fields, including signed zeros and NaNs.
+    pub fn trait_eq(&mut self, t: &Ty, a: Operand, b: Operand, loc: u32) -> Operand {
+        let ty = self.l.ty(t);
+        if matches!(self.l.p.types.get(ty), Type::Float { .. }) {
+            self.call_method_named(t, "eq", vec![Arg::Val(a), Arg::Val(b)], loc)
+        } else {
+            self.binary_values(EQ2, t, a, b, loc)
+        }
+    }
+
     /// Applies a binary operator to values of type `at`.
     pub fn binary_values(
         &mut self,

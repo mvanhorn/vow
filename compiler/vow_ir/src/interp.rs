@@ -1210,6 +1210,17 @@ impl<'p> Interp<'p> {
                 };
                 Ok(self.new_str(crate::fmt::integer(*x as i64, *unsigned, &mut [0; 20]).to_vec()))
             }
+            FloatBits => {
+                let V::Float(x) = a[0] else {
+                    return internal("FloatBits of a non-float");
+                };
+                let bits = if matches!(self.p.types.get(tys[0]), Type::Float { bits: 32 }) {
+                    i64::from((x as f32).to_bits() as i32)
+                } else {
+                    x.to_bits() as i64
+                };
+                Ok(V::Int(i128::from(bits)))
+            }
             FloatToStr => {
                 let x = match a[0] {
                     V::Float(x) => x,

@@ -478,7 +478,7 @@ impl FnCx<'_, '_> {
                         for (i, (fv, ft)) in fields.iter().enumerate() {
                             let x = self.read_field(a, Some(vi as u32), i as u32, *ft);
                             let y = self.read_field(b, Some(vi as u32), i as u32, *ft);
-                            let c = self.binary_values(vow_syntax::SyntaxKind::EQ2, fv, x, y, 0);
+                            let c = self.trait_eq(fv, x, y, 0);
                             let ok = self.new_block();
                             self.terminate(Terminator::If(c, ok, ff));
                             self.cur = ok;
@@ -492,7 +492,7 @@ impl FnCx<'_, '_> {
                     for (i, (fv, ft)) in fields.clone().iter().enumerate() {
                         let x = self.read_field(a, None, i as u32, *ft);
                         let y = self.read_field(b, None, i as u32, *ft);
-                        let c = self.binary_values(vow_syntax::SyntaxKind::EQ2, fv, x, y, 0);
+                        let c = self.trait_eq(fv, x, y, 0);
                         let ok = self.new_block();
                         self.terminate(Terminator::If(c, ok, ff));
                         self.cur = ok;

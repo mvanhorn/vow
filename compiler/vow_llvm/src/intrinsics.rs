@@ -410,6 +410,21 @@ pub(crate) fn lower<'ctx>(
             b.build_load(repr, slot, "string")
                 .map_err(|e| e.to_string())?
         }
+        Intrinsic::FloatBits => {
+            let x = arg(0)?.into_float_value();
+            let narrow = x.get_type() == ctx.f32_type();
+            let ty = if narrow { ctx.i32_type() } else { word };
+            let bits = b
+                .build_bit_cast(x, ty, "float_bits")
+                .map_err(|e| e.to_string())?;
+            if narrow {
+                b.build_int_s_extend(bits.into_int_value(), word, "signed_bits")
+                    .map_err(|e| e.to_string())?
+                    .into()
+            } else {
+                bits
+            }
+        }
         Intrinsic::FloatToStr | Intrinsic::FloatFixed => {
             let x = arg(0)?.into_float_value();
             let is32 = x.get_type() == ctx.f32_type();

@@ -39,6 +39,7 @@ pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> 
         "__list_truncate" => (ListTruncate, &[]),
         "__list_swap" => (ListSwap, &[]),
         "__int_to_str" => (IntToStr, &[]),
+        "__float_bits" => (FloatBits, &[]),
         "__float_to_str" => (FloatToStr, &[]),
         "__float_fixed" => (FloatFixed, &[]),
         "__str_to_float" => (StrToFloat, &[0]),
@@ -187,7 +188,7 @@ impl FnCx<'_, '_> {
                 }
                 Some(Operand::Const(Const::Bool(kind.is_some()), ty))
             }
-            "__eq" => bin(self, EQ2),
+            "__eq" => Some(self.trait_eq(&t, val(0)?, val(1)?, loc)),
             "__add" => bin(self, PLUS),
             "__mul" => bin(self, STAR),
             "__cmp" => {

@@ -35,4 +35,27 @@ fn main() uses io {
     print(large == 18014400656965632)
     print(Float32.PI == 3.1415927410125732421875)
     print(Float32.E == 2.71828174591064453125)
+    var wide: Map[Float, Int] = {}
+    wide[Float.NAN] = 1
+    wide[Float.NAN] = 2
+    wide[-0.0] = 3
+    wide[0.0] = 4
+    print(wide.len())
+    print(wide.get(Float.NAN))
+    print(wide.get(-0.0))
+    print(wide.get(0.0))
+    print(compare(-0.0, 0.0))
+    print(compare(-Float.NAN, -1.0 / 0.0))
+    print(compare(Float.NAN, 1.0 / 0.0))
+    var narrow: Map[Float32, Int] = {}
+    narrow[narrow_nan] = 1
+    narrow[narrow_nan] = 2
+    narrow[-0.0] = 3
+    narrow[0.0] = 4
+    print(narrow.len())
+    print(narrow.get(narrow_nan))
+    print(narrow.get(-0.0))
+    print(narrow.get(0.0))
+    print(-0.0 == 0.0)
+    print(match 0.0 { -0.0 => false, _ => true })
 }

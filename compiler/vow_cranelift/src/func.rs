@@ -1535,6 +1535,22 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 let unsigned = self.arg_val(&args[1]).v();
                 self.str_out("vow_int_to_str", vec![x, unsigned], t)
             }
+            FloatBits => {
+                let ft = self.arg_ty(&args[0]);
+                let x = self.arg_val(&args[0]).v();
+                let narrow = matches!(self.ty(ft), Type::Float { bits: 32 });
+                let ty = if narrow { types::I32 } else { types::I64 };
+                let bits =
+                    self.fx
+                        .b
+                        .ins()
+                        .bitcast(ty, cranelift_codegen::ir::MemFlagsData::new(), x);
+                Val::Scalar(if narrow {
+                    self.fx.b.ins().sextend(types::I64, bits)
+                } else {
+                    bits
+                })
+            }
             FloatToStr => {
                 let ft = self.arg_ty(&args[0]);
                 let x = self.arg_val(&args[0]).v();

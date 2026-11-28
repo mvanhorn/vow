@@ -2860,23 +2860,17 @@ impl Arbitrary for UInt64 {
 
 impl Eq for Float {
     fn eq(self, other: Float) -> Bool {
-        self == other
+        __float_bits(self) == __float_bits(other)
     }
 }
 impl Ord for Float {
     fn cmp(self, other: Float) -> Int {
-        if self < other {
-            -1
-        } else if self > other {
-            1
-        } else {
-            0
-        }
+        compare(__float_order(__float_bits(self)), __float_order(__float_bits(other)))
     }
 }
 impl Hash for Float {
     fn hash(self, inout h: Hasher) {
-        h.__mix_str(__float_to_str(self))
+        h.__mix(__float_bits(self))
     }
 }
 impl Show for Float {
@@ -2930,23 +2924,17 @@ impl Arbitrary for Float {
 
 impl Eq for Float32 {
     fn eq(self, other: Float32) -> Bool {
-        self == other
+        __float_bits(self) == __float_bits(other)
     }
 }
 impl Ord for Float32 {
     fn cmp(self, other: Float32) -> Int {
-        if self < other {
-            -1
-        } else if self > other {
-            1
-        } else {
-            0
-        }
+        compare(__float_order(__float_bits(self)), __float_order(__float_bits(other)))
     }
 }
 impl Hash for Float32 {
     fn hash(self, inout h: Hasher) {
-        h.__mix_str(__float_to_str(self))
+        h.__mix(__float_bits(self))
     }
 }
 impl Show for Float32 {
@@ -3536,6 +3524,13 @@ fn __list_remove[T](inout xs: [T], i: Int) -> T
 fn __list_truncate[T](inout xs: [T], n: Int)
 fn __list_swap[T](inout xs: [T], i: Int, j: Int)
 fn __list_sort_integer[T](inout xs: [T]) -> Bool
+fn __float_bits[F](x: F) -> Int
+
+// Flip the magnitude bits on negative encodings to compare in IEEE total order.
+fn __float_order(bits: Int) -> Int {
+    if bits < 0 { bits ^ Int.MAX } else { bits }
+}
+
 fn __float_to_str[F](x: F) -> Str
 fn __float_fixed(x: Float, digits: Int) -> Str
 fn __str_to_float(s: Str) -> Float

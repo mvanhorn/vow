@@ -360,7 +360,8 @@ impl FnCx<'_, '_> {
                 bt,
                 0,
             ),
-            Type::Int { .. } | Type::Float { .. } | Type::Bool | Type::Unit => {
+            Type::Float { .. } => self.trait_eq(vt, v, c, 0),
+            Type::Int { .. } | Type::Bool | Type::Unit => {
                 self.tmp(bt, Rvalue::BinOp(BinOp::Eq, v, c), 0)
             }
             _ => self.binary_values(EQ2, vt, v, c, 0),
