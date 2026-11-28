@@ -392,10 +392,10 @@ fn llvm_struct_copies_own_their_strings_and_preserve_inout_fields() {
         r#"
 struct Inner { x: Int, label: Str }
 struct Outer { tag: UInt8, payload: Inner }
-fn change(inout n: Int) { n += 2 }
+fn change(_unused: (), inout n: Int) { n += 2 }
 fn edited(p: Outer) -> Outer {
     var copy = p
-    change(inout copy.payload.x)
+    change((), inout copy.payload.x)
     copy.payload.label = "new"
     copy
 }
