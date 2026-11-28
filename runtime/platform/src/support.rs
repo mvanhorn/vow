@@ -446,6 +446,14 @@ pub extern "C" fn vow_float_math(op: u32, x: f64, y: f64) -> f64 {
     }
 }
 
+/// One line, including its terminator. Empty output signals EOF.
+#[no_mangle]
+pub unsafe extern "C" fn vow_read_stdin_line(out: *mut StrValue) {
+    let mut line = Vec::new();
+    let _ = std::io::BufRead::read_until(&mut std::io::stdin().lock(), b'\n', &mut line);
+    out.write(new_str(String::from_utf8_lossy(&line).as_bytes()));
+}
+
 /// All of standard input as a string.
 #[no_mangle]
 pub unsafe extern "C" fn vow_read_stdin_all(out: *mut StrValue) {

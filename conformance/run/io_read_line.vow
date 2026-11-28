@@ -1,0 +1,14 @@
+// spec: 15.21
+import io
+fn main() uses io {
+    assert_eq(io.read_line(), Some(""))
+    assert_eq(io.read_line(), Some("café"))
+    assert_eq(io.read_line(), Some("a\rb"))
+    assert_eq(io.read_line(), Some("�"))
+    let tail = io.read_bytes()
+    assert_eq(tail.len(), 2)
+    assert_eq(tail[0].to_int(), 0)
+    assert_eq(tail[1].to_int(), 255)
+    assert_eq(io.read_line(), None)
+    print("ok")
+}
