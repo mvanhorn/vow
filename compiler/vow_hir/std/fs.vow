@@ -101,7 +101,7 @@ fn text_error(code: Int, path: Str, message: Str) -> FsError {
         4 => FsError.NotADirectory(path),
         5 => FsError.IsADirectory(path),
         6 => FsError.DirectoryNotEmpty(path),
-        7 => FsError.InvalidPath(path),
+        7 => FsError.InvalidPath(message),
         8 => FsError.InvalidUtf8(path),
         _ => FsError.Other(path, message),
     }
@@ -134,7 +134,10 @@ pub fn create_dir(path: Str) -> Result[(), FsError] uses fs
 pub fn create_dir_all(path: Str) -> Result[(), FsError] uses fs
 pub fn remove(path: Str) -> Result[(), FsError] uses fs
 pub fn remove_dir_all(path: Str) -> Result[(), FsError] uses fs
-pub fn rename(from: Str, to: Str) -> Result[(), FsError] uses fs
+pub fn rename(from: Str, to: Str) -> Result[(), FsError] uses fs {
+    let (status, message) = __fs_text(3, from, to)
+    if status == 0 { Ok(()) } else { Err(text_error(status, from, message)) }
+}
 pub fn copy(from: Str, to: Str) -> Result[(), FsError] uses fs
 pub fn open(path: Str, mode: OpenMode) -> Result[File, FsError] uses fs
 // The system's directory for temporary files.

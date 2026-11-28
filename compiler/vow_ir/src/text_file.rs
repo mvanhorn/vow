@@ -1,12 +1,13 @@
 //! Shared implementation of the filesystem text intrinsic. The first tuple
 //! element selects an FsError in std/fs.vow. On success the second contains
-//! file content; Other errors carry their original OS message.
+//! file content. InvalidPath carries the offending operand, and Other
+//! carries its original OS message.
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 
 pub fn execute(op: i64, path: &str, text: &[u8]) -> (i64, String) {
     if path.is_empty() || path.contains('\0') {
-        return (7, String::new());
+        return (7, path.to_owned());
     }
     let result = match op {
         0 => fs::read_to_string(path),
@@ -17,7 +18,14 @@ pub fn execute(op: i64, path: &str, text: &[u8]) -> (i64, String) {
             .open(path)
             .and_then(|mut file| file.write_all(text))
             .map(|()| String::new()),
-        _ => unreachable!("unknown text file operation"),
+        3 => {
+            let destination = std::str::from_utf8(text).expect("Vow Str is UTF-8");
+            if destination.is_empty() || destination.contains('\0') {
+                return (7, destination.to_owned());
+            }
+            fs::rename(path, destination).map(|()| String::new())
+        }
+        _ => unreachable!("unknown filesystem operation"),
     };
     match result {
         Ok(value) => (0, value),
@@ -34,7 +42,14 @@ pub fn execute(op: i64, path: &str, text: &[u8]) -> (i64, String) {
                 InvalidData if op == 0 => 8,
                 _ => return (9, error.to_string()),
             };
-            (code, String::new())
+            (
+                code,
+                if code == 7 {
+                    path.to_owned()
+                } else {
+                    String::new()
+                },
+            )
         }
     }
 }

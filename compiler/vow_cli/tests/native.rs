@@ -116,6 +116,16 @@ fn main() uses fs, io {
     fs.write("saved", "東").unwrap()
     fs.append("saved", "京").unwrap()
     print(fs.read("saved").unwrap())
+    fs.write("staged", "new contents").unwrap()
+    fs.rename("staged", "saved").unwrap()
+    match fs.rename("staged", "saved") {
+        Err(fs.FsError.NotFound(path)) => print(path),
+        _ => panic("expected missing source"),
+    }
+    match fs.rename("saved", "") {
+        Err(fs.FsError.InvalidPath(path)) => print(path == ""),
+        _ => panic("expected invalid destination"),
+    }
     match fs.read("invalid") {
         Err(fs.FsError.InvalidUtf8(path)) => print(path),
         _ => panic("expected invalid UTF-8"),
@@ -141,12 +151,10 @@ fn main() uses fs, io {
         );
         assert_eq!(
             String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
-            "created\n東京\ninvalid\nmissing/child\n"
+            "created\n東京\nstaged\ntrue\ninvalid\nmissing/child\n"
         );
-        assert_eq!(
-            std::fs::read(work.join("saved")).unwrap(),
-            "東京".as_bytes()
-        );
+        assert_eq!(std::fs::read(work.join("saved")).unwrap(), b"new contents");
+        assert!(!work.join("staged").exists());
         std::fs::remove_dir_all(work).unwrap();
     }
 }
