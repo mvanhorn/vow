@@ -32,7 +32,7 @@ use crate::error::{status, VowStatus, VOW_E_INVALID_INPUT, VOW_OK};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Body of a coroutine. Receives the user argument, the coroutine itself (for
 /// `vow_coro_suspend`) and the input of the first resume; its return value is
@@ -45,9 +45,12 @@ pub const VOW_CORO_DEFAULT_STACK: usize = 256 * 1024;
 /// are `VOW_E_INVALID_INPUT` rather than overflowing the page rounding.
 pub const VOW_CORO_MAX_STACK: usize = 1 << 30;
 
+const SUSPENDED: u8 = 0;
+const RUNNING: u8 = 1;
+const FINISHED: u8 = 2;
+
 pub struct VowCoro {
-    /// Set while the coroutine runs (between resume and suspend or return).
-    active: AtomicBool,
+    state: AtomicU8,
     imp: imp::Coro,
 }
 
@@ -73,7 +76,7 @@ pub unsafe extern "C" fn vow_coro_new(
         n => n,
     };
     let c = Box::into_raw(Box::new(VowCoro {
-        active: AtomicBool::new(false),
+        state: AtomicU8::new(SUSPENDED),
         imp: imp::Coro::empty(),
     }));
     if let Err(code) = imp::init(c, size, entry, arg) {
@@ -97,19 +100,25 @@ pub unsafe extern "C" fn vow_coro_resume(
     let Some(co) = c.as_ref() else {
         return status(VOW_E_INVALID_INPUT);
     };
-    // Claim the coroutine first: an active one is never inspected, since its
-    // state is borrowed by the resume that is running it.
-    if co.active.swap(true, Ordering::Acquire) {
-        return status(VOW_E_INVALID_INPUT);
-    }
-    if co.imp.is_done() {
-        co.active.store(false, Ordering::Release);
+    // Only the thread that claims a suspended coroutine may access its backend.
+    if co
+        .state
+        .compare_exchange(SUSPENDED, RUNNING, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
         return status(VOW_E_INVALID_INPUT);
     }
     let prev = CURRENT.with(|cur| cur.replace(c));
     let r = imp::resume(c, input, prev);
     CURRENT.with(|cur| cur.set(prev));
-    co.active.store(false, Ordering::Release);
+    co.state.store(
+        if matches!(r, Ok((_, true))) {
+            FINISHED
+        } else {
+            SUSPENDED
+        },
+        Ordering::Release,
+    );
     match r {
         Ok((v, finished)) => {
             put(value, v);
@@ -138,8 +147,7 @@ pub extern "C" fn vow_coro_current() -> *mut VowCoro {
 pub unsafe extern "C" fn vow_coro_is_done(c: *mut VowCoro) -> u8 {
     match c.as_ref() {
         None => 1,
-        Some(co) if co.active.load(Ordering::Acquire) => 0,
-        Some(co) => co.imp.is_done() as u8,
+        Some(co) => (co.state.load(Ordering::Acquire) == FINISHED) as u8,
     }
 }
 
@@ -179,12 +187,6 @@ mod imp {
                 inner: UnsafeCell::new(None),
                 yielder: Cell::new(ptr::null()),
             }
-        }
-
-        pub fn is_done(&self) -> bool {
-            // SAFETY: callers check that the coroutine is not active, and
-            // `resume` holds the mutable borrow only while it is active.
-            unsafe { (*self.inner.get()).as_ref().is_none_or(|i| i.done()) }
         }
 
         pub unsafe fn release(self) {
@@ -280,10 +282,6 @@ mod imp {
                 output: Cell::new(0),
                 done: Cell::new(false),
             }
-        }
-
-        pub fn is_done(&self) -> bool {
-            self.done.get()
         }
 
         pub unsafe fn release(self) {

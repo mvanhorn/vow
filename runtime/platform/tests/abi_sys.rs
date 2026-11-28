@@ -396,6 +396,49 @@ fn coroutines_suspend_resume_and_return() {
 }
 
 #[test]
+fn completion_can_be_observed_while_another_worker_resumes() {
+    struct Handle(*mut VowCoro);
+    // The observer only reads the published completion state. The handle
+    // stays alive until the observer joins and only this thread resumes it.
+    unsafe impl Send for Handle {}
+    unsafe {
+        let mut c = std::ptr::null_mut();
+        let rounds = 2048;
+        assert_eq!(
+            vow_coro_new(0, Some(counter_body), rounds as *mut c_void, &mut c),
+            OK
+        );
+        let observer = Handle(c);
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let barrier = &ready;
+            let observed = scope.spawn(move || {
+                let handle = observer;
+                assert_eq!(vow_coro_is_done(handle.0), 0);
+                barrier.wait();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while vow_coro_is_done(handle.0) == 0 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "completion was never published"
+                    );
+                    std::thread::yield_now();
+                }
+                assert_eq!(vow_coro_is_done(handle.0), 1);
+            });
+            ready.wait();
+            for i in 0..=rounds {
+                let mut done = 0;
+                assert_eq!(vow_coro_resume(c, 0, std::ptr::null_mut(), &mut done), OK);
+                assert_eq!(done, u8::from(i == rounds));
+            }
+            observed.join().unwrap();
+        });
+        vow_coro_free(c);
+    }
+}
+
+#[test]
 fn coroutines_migrate_between_threads_and_free_while_suspended() {
     struct P(*mut VowCoro);
     unsafe impl Send for P {}
