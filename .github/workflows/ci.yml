@@ -215,9 +215,11 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP vowdebug.exe
           target/debug/vow.exe build --debugger bench/programs/fib/main.vow -o $exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $output = & $cdb -lines -y $env:RUNNER_TEMP -c 'bu vowdebug!fib; g; k; q' $exe 2>&1 | Out-String
+          $commands = Join-Path $env:RUNNER_TEMP vowdebug.cdb
+          @('bm vowdebug*!fib ".echo VOW_FIB_HIT; k; q"', 'g', 'q') | Set-Content -Encoding ascii $commands
+          $output = & $cdb -lines -y $env:RUNNER_TEMP -cf $commands $exe 2>&1 | Out-String
           Write-Host $output
-          if ($output -notmatch 'Breakpoint 0 hit' -or $output -notmatch 'main\.vow @ 2') { throw 'Vow source breakpoint did not hit' }
+          if ($output -notmatch '(?m)^VOW_FIB_HIT\s*$' -or $output -notmatch 'main\.vow @ 2') { throw 'Vow source breakpoint did not hit' }
       - name: Verify macOS release symbols after temporary objects are removed
         if: runner.os == 'macOS'
         run: |
