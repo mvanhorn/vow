@@ -2054,6 +2054,21 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let sig = fn_sig(self.l.db, item).sig.clone();
         let name = info(self.l.db, item).map(|i| i.name).unwrap_or_default();
         let std = vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db));
+        // These prelude methods operate modulo the receiver's bit width.
+        // Keeping that width also avoids checked conversions through signed Int.
+        if std && sig.self_param.is_some() && matches!(self.l.p.types.get(ty), Type::Int { .. }) {
+            let op = match name.as_str() {
+                "wrapping_add" => Some(BinOp::WAdd),
+                "wrapping_sub" => Some(BinOp::WSub),
+                "wrapping_mul" => Some(BinOp::WMul),
+                _ => None,
+            };
+            if let (Some(op), [Arg::Val(a), Arg::Val(b)]) = (op, avs.as_slice()) {
+                if self.op_ty(a) == ty && self.op_ty(b) == ty {
+                    return self.tmp(ty, Rvalue::BinOp(op, a.clone(), b.clone()), loc);
+                }
+            }
+        }
         // Intrinsics: bodyless standard library functions named `__...`.
         if std && !sig.has_body && name.starts_with("__") {
             let gargs: Vec<Ty> = generic_args.iter().map(|t| self.concrete(t)).collect();
