@@ -3919,6 +3919,8 @@ fn __map_empty[K, V]() -> __Map[K, V] {
     __Map { keys: [], vals: [], index: [] }
 }
 
+// A hit returns its entry index. A miss encodes the vacant index slot as
+// -1 - slot; an empty table is reindexed on its first insertion.
 fn __map_find[K, V](m: __Map[K, V], key: K) -> Int {
     let cap = __list_len(m.index)
     if cap == 0 {
@@ -3928,7 +3930,7 @@ fn __map_find[K, V](m: __Map[K, V], key: K) -> Int {
     while true {
         let e = __list_get(m.index, slot)
         if e == 0 {
-            return -1
+            return -1 - slot
         }
         if __eq(__list_get(m.keys, e - 1), key) {
             return e - 1
@@ -3968,6 +3970,10 @@ fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
         __list_set(inout m.vals, i, value)
         return
     }
+    __map_append_at(inout m, key, value, -1 - i)
+}
+
+fn __map_append_at[K, V](inout m: __Map[K, V], key: K, value: V, slot: Int) {
     __list_push(inout m.keys, key)
     __list_push(inout m.vals, value)
     let n = __list_len(m.keys)
@@ -3976,10 +3982,6 @@ fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
         __map_reindex(inout m)
         return
     }
-    var slot = __hash(key) & (cap - 1)
-    while __list_get(m.index, slot) != 0 {
-        slot = (slot + 1) & (cap - 1)
-    }
     __list_set(inout m.index, slot, n)
 }
 
@@ -3987,7 +3989,7 @@ fn __map_update[K, V](inout m: __Map[K, V], key: K, default: V, f: fn(V) -> V us
     let i = __map_find(m, key)
     if i < 0 {
         let value = f(default)
-        __map_insert(inout m, key, value)
+        __map_append_at(inout m, key, value, -1 - i)
     } else {
         let value = f(__list_get(m.vals, i))
         __list_set(inout m.vals, i, value)

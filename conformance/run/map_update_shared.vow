@@ -20,4 +20,17 @@ fn main() uses io {
     print(snapshot.contains(128))
     print(m.keys().first())
     print(m.keys().last())
+
+    // Identical low hash bits force a probe chain across table growth.
+    var colliding: Map[Int, Int] = {}
+    for i in 0..32 {
+        colliding.update(i * 1024, i, fn(n) => n + 1)
+    }
+    let old = colliding
+    let _ = colliding.remove(1024)
+    colliding[32 * 1024] = 99
+    var sum = 0
+    for i in 0..33 { sum += colliding.get_or(i * 1024, 0) }
+    print(sum)
+    print(old[1024])
 }
