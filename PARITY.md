@@ -40,7 +40,7 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | --- | --- | --- | --- | --- |
 | Sum types with exhaustive matching | enums | no | 2.13, 5.9 | [Enum payloads and matching](conformance/run/structs_and_enums.vow), [missing variant diagnostic](conformance/errors/patterns/non_exhaustive.vow) |
 | Errors as values with propagation | `Result`, `?` | `error`, `if err` | 10.1, 10.3 | [Result propagation and error conversion](conformance/run/try_operator.vow) |
-| No null | `Option` | nil | 2.10 | |
+| No null | `Option` | nil | 2.10 | [Rejected null literal](conformance/errors/types/no_null.vow), [Optional values](conformance/run/option_and_result.vow) |
 | Checked integer overflow | debug only | wraps | 4.4 | [Overflow panic and location](conformance/run/overflow_panic.vow), [checked and saturating arithmetic](conformance/run/integer_types.vow) |
 | Fixed-width integer types | yes | yes | 2.2 | [Integer conversions](conformance/run/integer_types.vow), [signed and unsigned width-dependent shifts](conformance/run/int_shift_width.vow) |
 | Closures | yes | yes | 6.6 | [Returned closures, captures and composition](conformance/run/functions_and_closures.vow) |
@@ -82,7 +82,7 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 
 | Capability | Rust | Go | Spec | Evidence |
 | --- | --- | --- | --- | --- |
-| Lists, maps, sets | yes | yes | 15.2 | |
+| Lists, maps, sets | yes | yes | 15.2 | [List operations](conformance/run/std_list_methods.vow), [Map and set operations](conformance/run/maps_and_sets.vow) |
 | Deque, heap, sorted map and set | yes | partial | 15.3 | [Deque operations and min/max heaps](conformance/run/std_collections.vow), [ordered map and set operations, ranges, and iteration](conformance/run/sorted_collections.vow) |
 | Unicode strings, graphemes, normalization | crates | partial | 15.4 | |
 | Number and text formatting | `format!` | `fmt` | 15.5 | |
