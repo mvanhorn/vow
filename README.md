@@ -51,7 +51,7 @@ scripts/build-platform.sh [<target>]   # runtime/platform/target/<target>/releas
 scripts/build-sysroot.sh [<target>]    # its sysroot/, and target/bin/rust-lld
 ```
 
-The target defaults to the host's: `*-unknown-linux-musl` on Linux, `*-apple-darwin` on macOS, `*-pc-windows-gnullvm` on Windows. Building the platform library needs a C compiler for that target (musl-gcc on Linux, llvm-mingw on Windows, or `VOW_CARGO_BUILD=zigbuild` with cargo-zigbuild); the sysroot script needs zig 0.16.0 for macOS targets and `LLVM_MINGW_DIR` for Windows targets. After that, `vow build --target <triple>` works for any of the eight targets from any host.
+The target defaults to the host's: `*-unknown-linux-musl` on Linux, `*-apple-darwin` on macOS, `*-pc-windows-gnullvm` on Windows. Building the platform library needs a C compiler for that target (musl-gcc on Linux, llvm-mingw on Windows, or `VOW_CARGO_BUILD=zigbuild` with cargo-zigbuild). The sysroot script needs zig 0.16.0 for macOS and Linux musl targets. For musl, install the matching unwind library sources with `rustup component add rust-src`. Windows targets need `LLVM_MINGW_DIR`. After that, `vow build --target <triple>` works for any of the eight targets from any host.
 
 CI runs the same steps on Linux, macOS and Windows, and the Cross workflow builds all eight targets on each and runs them.
 

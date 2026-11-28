@@ -80,6 +80,9 @@ jobs:
         run: |
           if [ "${{ matrix.tool }}" = zig ]; then export VOW_CARGO_BUILD=zigbuild; fi
           scripts/build-platform.sh "$TARGET"
+      - name: Install matching Linux unwind sources
+        if: endsWith(matrix.target, '-linux-musl')
+        run: rustup component add rust-src
       - name: Sysroot
         run: scripts/build-sysroot.sh "$TARGET"
       - name: Package
