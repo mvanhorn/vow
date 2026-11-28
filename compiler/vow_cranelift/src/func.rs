@@ -772,7 +772,6 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
     fn binop(&mut self, op: BinOp, t: TyId, x: Val, y: Val) -> Val {
         use BinOp::*;
         let ty = self.ty(t).clone();
-        let b = |_: &mut Self, v: Value| Val::Scalar(v);
         match ty {
             Type::Unit | Type::Never => {
                 let r = matches!(op, Eq | Le | Ge);
@@ -795,7 +794,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                     Ge => i.fcmp(FloatCC::GreaterThanOrEqual, x, y),
                     _ => i.fadd(x, y),
                 };
-                b(self, r)
+                Val::Scalar(r)
             }
             Type::Bool => {
                 let (x, y) = (x.v(), y.v());
@@ -812,7 +811,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                     Ge => i.icmp(IntCC::UnsignedGreaterThanOrEqual, x, y),
                     _ => i.band(x, y),
                 };
-                b(self, r)
+                Val::Scalar(r)
             }
             _ => {
                 let (bits, signed) = self.int_info(t);
@@ -1244,11 +1243,16 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 let e = self.arg_i64(&args[2]);
                 self.check_slice(s, e, n);
                 // Character boundaries: a byte at s or e (when inside the
-                // string) must not be a continuation byte.
+                // string) must not be a continuation byte. When the index is
+                // not inside, load from a static zero byte instead: the data
+                // pointer of an empty runtime string may be null, and with a
+                // real pointer p + n is one past the end.
+                let zd = self.be.zero_byte();
+                let zero = self.fx.data_addr(self.be, zd);
                 for k in [s, e] {
                     let inside = self.fx.b.ins().icmp(IntCC::UnsignedLessThan, k, n);
-                    let safe = self.fx.b.ins().select(inside, k, s);
-                    let at = self.fx.b.ins().iadd(p, safe);
+                    let pk = self.fx.b.ins().iadd(p, k);
+                    let at = self.fx.b.ins().select(inside, pk, zero);
                     let byte = self.fx.load(types::I8, at, 0);
                     let hi = self.fx.b.ins().band_imm_u(byte, 0xC0);
                     let cont = self.fx.b.ins().icmp_imm_s(IntCC::Equal, hi, 0x80);
@@ -1729,7 +1733,6 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
 
     /// Panics with "value out of range for T" unless the integer fits.
     fn check_int_range(&mut self, v: Value, fb: u8, fs: bool, tb: u8, ts: bool, to: TyId) {
-        let vt = self.fx.b.func.dfg.value_type(v);
         let mut bad: Option<Value> = None;
         let mut or = |s: &mut Self, c: Value| {
             bad = Some(match bad {
@@ -1777,7 +1780,6 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 or(self, b);
             }
         }
-        let _ = vt;
         if let Some(bad) = bad {
             let z = self.fx.zero64();
             let msg = self.name_msg(to);

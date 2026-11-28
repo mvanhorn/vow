@@ -186,6 +186,9 @@ extern "C" fn drop_visit(c: *mut VowCell) {
     unsafe { vow_rt_drop(c) }
 }
 
+/// The address of element `i`. Lists of zero-sized elements have no
+/// buffer (`data` stays null), so callers skip it for them and only
+/// update the length; such elements never carry an `elem_visit`.
 unsafe fn elem(p: &ListPayload, i: u64) -> *mut u8 {
     p.data.add((i * p.elem_size as u64) as usize)
 }
@@ -198,7 +201,9 @@ pub unsafe extern "C" fn vow_list_push(cell: *mut *mut VowCell, src: *const u8) 
     let len = (*payload(c)).len;
     grow(c, len + 1);
     let p = &mut *payload(c);
-    std::ptr::copy_nonoverlapping(src, elem(p, p.len), p.elem_size as usize);
+    if p.elem_size > 0 {
+        std::ptr::copy_nonoverlapping(src, elem(p, p.len), p.elem_size as usize);
+    }
     p.len += 1;
 }
 
@@ -208,7 +213,9 @@ pub unsafe extern "C" fn vow_list_pop(cell: *mut *mut VowCell, dst: *mut u8) {
     vow_list_unique(cell);
     let p = &mut *payload(*cell);
     p.len -= 1;
-    std::ptr::copy_nonoverlapping(elem(p, p.len), dst, p.elem_size as usize);
+    if p.elem_size > 0 {
+        std::ptr::copy_nonoverlapping(elem(p, p.len), dst, p.elem_size as usize);
+    }
 }
 
 /// Replaces element `i` (in bounds) with the one at `src`, releasing the old.
@@ -216,6 +223,9 @@ pub unsafe extern "C" fn vow_list_pop(cell: *mut *mut VowCell, dst: *mut u8) {
 pub unsafe extern "C" fn vow_list_set(cell: *mut *mut VowCell, i: u64, src: *const u8) {
     vow_list_unique(cell);
     let p = &mut *payload(*cell);
+    if p.elem_size == 0 {
+        return;
+    }
     let e = elem(p, i);
     if let Some(f) = p.elem_visit {
         f(e.cast(), drop_visit);
@@ -232,9 +242,11 @@ pub unsafe extern "C" fn vow_list_insert(cell: *mut *mut VowCell, i: u64, src: *
     grow(c, len + 1);
     let p = &mut *payload(c);
     let es = p.elem_size as usize;
-    let at = elem(p, i);
-    std::ptr::copy(at, at.add(es), (p.len - i) as usize * es);
-    std::ptr::copy_nonoverlapping(src, at, es);
+    if es > 0 {
+        let at = elem(p, i);
+        std::ptr::copy(at, at.add(es), (p.len - i) as usize * es);
+        std::ptr::copy_nonoverlapping(src, at, es);
+    }
     p.len += 1;
 }
 
@@ -244,9 +256,11 @@ pub unsafe extern "C" fn vow_list_remove(cell: *mut *mut VowCell, i: u64, dst: *
     vow_list_unique(cell);
     let p = &mut *payload(*cell);
     let es = p.elem_size as usize;
-    let at = elem(p, i);
-    std::ptr::copy_nonoverlapping(at, dst, es);
-    std::ptr::copy(at.add(es), at, (p.len - i - 1) as usize * es);
+    if es > 0 {
+        let at = elem(p, i);
+        std::ptr::copy_nonoverlapping(at, dst, es);
+        std::ptr::copy(at.add(es), at, (p.len - i - 1) as usize * es);
+    }
     p.len -= 1;
 }
 
@@ -272,7 +286,7 @@ pub unsafe extern "C" fn vow_list_truncate(cell: *mut *mut VowCell, n: i64) {
 pub unsafe extern "C" fn vow_list_swap(cell: *mut *mut VowCell, i: u64, j: u64) {
     vow_list_unique(cell);
     let p = &mut *payload(*cell);
-    if i != j {
+    if i != j && p.elem_size > 0 {
         std::ptr::swap_nonoverlapping(elem(p, i), elem(p, j), p.elem_size as usize);
     }
 }

@@ -111,7 +111,7 @@ pub fn build(
     }
     let pkg = platform_dir(target)?;
     let tmp = scratch_dir()?;
-    let obj_path = tmp.join("main.o");
+    let obj_path = tmp.path().join("main.o");
     std::fs::write(&obj_path, obj).map_err(|e| format!("writing {}: {e}", obj_path.display()))?;
     let flags = std::fs::read_to_string(pkg.join("native-static-libs.txt")).unwrap_or_default();
     let (cc, pre) = linker(target);
@@ -123,9 +123,9 @@ pub fn build(
         .args(flags.split_whitespace())
         .arg("-o")
         .arg(out);
-    let r = cmd.output();
-    let _ = std::fs::remove_dir_all(&tmp);
-    let r = r.map_err(|e| format!("running the linker `{cc}`: {e}"))?;
+    let r = cmd
+        .output()
+        .map_err(|e| format!("running the linker `{cc}`: {e}"))?;
     if !r.status.success() {
         return Err(format!(
             "linking failed ({cc}):\n{}{}",
@@ -136,8 +136,23 @@ pub fn build(
     Ok(())
 }
 
+/// A directory for intermediate files, removed when dropped.
+pub struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A new empty directory for intermediate files.
-pub fn scratch_dir() -> Result<PathBuf, String> {
+pub fn scratch_dir() -> Result<ScratchDir, String> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(0);
     let d = std::env::temp_dir().join(format!(
@@ -146,7 +161,7 @@ pub fn scratch_dir() -> Result<PathBuf, String> {
         N.fetch_add(1, Ordering::Relaxed)
     ));
     std::fs::create_dir_all(&d).map_err(|e| format!("creating {}: {e}", d.display()))?;
-    Ok(d)
+    Ok(ScratchDir(d))
 }
 
 /// The path of the executable for a program built to a scratch directory.

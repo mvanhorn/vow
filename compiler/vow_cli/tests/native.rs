@@ -58,8 +58,15 @@ fn both(src: &str) -> (Output, Output) {
     )
 }
 
+/// Both backends print and exit the same. A program the checker rejects
+/// would pass this vacuously, so a compile error fails it instead.
 fn assert_same(src: &str) {
     let (n, i) = both(src);
+    let err = String::from_utf8_lossy(&i.stderr);
+    assert!(
+        !err.starts_with("error"),
+        "the program does not compile: {err}"
+    );
     assert_eq!(
         String::from_utf8_lossy(&n.stdout),
         String::from_utf8_lossy(&i.stdout)
@@ -80,7 +87,19 @@ fn panic_traces_match_the_interpreter() {
         "fn inner(xs: [Int]) -> Int {\n    xs[5]\n}\n\nfn outer() -> Int {\n    inner([1, 2, 3])\n}\n\nfn main() uses io {\n    print(outer())\n}\n",
     );
     assert_same("fn main() uses io {\n    print(\"before\")\n    let x: Int = 9223372036854775807\n    print(x + 1)\n}\n");
-    assert_same("fn main() uses io {\n    let s = \"héllo\"\n    print(s.slice(0, 2))\n}\n");
+    assert_same("fn main() uses io {\n    let s = \"héllo\"\n    print(s[0..2])\n}\n");
+}
+
+#[test]
+fn empty_runtime_strings_slice() {
+    if !native() {
+        return;
+    }
+    // Strings built at run time may have no buffer at all when empty;
+    // slicing them (as starts_with and split do) must not read through it.
+    assert_same(
+        "fn main() uses io {\n    let s = \"\".to_upper()\n    print(s.starts_with(\"\"))\n    print(s[0..0])\n    print(\"\".to_lower().split(\",\"))\n    print(\"ab\".to_upper().ends_with(\"\"))\n}\n",
+    );
 }
 
 #[test]

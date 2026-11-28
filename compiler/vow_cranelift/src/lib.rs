@@ -111,8 +111,8 @@ pub fn compile(p: &Program, o: &Options) -> Result<Vec<u8>, String> {
     be.declare_funcs()?;
     let mut ctx = be.module.make_context();
     let mut fbc = FunctionBuilderContext::new();
-    for i in 0..p.funcs.len() {
-        if p.funcs[i].blocks.is_empty() {
+    for (i, f) in p.funcs.iter().enumerate() {
+        if f.blocks.is_empty() {
             continue;
         }
         be.define_ir_func(FuncId(i as u32), &mut ctx, &mut fbc)?;
@@ -146,6 +146,7 @@ pub(crate) struct Backend<'p> {
     pending: Vec<Glue>,
     descriptors: HashMap<TyId, DataId>,
     strings: HashMap<u32, DataId>,
+    zero_byte: Option<DataId>,
     trap: Option<ClifFunc>,
     /// Code ranges and their location indexes, per function.
     ranges: Vec<(ClifFunc, u32, u32, u32)>,
@@ -166,6 +167,7 @@ impl<'p> Backend<'p> {
             pending: Vec::new(),
             descriptors: HashMap::new(),
             strings: HashMap::new(),
+            zero_byte: None,
             trap: None,
             ranges: Vec::new(),
             data_count: 0,
@@ -352,6 +354,17 @@ impl<'p> Backend<'p> {
             .define_data(id, &d)
             .expect("descriptor definition");
         self.descriptors.insert(t, id);
+        id
+    }
+
+    /// A single read-only zero byte, a safe load target when no real
+    /// byte is in range (an empty string's data pointer may be null).
+    pub fn zero_byte(&mut self) -> DataId {
+        if let Some(d) = self.zero_byte {
+            return d;
+        }
+        let id = self.data(vec![0], 1);
+        self.zero_byte = Some(id);
         id
     }
 

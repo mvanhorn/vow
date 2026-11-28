@@ -280,9 +280,6 @@ pub fn test(o: BuildOpts) -> ExitCode {
             }
         }
     }
-    if let Some((dir, _)) = &native {
-        let _ = std::fs::remove_dir_all(dir);
-    }
     println!();
     println!("result: {passed} passed, {} failed", failures.len());
     ExitCode::from(if failures.is_empty() { 0 } else { 1 })
@@ -321,15 +318,17 @@ fn exit_code(s: &std::process::ExitStatus) -> i32 {
 }
 
 /// Builds a program natively into a scratch directory: (directory, exe).
-fn build_native(p: &vow_ir::ir::Program, o: &BuildOpts) -> Result<(PathBuf, PathBuf), ExitCode> {
+fn build_native(
+    p: &vow_ir::ir::Program,
+    o: &BuildOpts,
+) -> Result<(crate::native::ScratchDir, PathBuf), ExitCode> {
     let target = crate::native::target(&o.target).map_err(|e| usage(&e))?;
     let dir = crate::native::scratch_dir().map_err(|e| {
         eprintln!("error: {e}");
         ExitCode::from(EXIT_BUG)
     })?;
-    let exe = crate::native::exe_in(&dir, &target);
+    let exe = crate::native::exe_in(dir.path(), &target);
     if let Err(e) = crate::native::build(p, &target, o.release, &exe) {
-        let _ = std::fs::remove_dir_all(&dir);
         eprintln!("error: {e}");
         return Err(ExitCode::from(EXIT_BUG));
     }
@@ -386,12 +385,11 @@ pub fn run(o: BuildOpts) -> ExitCode {
         Err(c) => return c,
     };
     if o.backend != "interp" {
-        let (dir, exe) = match build_native(&p, &o) {
+        let (_dir, exe) = match build_native(&p, &o) {
             Ok(x) => x,
             Err(c) => return c,
         };
         let r = std::process::Command::new(&exe).args(&o.args).status();
-        let _ = std::fs::remove_dir_all(&dir);
         return match r {
             Ok(s) => ExitCode::from(exit_code(&s) as u8),
             Err(e) => {

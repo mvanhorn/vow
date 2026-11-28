@@ -19,6 +19,7 @@ extern "C" {
     fn vow_list_remove(cell: *mut *mut VowCell, i: u64, dst: *mut u8);
     fn vow_list_insert(cell: *mut *mut VowCell, i: u64, src: *const u8);
     fn vow_list_truncate(cell: *mut *mut VowCell, n: i64);
+    fn vow_list_swap(cell: *mut *mut VowCell, i: u64, j: u64);
     fn vow_list_slice(cell: *mut VowCell, s: u64, e: u64) -> *mut VowCell;
     fn vow_rt_dup(cell: *mut VowCell);
     fn vow_rt_drop(cell: *mut VowCell);
@@ -97,6 +98,46 @@ fn writes_copy_a_shared_list() {
         assert_eq!(ints(s), [2, 3]);
         vow_list_truncate(&mut a, 1);
         assert_eq!(ints(a), [1]);
+        for c in [a, b, s] {
+            vow_rt_drop(c);
+        }
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
+fn zero_sized_elements_only_count() {
+    // Unit and empty structs have size zero, so their lists never allocate
+    // a buffer. Every mutator must keep the length right without touching
+    // the null data pointer (debug builds check copy preconditions).
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        let unit = [0u8; 0];
+        let src = unit.as_ptr();
+        let mut out = [0u8; 0];
+        let dst = out.as_mut_ptr();
+        let mut a = vow_list_new(0, 0, 1, None);
+        for _ in 0..3 {
+            vow_list_push(&mut a, src);
+        }
+        assert_eq!(len(a), 3);
+        vow_list_set(&mut a, 1, src);
+        vow_list_insert(&mut a, 0, src);
+        vow_list_swap(&mut a, 0, 2);
+        assert_eq!(len(a), 4);
+        vow_list_remove(&mut a, 1, dst);
+        vow_list_pop(&mut a, dst);
+        assert_eq!(len(a), 2);
+        vow_rt_dup(a);
+        let mut b = a;
+        vow_list_push(&mut b, src);
+        assert_ne!(a, b, "a shared list is copied before a write");
+        assert_eq!((len(a), len(b)), (2, 3));
+        let s = vow_list_slice(b, 1, 3);
+        assert_eq!(len(s), 2);
+        vow_list_truncate(&mut b, 1);
+        assert_eq!(len(b), 1);
         for c in [a, b, s] {
             vow_rt_drop(c);
         }
