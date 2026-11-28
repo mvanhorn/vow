@@ -65,6 +65,7 @@ pub struct LoopCx {
     pub is_loop: bool,
     pub broke: bool,
     pub discard_break_value: bool,
+    pub node: SyntaxNode,
     pub break_scope: bool,
     pub break_star: Option<String>,
     /// Function-typed locals that a spawn in the body sent while they were

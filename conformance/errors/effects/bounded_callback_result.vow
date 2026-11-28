@@ -1,0 +1,16 @@
+// spec: 8.4, 13.2
+import task
+interface Keep {
+    fn many[F: fn() -> Int](self, f: F) -> [F]
+    fn one[F: fn() -> Int uses task](self, f: F) -> F
+}
+fn leak[X: Keep](x: X, g: fn() -> Int uses *) -> [fn() -> Int] {
+    x.many(fn() => g()) // error: E0407 @5-24
+}
+fn scoped[X: Keep](x: X) -> fn() -> Int uses task uses task {
+    task.scope(fn(s) { // error: E0903 @5-13:7
+        x.one(fn() -> Int uses task { s.spawn(fn() => 1).join() })
+    })
+}
+fn pattern[F: fn() -> Int](f @ _: F) -> F { f } // error: E0407 @45-46
+fn main() {}

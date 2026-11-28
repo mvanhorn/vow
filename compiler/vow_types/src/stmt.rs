@@ -81,9 +81,13 @@ impl Infer<'_> {
 
     /// A value computed and dropped by an expression statement (4.12).
     pub fn discarded(&mut self, e: &SyntaxNode, t: &Ty) {
+        self.discarded_at(e, t, None);
+    }
+
+    fn discarded_at(&mut self, e: &SyntaxNode, t: &Ty, break_loop: Option<&SyntaxNode>) {
         if e.kind() == PAREN_EXPR {
             if let Some(inner) = exprs(e).next() {
-                self.discarded(&inner, t);
+                self.discarded_at(&inner, t, break_loop);
             }
             return;
         }
@@ -93,6 +97,23 @@ impl Infer<'_> {
         if r.is_unit() || matches!(r, Ty::Error | Ty::Var(_)) || self.is_never(&r) {
             return;
         }
+        let drop_fix = |d: vow_hir::Diag, label| {
+            if let Some(lp) = break_loop {
+                d.fix_edit(
+                    Safety::Suggestion,
+                    "drop the loop result explicitly",
+                    self.loc(lp.trimmed_span()),
+                    format!("match {} {{ _ => () }}", lp.text().trim()),
+                )
+            } else {
+                d.fix_edit(
+                    Safety::Suggestion,
+                    label,
+                    self.loc(Span::at(e.trimmed_span().start)),
+                    "let _ = ",
+                )
+            }
+        };
         if !matches!(e.kind(), CALL_EXPR | METHOD_CALL_EXPR) {
             if matches!(
                 e.kind(),
@@ -111,8 +132,8 @@ impl Infer<'_> {
             let d = Diagnostic::error("E0310", self.loc(e.trimmed_span()), format!("this `{s}` value is computed and then dropped"))
                 .label("unused value")
                 .note("a literal, variable or operator result dropped as a statement does nothing (4.1); bind the value with `let _ = ...` if dropping it is intended")
-                .fix_edit(Safety::Suggestion, "bind it to `_`", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
-            self.err(d);
+                ;
+            self.err(drop_fix(d, "bind it to `_`"));
             return;
         }
         if self.last_call_discardable {
@@ -123,8 +144,8 @@ impl Infer<'_> {
             let d = Diagnostic::error("E0306", self.loc(e.trimmed_span()), format!("the `Result` of `{name}` is ignored"))
                 .label("may have failed")
                 .note("a failed call is not noticed unless its `Result` is used (10.2); propagate it with `?`, handle it with `match`, or drop it explicitly with `let _ = ...`")
-                .fix_edit(Safety::Suggestion, "drop it explicitly", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
-            self.err(d);
+                ;
+            self.err(drop_fix(d, "drop it explicitly"));
             return;
         }
         if self.last_call_effects.is_empty() {
@@ -143,13 +164,7 @@ impl Infer<'_> {
                     }
                 }
             }
-            d = d.fix_edit(
-                Safety::Suggestion,
-                "bind it to `_`",
-                self.loc(Span::at(e.trimmed_span().start)),
-                "let _ = ",
-            );
-            self.err(d);
+            self.err(drop_fix(d, "bind it to `_`"));
         }
     }
 
@@ -967,6 +982,7 @@ impl Infer<'_> {
             break_scope: false,
             break_star: None,
             discard_break_value: discard,
+            node: n.clone(),
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -983,10 +999,10 @@ impl Infer<'_> {
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
         let span = n.span();
-        if lp.break_scope {
+        if !discard && lp.break_scope {
             self.scope_values.insert((span.start, span.end));
         }
-        if let Some(name) = lp.break_star {
+        if let Some(name) = lp.break_star.filter(|_| !discard) {
             self.value_star.insert((span.start, span.end), name);
         }
         // A spawn earlier in the body than an assignment that makes the
@@ -1178,9 +1194,10 @@ impl Infer<'_> {
                             self.loops[i].break_star = Some(name);
                         }
                         if self.loops[i].discard_break_value {
-                            self.discarded(n, &t);
-                            self.loops[i].break_ty = Some(Ty::unit());
-                        } else if let Some(p) = self.loops[i].break_ty.clone() {
+                            let lp = self.loops[i].node.clone();
+                            self.discarded_at(&n.child(LABEL).unwrap(), &t, Some(&lp));
+                        }
+                        if let Some(p) = self.loops[i].break_ty.clone() {
                             if !self.unify(&t, &p) {
                                 self.mismatch(&t, &p, l.span());
                             }
@@ -1211,11 +1228,20 @@ impl Infer<'_> {
             self.loops[i].broke = true;
             if let Some(v) = &value {
                 if self.loops[i].discard_break_value {
-                    self.discard_tail = true;
-                    let t = self.expr(v, None);
+                    self.discard_tail = matches!(
+                        v.kind(),
+                        IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
+                    );
+                    let prev = self.loops[i].break_ty.clone();
+                    let t = self.expr(v, prev.as_ref());
                     self.discard_tail = false;
-                    self.discarded(v, &t);
-                    self.loops[i].break_ty = Some(Ty::unit());
+                    let lp = self.loops[i].node.clone();
+                    self.discarded_at(v, &t, Some(&lp));
+                    if let Some(prev) = prev {
+                        self.coerce(&t, &prev, v.trimmed_span());
+                    } else {
+                        self.loops[i].break_ty = Some(t);
+                    }
                 } else if let Some(prev) = self.loops[i].break_ty.clone() {
                     self.check(v, &prev);
                 } else {

@@ -758,7 +758,10 @@ impl Infer<'_> {
                     let consumed = (is_star
                         && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
                         || self.parametric_callback(sig, index);
-                    if consumed && self.data_result_type(&sig.ret, true, &mut Vec::new()) {
+                    if consumed
+                        && !sig.returns_fn_param()
+                        && self.data_result_type(&sig.ret, true, &mut Vec::new())
+                    {
                         let closure = self.callback_literal(&e);
                         if closure.is_some()
                             || self.data_result_type(&callback.ret, false, &mut Vec::new())
