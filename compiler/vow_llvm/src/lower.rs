@@ -12,6 +12,83 @@ use vow_ir::ir::{
     Terminator, Type,
 };
 
+/// Blocks to inline at direct call sites. The fallback enters the original
+/// function with its original arguments, stack guard and panic frame.
+struct EarlyReturn {
+    blocks: Vec<usize>,
+    fallback: usize,
+}
+
+fn early_return(f: &Func, p: &Program) -> Option<EarlyReturn> {
+    use vow_ir::ir::{Block, BlockId};
+    if f.blocks.len() > 32
+        || f.locals.len() > 32
+        || f.params.iter().any(|(_, mode)| *mode == ParamMode::Inout)
+        || !f.locals.iter().all(|l| {
+            matches!(
+                p.types.get(l.ty),
+                Type::Int { .. } | Type::Bool | Type::Unit
+            )
+        })
+    {
+        return None;
+    }
+    // Only repeat computations that cannot mutate external state or trap.
+    let simple = |block: &Block| {
+        block.stmts.iter().all(|stmt| {
+            let StmtKind::Assign(place, rhs) = &stmt.kind else {
+                return false;
+            };
+            place.proj.is_empty()
+                && matches!(
+                    rhs,
+                    Rvalue::Use(_)
+                        | Rvalue::BinOp(
+                            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne,
+                            _,
+                            _
+                        )
+                )
+        })
+    };
+    let entry = f.blocks.first()?;
+    let Terminator::If(_, yes, no) = entry.term else {
+        return None;
+    };
+    if !simple(entry) {
+        return None;
+    }
+    let path = |mut id: BlockId| {
+        let mut blocks = vec![0];
+        let mut cost = entry.stmts.len();
+        // Include empty jumps in the budget to bound walks through cycles.
+        loop {
+            let block = &f.blocks[id.0 as usize];
+            cost += 1 + block.stmts.len();
+            if cost > 16 || !simple(block) {
+                return None;
+            }
+            blocks.push(id.0 as usize);
+            match block.term {
+                Terminator::Return(_) => return Some(blocks),
+                Terminator::Goto(next) => id = next,
+                _ => return None,
+            }
+        }
+    };
+    match (path(yes), path(no)) {
+        (Some(blocks), None) => Some(EarlyReturn {
+            blocks,
+            fallback: no.0 as usize,
+        }),
+        (None, Some(blocks)) => Some(EarlyReturn {
+            blocks,
+            fallback: yes.0 as usize,
+        }),
+        _ => None,
+    }
+}
+
 /// Declare the entire program first so later lowering can reference forward and recursive calls.
 pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Result<(), String> {
     let debug = crate::debug::DebugInfo::new(ctx, module, p);
@@ -30,10 +107,26 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         // Closure bodies already include the environment local in their parameter list.
         let sig = signature(ctx, &p.types, &params, f.ret, false)?;
         let value = module.add_function(&format!("vow_f{i}"), sig, Some(Linkage::Internal));
-        bodies.push((f, value));
+        bodies.push((f, value, None));
+        if let Some(path) = early_return(f, p) {
+            let wrapper =
+                module.add_function(&format!("vow_fast{i}"), sig, Some(Linkage::Internal));
+            wrapper.add_attribute(
+                inkwell::attributes::AttributeLoc::Function,
+                ctx.create_enum_attribute(
+                    inkwell::attributes::Attribute::get_named_enum_kind_id("alwaysinline"),
+                    0,
+                ),
+            );
+            bodies.push((f, wrapper, Some((path, value))));
+        }
     }
-    for (f, value) in bodies {
-        let scope = debug.function(p, f, value);
+    for (f, value, fast) in bodies {
+        let scope = if fast.is_none() {
+            debug.function(p, f, value)
+        } else {
+            None
+        };
         let builder = ctx.create_builder();
         let entry = ctx.append_basic_block(value, "entry");
         builder.position_at_end(entry);
@@ -90,7 +183,9 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                     .map_err(|e| e.to_string())?;
             }
         }
-        crate::arithmetic::check_stack(ctx, module, &builder)?;
+        if fast.is_none() {
+            crate::arithmetic::check_stack(ctx, module, &builder)?;
+        }
         let blocks = (0..f.blocks.len())
             .map(|i| ctx.append_basic_block(value, &format!("bb{i}")))
             .collect::<Vec<_>>();
@@ -176,7 +271,8 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                         .map(|(l, m)| (fun.local_ty(*l), *m == ParamMode::Inout))
                         .collect::<Vec<_>>();
                     let code = module
-                        .get_function(&format!("vow_f{}", id.0))
+                        .get_function(&format!("vow_fast{}", id.0))
+                        .or_else(|| module.get_function(&format!("vow_f{}", id.0)))
                         .ok_or("missing callee")?
                         .as_global_value()
                         .as_pointer_value();
@@ -391,6 +487,28 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
         for (i, block) in f.blocks.iter().enumerate() {
             builder.position_at_end(blocks[i]);
             builder.unset_current_debug_location();
+            if let Some((path, callee)) = &fast {
+                if i == path.fallback {
+                    let params: Vec<_> = value.get_param_iter().map(Into::into).collect();
+                    let result = builder
+                        .build_call(*callee, &params, "slow")
+                        .map_err(|e| e.to_string())?
+                        .try_as_basic_value()
+                        .basic();
+                    builder
+                        .build_return(
+                            result
+                                .as_ref()
+                                .map(|v| v as &dyn inkwell::values::BasicValue),
+                        )
+                        .map_err(|e| e.to_string())?;
+                    continue;
+                }
+                if !path.blocks.contains(&i) {
+                    builder.build_unreachable().map_err(|e| e.to_string())?;
+                    continue;
+                }
+            }
             for stmt in &block.stmts {
                 if let Some((scope, file)) = scope {
                     builder.set_current_debug_location(debug.location(
