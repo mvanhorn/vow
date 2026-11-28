@@ -15,7 +15,7 @@ Options:
   --vow PATH       compiler to test (default: the `vow` next to this runner)
   --suite DIR      suite directory (default: the nearest conformance/ above the current directory)
   --spec DIR       specification directory (default: spec/ beside the suite)
-  --target NAME    cranelift, llvm, check or fmt; repeat for several (default: all)
+  --target NAME    cranelift, llvm, interp, check or fmt; repeat for several (default: cranelift, llvm, check, fmt)
   --filter TEXT    only run tests whose id contains TEXT
   --bless          rewrite expected outputs from actual outputs
   --json           print the report as JSON

@@ -64,9 +64,11 @@ jobs:
           echo "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412  llvm-mingw.zip" | sha256sum -c -
           7z x -y llvm-mingw.zip > /dev/null
           cygpath -w "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
-          echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW" >> "$GITHUB_ENV"
-          echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang" >> "$GITHUB_ENV"
-          echo "AR_x86_64_pc_windows_gnullvm=llvm-ar" >> "$GITHUB_ENV"
+          {
+            echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW"
+            echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang"
+            echo "AR_x86_64_pc_windows_gnullvm=llvm-ar"
+          } >> "$GITHUB_ENV"
       - name: Runtime platform library and sysroot
         run: |
           scripts/build-platform.sh
@@ -86,14 +88,36 @@ jobs:
           exe=target/debug/vow
           if [ "$RUNNER_OS" = "Windows" ]; then exe=target/debug/vow.exe; fi
           "$exe" --version
-      - name: Test the LLVM release compiler
+      - name: Install LLVM development libraries on Linux
+        if: runner.os == 'Linux'
+        run: |
+          source /etc/os-release
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | grep -F '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+          sudo install -m 644 "$RUNNER_TEMP/llvm.asc" /usr/share/keyrings/llvm.asc
+          echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-23 main" | sudo tee /etc/apt/sources.list.d/llvm23.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq llvm-23-dev
+          echo "LLVM_SYS_231_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
+      - name: Install LLVM development libraries on macOS
         if: runner.os == 'macOS'
+        run: |
+          brew install llvm@23
+          echo "LLVM_SYS_231_PREFIX=$(brew --prefix llvm@23)" >> "$GITHUB_ENV"
+      - name: Install LLVM development libraries on Windows
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=clang+llvm-23.1.6-x86_64-pc-windows-msvc
+          curl -fsSLo llvm.tar.zst "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/$archive.tar.zst"
+          echo "7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155  llvm.tar.zst" | sha256sum -c -
+          zstd -dc --long=31 llvm.tar.zst | tar xf -
+          echo "LLVM_SYS_231_PREFIX=$(cygpath -w "$PWD/$archive")" >> "$GITHUB_ENV"
+      - name: Test the LLVM release compiler
         env:
           VOW_REQUIRE_NATIVE: "1"
           VOW_LEAK_CHECK: "1"
         run: |
-          brew install llvm@23
-          export LLVM_SYS_231_PREFIX="$(brew --prefix llvm@23)"
           cargo test --locked -p vow_llvm --features llvm
           cargo test --locked -p vow_cli --features llvm --test native
           cargo build --locked -p vow_cli --features llvm
