@@ -241,6 +241,15 @@ impl Reader {
         if !self.take(58) { return Err(self.error("expected colon")) }
         Ok(key)
     }
+    fn scalar(inout self, b: Int) -> Result[Json, JsonError] {
+        match b {
+            110 => self.literal("null", Json.Null),
+            116 => self.literal("true", Json.Bool(true)),
+            102 => self.literal("false", Json.Bool(false)),
+            34 => Ok(Json.Str(self.string()?)),
+            _ => if b == 45 || digit(b) { self.number() } else { Err(self.error("expected JSON value")) },
+        }
+    }
     fn value(inout self) -> Result[Json, JsonError] {
         var parents: [Container] = []
         loop {
@@ -250,10 +259,6 @@ impl Reader {
                 return Err(self.error("maximum nesting depth exceeded"))
             }
             var item = match b {
-                110 => self.literal("null", Json.Null)?,
-                116 => self.literal("true", Json.Bool(true))?,
-                102 => self.literal("false", Json.Bool(false))?,
-                34 => Json.Str(self.string()?),
                 91 => {
                     self.pos += 1
                     self.space()
@@ -266,9 +271,9 @@ impl Reader {
                     if !self.take(125) { parents.push(Container.Object({}, self.key()?)); continue }
                     Json.Object({})
                 }
-                _ => if b == 45 || digit(b) { self.number()? } else { return Err(self.error("expected JSON value")) },
+                _ => self.scalar(b)?,
             }
-            loop {
+            finish: loop {
                 let Some(parent) = parents.pop() else { return Ok(item) }
                 self.space()
                 match parent {
@@ -276,15 +281,32 @@ impl Reader {
                         var items = values
                         items.push(item)
                         if self.take(93) { item = Json.Array(items); continue }
-                        if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
-                        parents.push(Container.Array(items))
+                        loop {
+                            if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
+                            self.space()
+                            let next = self.peek()
+                            if next == 91 || next == 123 { parents.push(Container.Array(items)); break }
+                            items.push(self.scalar(next)?)
+                            self.space()
+                            if self.take(93) { item = Json.Array(items); continue finish }
+                        }
                     }
                     Container.Object(values, key) => {
                         var fields = values
                         fields.insert(key, item)
-                        if self.take(125) { item = Json.Object(fields); continue }
-                        if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
-                        parents.push(Container.Object(fields, self.key()?))
+                        loop {
+                            if self.take(125) { item = Json.Object(fields); continue finish }
+                            if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
+                            let name = self.key()?
+                            self.space()
+                            let next = self.peek()
+                            if next == 91 || next == 123 {
+                                parents.push(Container.Object(fields, name))
+                                break
+                            }
+                            fields.insert(name, self.scalar(next)?)
+                            self.space()
+                        }
                     }
                 }
                 break
