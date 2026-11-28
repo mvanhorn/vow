@@ -1989,9 +1989,20 @@ impl<'l, 'a> FnCx<'l, 'a> {
             && !c.inout.contains(&true)
             && vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
         {
-            info(self.l.db, item)
-                .and_then(|i| super::builtin::intrinsic_of(&i.name))
-                .map_or(&[][..], |(_, borrowed)| borrowed)
+            match info(self.l.db, item) {
+                Some(i)
+                    if i.name == "__hash"
+                        && args.first().is_some_and(|arg| {
+                            self.l.is_head(&self.node_vty(arg), self.l.b.str_)
+                        }) =>
+                {
+                    &[0][..]
+                }
+                Some(i) => {
+                    super::builtin::intrinsic_of(&i.name).map_or(&[][..], |(_, borrowed)| borrowed)
+                }
+                None => &[],
+            }
         } else {
             &[]
         };

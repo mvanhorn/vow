@@ -7,6 +7,8 @@ use super::body::FnCx;
 use super::Subst;
 use crate::ir::*;
 
+const HASH_SEED: i128 = 2_166_136_261;
+
 /// The intrinsic a private prelude function stands for, and which of its
 /// arguments it only borrows.
 pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
@@ -230,12 +232,17 @@ impl FnCx<'_, '_> {
                 );
                 Some(self.tmp(ty, Rvalue::BinOp(BinOp::Shl, a, m), loc))
             }
+            "__hash_seed" => Some(Operand::Const(Const::Int(HASH_SEED), ty)),
             "__hash" => {
                 let x = val(0)?;
                 if self.l.is_head(&t, self.l.b.str_) {
-                    let hash = self.l.prelude_item("__str_hash")?;
-                    let f = self.l.func(hash, Subst::default());
-                    return Some(self.call_fn(f, vec![Arg::Val(x)], ty, loc));
+                    let seed = Operand::Const(Const::Int(HASH_SEED), ty);
+                    return Some(self.call_intr(
+                        Intrinsic::StrHash,
+                        vec![Arg::Borrow(x), Arg::Val(seed)],
+                        ty,
+                        loc,
+                    ));
                 }
                 let hasher = self.l.named_ty("Hasher")?;
                 let ht = Ty::named(hasher, Vec::new());

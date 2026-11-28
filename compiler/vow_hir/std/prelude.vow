@@ -3561,9 +3561,7 @@ impl Hasher {
 
 fn __str_hash_from(s: Str, seed: Int) -> Int
 
-fn __str_hash(s: Str) -> Int {
-    __str_hash_from(s, __hasher_in(__new_hasher()).state)
-}
+fn __hash_seed() -> Int
 
 fn __checked_add(a: Int, b: Int) -> Int? {
     let r = __wrapping_add(a, b)
@@ -3717,7 +3715,7 @@ impl[K, V] Map[K, V] {
 }
 
 fn __new_hasher() -> Hasher {
-    __hasher_out(__Hasher { state: 2166136261 })
+    __hasher_out(__Hasher { state: __hash_seed() })
 }
 
 fn __int_to_str(x: Int, unsigned: Bool) -> Str
