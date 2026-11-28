@@ -1,4 +1,4 @@
-"""Measure the five PR5 compute benchmarks and enforce the staged Rust limit."""
+"""Gate release runtime, shipped binary size and peak memory on the PR5 compute suite."""
 
 import argparse
 import json
@@ -9,6 +9,7 @@ import statistics
 import subprocess
 import tempfile
 import time
+import tomllib
 
 from binary_size import measure_sizes
 
@@ -22,6 +23,46 @@ RUST_LIMIT = 1.25
 def summary(samples):
     q1, _, q3 = statistics.quantiles(samples, n=4, method="inclusive")
     return {"median": statistics.median(samples), "q1": q1, "q3": q3}
+
+
+def measure_memory(programs, directory):
+    windows = os.name == "nt"
+    helper = directory / ("peak-rss.exe" if windows else "peak-rss")
+    cc = ["x86_64-w64-mingw32-clang", "-municode"] if windows else ["cc"]
+    source = Path(__file__).with_name("peak_rss.c")
+    libraries = ["-lpsapi"] if windows else []
+    subprocess.run([*cc, "-O2", source, "-o", helper, *libraries], check=True)
+    samples = {name: {lang: [] for lang in LANGUAGES} for name in WORKLOADS}
+    suite = {lang: [] for lang in LANGUAGES}
+    expected = {n: (PROGRAMS / n / "expected.txt").read_bytes().splitlines() for n in WORKLOADS}
+    for trial in range(TRIALS + 1):
+        for name in WORKLOADS:
+            for lang in LANGUAGES:
+                run = subprocess.run([helper, programs[name, lang]], capture_output=True)
+                if run.returncode or run.stdout.splitlines() != expected[name] or not run.stderr.strip().isdigit():
+                    raise ValueError(f"Invalid memory sample for {name}/{lang} "
+                                     f"(exit {run.returncode}): {run.stdout!r} {run.stderr!r}")
+                peak = int(run.stderr.strip())
+                if peak <= 0:
+                    raise ValueError(f"Missing peak memory for {name}/{lang}")
+                if trial:
+                    samples[name][lang].append(peak)
+        if trial:
+            for lang in LANGUAGES:
+                suite[lang].append(statistics.geometric_mean(samples[n][lang][-1] for n in WORKLOADS))
+    stats = {lang: summary(values) for lang, values in suite.items()}
+    with (PROGRAMS.parents[1] / "scorecard" / "metrics.toml").open("rb") as f:
+        rule = next(v for v in tomllib.load(f)["vector"] if v["id"] == "peak_memory")
+    limit = 1 + rule["margin_by_group"]["pr5"]
+    ratios = {lang: stats["vow"]["median"] / stats[lang]["median"] for lang in ("rust", "go")}
+    return {
+        "samples_bytes": samples,
+        "suite_samples_bytes": suite,
+        "suite_bytes": stats,
+        "ratios": ratios,
+        "limit": limit,
+        "missed": [lang for lang, r in ratios.items() if r > limit],
+    }
 
 
 def measure(vow, directory):
@@ -83,12 +124,18 @@ def main():
         sizes = measure_sizes(programs, WORKLOADS, LANGUAGES)
         report["binary_size"] = sizes
         args.output.write_text(json.dumps(report, indent=2) + "\n")
+        memory = measure_memory(programs, Path(directory))
+        report["peak_memory"] = memory
+        args.output.write_text(json.dumps(report, indent=2) + "\n")
     for name, ratio in report["vow_over_rust"].items():
         print(f"{name}: {ratio:.2f}x Rust")
     for lang, ratio in sizes["ratios"].items():
         print(f"Stripped suite size: {ratio:.3f}x {lang}")
-    if report["missed_rust_limit"] or sizes["missed"]:
-        raise SystemExit(f"Exceeded staged limit: runtime {report['missed_rust_limit']}, size {sizes['missed']}")
+    for lang, ratio in memory["ratios"].items():
+        print(f"Peak memory: {ratio:.3f}x {lang}")
+    if report["missed_rust_limit"] or sizes["missed"] or memory["missed"]:
+        raise SystemExit(f"Exceeded staged limit: runtime {report['missed_rust_limit']}, "
+                         f"size {sizes['missed']}, memory {memory['missed']}")
 
 
 if __name__ == "__main__":
