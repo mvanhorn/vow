@@ -26,4 +26,9 @@ fn main() uses io {
     print(path.with_extension("dir/日本語.txt", "md"))
     print(path.with_extension("dir/.profile", "bak"))
     print(path.with_extension("archive.tar.gz", ""))
+    print(path.normalize("β/../東京"))
+    print("東京".starts_with("x"))
+    print("東京".ends_with("x"))
+    print("東京".starts_with("東"))
+    print("東京".ends_with("京"))
 }
