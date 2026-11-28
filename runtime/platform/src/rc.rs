@@ -170,18 +170,24 @@ unsafe fn release_one(c: *mut VowCell) -> bool {
     }
 }
 
-/// A release work-list entry. Cells are 16-byte aligned, so the low bit
-/// tags a deferred free: `Release(c)` queues `c`'s children and finalizes it;
-/// `Free(c)` frees `c`'s memory once everything below it is released.
+/// A work-list entry tagged in the low bits of a 16-byte-aligned pointer.
+/// Release processes a zero-count cell. Drop still owns one child reference.
+/// Free releases the storage after its descendants have been processed.
 #[derive(Clone, Copy)]
 struct Frame(usize);
 
 impl Frame {
+    const FREE: usize = 1;
+    const DROP: usize = 2;
+
     fn release(c: *mut VowCell) -> Frame {
         Frame(c as usize)
     }
     fn free(c: *mut VowCell) -> Frame {
-        Frame(c as usize | 1)
+        Frame(c as usize | Self::FREE)
+    }
+    fn drop_ref(c: *mut VowCell) -> Frame {
+        Frame(c as usize | Self::DROP)
     }
 }
 
@@ -198,7 +204,11 @@ extern "C" fn drop_child(child: *mut VowCell) {
     }
 }
 
-/// Releases a cell whose count reached zero: drop its children, finalize it,
+extern "C" fn defer_child(child: *mut VowCell) {
+    WORK.with(|w| w.borrow_mut().push(Frame::drop_ref(child)));
+}
+
+/// Releases a cell whose count reached zero: finalize it, drop its children,
 /// and free it. The work list is a stack, and each cell's free frame sits
 /// below the frames of its children, so every descendant is finalized and
 /// freed before the parent's memory goes away, and a deep chain needs no
@@ -221,18 +231,29 @@ unsafe fn destroy(c: *mut VowCell) {
         return;
     }
     while let Some(Frame(f)) = WORK.with(|w| w.borrow_mut().pop()) {
-        let c = (f & !1) as *mut VowCell;
-        if f & 1 == 1 {
+        let tag = f & 3;
+        let c = (f & !3) as *mut VowCell;
+        if tag == Frame::FREE {
             free_cell(c);
+            continue;
+        }
+        if tag == Frame::DROP && !release_one(c) {
             continue;
         }
         WORK.with(|w| w.borrow_mut().push(Frame::free(c)));
         if let Some(ty) = (*c).ty.as_ref() {
-            // Children first: visiting only queues their release, so they
-            // stay alive through the finalizer, and a finalizer may free
-            // memory the visit reads (a list's element buffer).
+            // A finalizer may inspect or retain a child and may free the
+            // buffer containing its pointer. Collect those references first,
+            // then decrement them after the finalizer returns (spec 3.12).
             if let Some(children) = ty.children {
-                children(payload(c), drop_child);
+                children(
+                    payload(c),
+                    if ty.finalize.is_some() {
+                        defer_child
+                    } else {
+                        drop_child
+                    },
+                );
             }
             if let Some(fin) = ty.finalize {
                 fin(payload(c));

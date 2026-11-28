@@ -488,3 +488,34 @@ fn children_finalize_before_parent_memory_is_freed() {
     );
     assert_eq!(unsafe { vow_rt_live_cells() } as usize, base);
 }
+
+#[test]
+fn parent_finalizer_can_retain_its_child() {
+    extern "C" fn retain_child(p: *mut c_void) {
+        let child = unsafe { *p.cast::<*mut VowCell>() };
+        SEEN_RC.store(rc(child), Ordering::SeqCst);
+        unsafe { vow_rt_dup(child) };
+    }
+    static PARENT: VowCellType = VowCellType {
+        children: Some(node_children),
+        finalize: Some(retain_child),
+    };
+    let _g = serial();
+    let base = unsafe { vow_rt_live_cells() };
+    for shared in [false, true] {
+        let child = leaf();
+        unsafe {
+            let parent = vow_rt_alloc(&PARENT, 16);
+            payload::<[*mut VowCell; 2]>(parent).write([child, std::ptr::null_mut()]);
+            if shared {
+                vow_rt_mark_shared(parent);
+            }
+            vow_rt_drop(parent);
+            assert_eq!(SEEN_RC.load(Ordering::SeqCst), if shared { -1 } else { 1 });
+            assert_eq!(vow_rt_live_cells(), base + 1);
+            assert_eq!(vow_rt_is_unique(child), 1);
+            vow_rt_drop(child);
+            assert_eq!(vow_rt_live_cells(), base);
+        }
+    }
+}
