@@ -163,7 +163,35 @@ def main():
     qemu = "--qemu" in args
     run = [a for a in args[1:] if a in TARGETS]
     failed, ran = [], set()
-    bins = sorted(p for p in d.iterdir() if p.name.startswith("smoke-"))
+    symbols = set()
+    if "--llvm" in args:
+        for target in TARGETS:
+            for profile in ("llvm", "panic"):
+                name = f"smoke-{target}-{profile}"
+                if "windows" in target:
+                    pdb = d / (name + ".exe.pdb")
+                    symbols.add(pdb)
+                    if not pdb.is_file():
+                        failed.append(f"{pdb.name}: missing PDB")
+                    else:
+                        with pdb.open("rb") as f:
+                            if f.read(32) != b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0":
+                                failed.append(f"{pdb.name}: invalid PDB header")
+                elif "apple" in target:
+                    bundle = d / (name + ".dSYM")
+                    symbols.add(bundle)
+                    dwarf = bundle / "Contents/Resources/DWARF" / name
+                    if not dwarf.is_file():
+                        failed.append(f"{bundle.name}: missing DWARF file")
+                    else:
+                        with dwarf.open("rb") as f:
+                            header = f.read(16)
+                        cpu = 0x0100000C if target.startswith("aarch64") else 0x01000007
+                        # MH_DSYM is a Mach-O debug companion (file type 10).
+                        fields = struct.unpack("<4I", header) if len(header) == 16 else ()
+                        if not fields or (fields[0], fields[1], fields[3]) != (0xFEEDFACF, cpu, 10):
+                            failed.append(f"{bundle.name}: invalid Mach-O debug companion for {target}")
+    bins = sorted(p for p in d.iterdir() if p.name.startswith("smoke-") and p not in symbols)
     profiles = PROFILES + (("llvm", "panic") if "--llvm" in args else ())
     for p in bins:
         stem = p.name.removesuffix(".exe").removeprefix("smoke-")
