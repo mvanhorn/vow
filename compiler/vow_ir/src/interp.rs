@@ -1241,9 +1241,19 @@ impl<'p> Interp<'p> {
                     Atan2 => x.atan2(y),
                 }))
             }
-            Write => {
+            Write | WriteBytes => {
                 let fd = Self::int(&a[0])?;
-                let b = self.str_bytes(&a[1])?;
+                let b = if i == WriteBytes {
+                    let V::List(cell) = a[1] else {
+                        return internal("expected byte list");
+                    };
+                    self.list_items(cell)?
+                        .iter()
+                        .map(|v| Self::int(v).map(|b| b as u8))
+                        .collect::<R<Vec<_>>>()?
+                } else {
+                    self.str_bytes(&a[1])?
+                };
                 if fd == 2 {
                     self.stderr.extend_from_slice(&b);
                 } else {

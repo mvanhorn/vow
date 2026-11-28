@@ -9,6 +9,11 @@ pub fn read_lines() -> [Str] uses io
 pub fn read_bytes() -> [Byte] uses io {
     __read_stdin().bytes()
 }
+// Write arbitrary bytes to stdout without encoding or adding a newline.
+pub fn write_bytes(bytes: [Byte]) uses io {
+    __write_bytes(1, bytes)
+}
+fn __write_bytes(fd: Int, bytes: [Byte]) uses io
 // No newline is added.
 pub fn write(s: Str) uses io
 pub fn write_err(s: Str) uses io

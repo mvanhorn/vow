@@ -333,6 +333,7 @@ pub enum Intrinsic {
     // System.
     /// (fd, s): writes the string to standard output or error
     Write,
+    WriteBytes,
     /// () -> Str: all of standard input
     ReadStdin,
     /// (msg owned) -> Never

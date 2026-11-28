@@ -43,6 +43,7 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__str_is_float" => (StrIsFloat, &[0]),
         "__convert" => (Convert, &[]),
         "__wrap" => (Wrap, &[]),
+        "__write_bytes" => (WriteBytes, &[1]),
         "__write" => (Write, &[1]),
         "__read_stdin" => (ReadStdin, &[]),
         "__panic" => (Panic, &[]),
