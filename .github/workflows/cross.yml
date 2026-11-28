@@ -141,6 +141,13 @@ jobs:
           cp "$sys/lib/rustlib/$host/bin/rust-lld$exe" bin/
           # rust-lld may load the toolchain's shared LLVM library.
           for l in "$sys"/lib/libLLVM*.so* "$sys"/lib/libLLVM*.dylib; do [ -f "$l" ] && cp "$l" bin/ || true; done
+          if [ "$RUNNER_OS" = macOS ]; then
+            llvm="$(brew --prefix llvm@23)"
+            cp "$llvm/bin/dsymutil" bin/
+            mkdir -p lib
+            dylib=$(otool -L "$llvm/bin/dsymutil" | awk '/libLLVM.*dylib/ {sub("@rpath/", "", $1); print $1}')
+            cp -L "$llvm/lib/$dylib" lib/
+          fi
           cp "$GITHUB_WORKSPACE/target/release/vow$exe" "$prefix/bin/"
           ls "$prefix/lib/vow"
       - name: Build the smoke program for every target, with no C toolchain
@@ -168,6 +175,9 @@ jobs:
             "$prefix/bin/vow$exe" build --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-debug$suffix"
             if [ "$RUNNER_OS" = macOS ]; then
               "$prefix/bin/vow" build --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-llvm$suffix"
+              if [[ "$t" == *apple-darwin ]]; then
+                test -s "out/smoke-$t-llvm.dSYM/Contents/Resources/DWARF/smoke-$t-llvm"
+              fi
               "$prefix/bin/vow" build --release --target "$t" conformance/run/panic_trace.vow -o "out/smoke-$t-panic$suffix"
             fi
           done

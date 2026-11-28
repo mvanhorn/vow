@@ -194,6 +194,13 @@ jobs:
           "$tools/llvm-pdbutil.exe" dump -symbols -l debug-fib.exe.pdb > debug-symbols.txt
           grep -F 'S_GPROC32' debug-symbols.txt | grep -F '`fib`'
           grep -E 'bench[/\\]programs[/\\]fib[/\\]main\.vow' debug-symbols.txt
+      - name: Verify macOS release symbols after temporary objects are removed
+        if: runner.os == 'macOS'
+        run: |
+          target/debug/vow build --release bench/programs/fib/main.vow -o "$RUNNER_TEMP/debug-fib"
+          lldb -b -o "target create '$RUNNER_TEMP/debug-fib'" -o 'breakpoint set -n fib' > "$RUNNER_TEMP/debug-fib.log"
+          cat "$RUNNER_TEMP/debug-fib.log"
+          grep -E 'Breakpoint 1:.*fib( \+ [0-9]+)? at main.vow:2' "$RUNNER_TEMP/debug-fib.log"
       - name: Verify a Linux release breakpoint on Vow source
         if: runner.os == 'Linux'
         run: |

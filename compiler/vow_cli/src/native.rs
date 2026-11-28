@@ -296,8 +296,12 @@ pub fn build(
         objects.push(path);
     }
     let flags = std::fs::read_to_string(pkg.join("native-static-libs.txt")).unwrap_or_default();
+    // Mach-O stores a debug map pointing into the input objects. Keep its
+    // local symbols until dsymutil has linked their DWARF into the sidecar.
+    let mac_symbols = backend == "llvm" && target.contains("apple");
+    let strip = release && !mac_symbols;
     let mut cmd = if let Ok(l) = std::env::var("VOW_LINKER") {
-        driver_cmd(&l, target, release, &objects, &pkg, &flags)
+        driver_cmd(&l, target, strip, &objects, &pkg, &flags)
     } else {
         let sys = sysroot(&pkg, target)?;
         let lld = lld()?;
@@ -320,7 +324,7 @@ pub fn build(
             }
             cmd.env(var, path);
         }
-        for a in lld_args(target, &sys, release)? {
+        for a in lld_args(target, &sys, strip)? {
             match a.as_str() {
                 "{obj}" => {
                     cmd.args(&objects);
@@ -358,6 +362,31 @@ pub fn build(
             String::from_utf8_lossy(&r.stdout),
             String::from_utf8_lossy(&r.stderr)
         ));
+    }
+    if mac_symbols {
+        let name = format!("dsymutil{}", std::env::consts::EXE_SUFFIX);
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("lib/vow/bin").join(&name)));
+        let tool = bundled
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                option_env!("LLVM_SYS_231_PREFIX")
+                    .map(|p| Path::new(p).join("bin").join(&name))
+                    .filter(|p| p.is_file())
+            })
+            .unwrap_or_else(|| PathBuf::from(name));
+        let result = Command::new(&tool)
+            .arg(out)
+            .output()
+            .map_err(|e| format!("running {} on {}: {e}", tool.display(), out.display()))?;
+        if !result.status.success() {
+            return Err(format!(
+                "linking macOS debug symbols for {}: {}",
+                out.display(),
+                String::from_utf8_lossy(&result.stderr)
+            ));
+        }
     }
     Ok(())
 }
