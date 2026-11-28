@@ -487,6 +487,7 @@ fn func(types: &Types, f: &mut Func) {
         }
         out.reverse();
         out.append(&mut tail);
+        borrow_list_reads(&mut out, types, &f.locals, &foreign);
         block.stmts = out;
         // Locals that are live-in but never defined here and dead at entry
         // need nothing; locals defined before entry stay as computed.
@@ -548,5 +549,61 @@ fn func(types: &Types, f: &mut Func) {
         let b = &mut f.blocks[0];
         entry_drops.append(&mut b.stmts);
         b.stmts = entry_drops;
+    }
+}
+
+/// A list field stays alive through a read-only intrinsic if the owner is
+/// untouched while the index is computed. Leave the element's own retain intact.
+fn borrow_list_reads(stmts: &mut Vec<Stmt>, types: &Types, locals: &[LocalDecl], foreign: &[bool]) {
+    let mut remove = Vec::new();
+    for (start, pair) in stmts.windows(2).enumerate() {
+        let (StmtKind::Assign(dst, Rvalue::Read(src)), StmtKind::Dup(list)) =
+            (&pair[0].kind, &pair[1].kind)
+        else {
+            continue;
+        };
+        if dst.local != *list || !dst.proj.is_empty() || src.local == *list {
+            continue;
+        }
+        for (offset, tail) in stmts[start + 2..].windows(2).enumerate() {
+            let StmtKind::Assign(place, rv) = &tail[0].kind else {
+                break;
+            };
+            if !place.proj.is_empty()
+                || foreign[place.local.0 as usize]
+                || place.local == src.local
+                || place.local == *list
+            {
+                break;
+            }
+            match rv {
+                Rvalue::Use(_) | Rvalue::BinOp(..) | Rvalue::UnOp(..)
+                    if matches!(
+                        types.get(locals[place.local.0 as usize].ty),
+                        Type::Int { .. }
+                    ) =>
+                {
+                    continue
+                }
+                Rvalue::Call(Callee::Intrinsic(Intrinsic::ListLen | Intrinsic::ListGet), args)
+                    if matches!(args.first(), Some(Arg::Borrow(Operand::Copy(l))) if l == list)
+                        && tail[1].kind == StmtKind::Drop(*list) =>
+                {
+                    remove.push(start + 1);
+                    remove.push(start + 3 + offset);
+                }
+                _ => {}
+            }
+            break;
+        }
+    }
+    if !remove.is_empty() {
+        let mut removed = remove.into_iter().peekable();
+        let mut index = 0;
+        stmts.retain(|_| {
+            let keep = removed.next_if_eq(&index).is_none();
+            index += 1;
+            keep
+        });
     }
 }

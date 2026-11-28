@@ -15,6 +15,13 @@ fn make(inout calls: Int) -> Batch {
     Batch { values: [calls], label: "temp" }
 }
 
+struct Group { entries: [Str] }
+
+fn replace_entries(inout group: Group) -> Int {
+    group.entries = ["new"]
+    0
+}
+
 fn main() uses io {
     var batch = Batch { values: [3, 4], label: "first" }
     let old = replace(inout batch)
@@ -26,4 +33,10 @@ fn main() uses io {
     var calls = 0
     print(make(inout calls).values)
     print(calls)
+    var group = Group { entries: ["old" + " value"] }
+    let old_entry = group.entries[replace_entries(inout group)]
+    let new_entry = group.entries[0]
+    group.entries = []
+    print(old_entry)
+    print(new_entry)
 }
