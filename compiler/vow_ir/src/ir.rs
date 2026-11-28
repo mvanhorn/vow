@@ -324,6 +324,8 @@ pub enum Intrinsic {
     // Numbers.
     /// (integer bits, unsigned) -> decimal Str
     IntToStr,
+    /// (borrowed prefix, integer bits, unsigned) -> concatenated decimal Str
+    StrAppendInt,
     /// (f) -> Str: shortest round-trip form
     FloatBits,
     FloatToStr,

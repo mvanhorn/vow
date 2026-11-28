@@ -527,6 +527,34 @@ pub unsafe extern "C" fn vow_builder_push_int(cell: *mut *mut VowCell, x: i64, u
     vow_bytes_push(cell, digits.as_ptr(), digits.len() as u64);
 }
 
+/// Allocate one finished string for a UTF-8 prefix followed by decimal digits.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_append_int(
+    prefix: *const u8,
+    len: u64,
+    x: i64,
+    unsigned_value: u8,
+    out: *mut StrValue,
+) {
+    let mut buf = [0; 20];
+    let digits = fmt::integer(x, unsigned_value != 0, &mut buf);
+    let size = len
+        .checked_add(digits.len() as u64)
+        .unwrap_or_else(|| crate::alloc::vow_panic("out of memory"));
+    let cell = vow_list_new(size, 1, 1, None);
+    let p = &mut *payload(cell);
+    if len != 0 {
+        std::ptr::copy_nonoverlapping(prefix, p.data, len as usize);
+    }
+    std::ptr::copy_nonoverlapping(digits.as_ptr(), p.data.add(len as usize), digits.len());
+    p.len = size;
+    out.write(StrValue {
+        cell,
+        ptr: p.data,
+        len: size,
+    });
+}
+
 /// Formats the 64-bit bit pattern as a signed or unsigned decimal.
 #[no_mangle]
 pub unsafe extern "C" fn vow_int_to_str(x: i64, unsigned_value: u8, out: *mut StrValue) {

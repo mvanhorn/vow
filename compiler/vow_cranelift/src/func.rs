@@ -576,8 +576,8 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
         };
         let str_ty = || self.find_ty(&Type::Str).unwrap_or(TyId(0));
         match i {
-            StrSlice | StrFromBytes | StrCase | SbFinish | IntToStr | FloatToStr | FloatFixed
-            | ReadStdin => str_ty(),
+            StrSlice | StrFromBytes | StrCase | SbFinish | IntToStr | StrAppendInt | FloatToStr
+            | FloatFixed | ReadStdin => str_ty(),
             ListSlice | Cast => arg_ty(0),
             ListGet | ListPop | ListRemove => match self.ty(arg_ty(0)) {
                 Type::List(e) => *e,
@@ -1535,6 +1535,12 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 v
             }
             Cast => self.arg_val(&args[0]),
+            StrAppendInt => {
+                let (p, len) = self.str_parts(&args[0]);
+                let x = self.arg_val(&args[1]).v();
+                let unsigned = self.arg_val(&args[2]).v();
+                self.str_out("vow_str_append_int", vec![p, len, x, unsigned], t)
+            }
             IntToStr => {
                 let x = self.arg_val(&args[0]).v();
                 let unsigned = self.arg_val(&args[1]).v();

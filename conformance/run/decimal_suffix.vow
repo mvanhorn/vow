@@ -20,4 +20,9 @@ fn main() uses io {
     print("long prefix abcdefghijklmnopqrstuvwxyz=" + 0.to_str())
     print("user=" + Tag { n: 1 }.to_str())
     print("float=" + 2.5.to_str())
+    let window = ("!東京!" + prefix)[1..7]
+    let _ = window + 123.to_str()
+    let joined = window + UInt32.MAX.to_str() + (-10).to_str()
+    print(joined)
+    print(window)
 }

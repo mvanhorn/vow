@@ -1216,6 +1216,14 @@ impl<'p> Interp<'p> {
                 };
                 Ok(self.new_str(crate::fmt::integer(*x as i64, *unsigned, &mut [0; 20]).to_vec()))
             }
+            StrAppendInt => {
+                let (V::Int(x), V::Bool(unsigned)) = (&a[1], &a[2]) else {
+                    return internal("StrAppendInt operands");
+                };
+                let mut result = self.str_bytes(&a[0])?.to_vec();
+                result.extend_from_slice(crate::fmt::integer(*x as i64, *unsigned, &mut [0; 20]));
+                Ok(self.new_str(result))
+            }
             FloatBits => {
                 let V::Float(x) = a[0] else {
                     return internal("FloatBits of a non-float");

@@ -413,23 +413,33 @@ pub(crate) fn lower<'ctx>(
             .basic()
             .unwrap()
         }
-        Intrinsic::IntToStr => {
+        Intrinsic::IntToStr | Intrinsic::StrAppendInt => {
             let p = ctx.ptr_type(Default::default());
             let repr = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
             let slot = scratch(repr.into(), "decimal")?;
-            let unsigned = b
-                .build_int_cast(arg(1)?.into_int_value(), ctx.i8_type(), "unsigned")
-                .map_err(|e| e.to_string())?;
-            let fun = module.get_function("vow_int_to_str").unwrap_or_else(|| {
-                module.add_function(
-                    "vow_int_to_str",
-                    ctx.void_type()
-                        .fn_type(&[word.into(), ctx.i8_type().into(), ptr], false),
-                    None,
+            let (name, mut params, mut args, index) = if op == Intrinsic::StrAppendInt {
+                let (data, len) = parts(0)?;
+                (
+                    "vow_str_append_int",
+                    vec![ptr, word.into()],
+                    vec![data.into(), len.into()],
+                    1,
                 )
-            });
-            b.build_call(fun, &[arg(0)?.into(), unsigned.into(), slot.into()], "")
+            } else {
+                ("vow_int_to_str", vec![], vec![], 0)
+            };
+            let byte = ctx.i8_type();
+            let unsigned = b
+                .build_int_cast(arg(index + 1)?.into_int_value(), byte, "unsigned")
                 .map_err(|e| e.to_string())?;
+            params.extend([word.into(), byte.into(), ptr]);
+            args.push(arg(index)?.into());
+            args.push(unsigned.into());
+            args.push(slot.into());
+            let fun = module.get_function(name).unwrap_or_else(|| {
+                module.add_function(name, ctx.void_type().fn_type(&params, false), None)
+            });
+            b.build_call(fun, &args, "").map_err(|e| e.to_string())?;
             b.build_load(repr, slot, "string")
                 .map_err(|e| e.to_string())?
         }
@@ -568,6 +578,7 @@ pub(crate) fn lower<'ctx>(
             op,
             Intrinsic::SbNew
                 | Intrinsic::SbFinish
+                | Intrinsic::StrAppendInt
                 | Intrinsic::IntToStr
                 | Intrinsic::FloatToStr
                 | Intrinsic::FloatFixed
