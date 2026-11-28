@@ -189,9 +189,10 @@ jobs:
         run: |
           target/debug/vow build --release bench/programs/fib/main.vow -o "$RUNNER_TEMP/debug-fib"
           cd bench/programs/fib
-          gdb -nx -batch -ex 'break main.vow:2' -ex run -ex 'info line' "$RUNNER_TEMP/debug-fib" > "$RUNNER_TEMP/debug-fib.log"
+          gdb -nx -batch -ex 'break main.vow:2' -ex 'break fib' -ex run -ex 'info line' "$RUNNER_TEMP/debug-fib" > "$RUNNER_TEMP/debug-fib.log"
           cat "$RUNNER_TEMP/debug-fib.log"
-          grep -F 'Breakpoint 1,' "$RUNNER_TEMP/debug-fib.log"
+          grep -F 'Breakpoint 2 at ' "$RUNNER_TEMP/debug-fib.log"
+          grep -E 'Breakpoint [12], fib' "$RUNNER_TEMP/debug-fib.log"
           grep -E 'Line 2 of ".*main\.vow"' "$RUNNER_TEMP/debug-fib.log"
       - name: Measure release compute benchmarks
         id: compute

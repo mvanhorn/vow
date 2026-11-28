@@ -43,7 +43,7 @@ impl<'ctx> DebugInfo<'ctx> {
             "",
             0,
             "",
-            DWARFEmissionKind::LineTablesOnly,
+            DWARFEmissionKind::Full,
             0,
             false,
             false,
@@ -94,7 +94,7 @@ impl<'ctx> DebugInfo<'ctx> {
         let scope = self.builder.create_function(
             self.unit.as_debug_info_scope(),
             &first.func,
-            value.get_name().to_str().ok(),
+            None,
             file,
             first.line,
             ty,
