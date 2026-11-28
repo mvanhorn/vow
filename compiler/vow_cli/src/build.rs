@@ -107,11 +107,11 @@ fn analyze(path: &Path) -> Result<vow_types::driver::Analysis, ExitCode> {
 
 /// How traces show a source path: relative to the program's root.
 fn shower(root: PathBuf) -> Box<dyn Fn(&str) -> String> {
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
     Box::new(move |p: &str| -> String {
         let pp = Path::new(p);
         let abs = std::fs::canonicalize(pp).unwrap_or_else(|_| pp.to_path_buf());
-        let r = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-        match abs.strip_prefix(&r) {
+        match abs.strip_prefix(&root) {
             Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
             Err(_) => vow_types::driver::display_path(p),
         }

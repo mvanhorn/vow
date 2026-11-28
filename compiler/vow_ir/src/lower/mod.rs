@@ -148,7 +148,7 @@ pub struct Lowerer<'a> {
     pub root: Option<ItemId>,
     /// Parameter modes and types of each function, known when it is created.
     sigs: HashMap<FuncId, (Vec<(TyId, ParamMode)>, TyId)>,
-    srcs: HashMap<String, Arc<Src>>,
+    srcs: HashMap<vow_db::SourceFile, (String, Arc<Src>)>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -763,20 +763,17 @@ impl<'a> Lowerer<'a> {
     pub fn item_pos(&mut self, item: ItemId) -> (String, u32, Arc<Src>) {
         let file = item.file(self.db);
         let off = item_entry(self.db, item).map(|e| e.offset).unwrap_or(0);
-        let path = file.path(self.db).to_string();
-        let shown = if vow_hir::items::is_std_path(&path) {
-            let base = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-            format!("std/{base}")
-        } else {
-            (self.show_path)(&path)
-        };
-        let db = self.db;
-        let src = self
-            .srcs
-            .entry(path)
-            .or_insert_with(|| Arc::new(Src::new(file.text(db).clone())))
-            .clone();
-        (shown, off, src)
+        let (shown, src) = self.srcs.entry(file).or_insert_with(|| {
+            let path = file.path(self.db);
+            let shown = if vow_hir::items::is_std_path(path) {
+                let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                format!("std/{base}")
+            } else {
+                (self.show_path)(path)
+            };
+            (shown, Arc::new(Src::new(file.text(self.db).clone())))
+        });
+        (shown.clone(), off, Arc::clone(src))
     }
 
     // ----- Method resolution on concrete types -----
