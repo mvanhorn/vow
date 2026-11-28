@@ -191,8 +191,8 @@ pub struct ConformanceTest {
     pub sections: Vec<String>,
     pub exit: i32,
     pub stderr: Vec<String>,
-    /// `// message:` fragments: each must appear in the message of some
-    /// diagnostic a check test reports.
+    /// `// message:` fragments: each must appear in the message, a note or
+    /// a fix of some diagnostic a check test reports.
     pub messages: Vec<String>,
     /// `// command:`: the arguments of the `vow` command a command test runs.
     pub command: Vec<String>,
@@ -1551,6 +1551,8 @@ struct Diagnostic {
     message: String,
     primary: Location,
     #[serde(default)]
+    notes: Vec<String>,
+    #[serde(default)]
     fixes: Vec<FixPlan>,
 }
 
@@ -1673,12 +1675,13 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<Chec
         }
     }
     for m in &test.messages {
-        if !parsed
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains(m.as_str()))
-        {
-            problems.push(format!("no diagnostic message contains `{m}`"));
+        let m = m.as_str();
+        if !parsed.diagnostics.iter().any(|d| {
+            d.message.contains(m)
+                || d.notes.iter().any(|n| n.contains(m))
+                || d.fixes.iter().any(|f| f.message.contains(m))
+        }) {
+            problems.push(format!("no diagnostic message, note or fix contains `{m}`"));
         }
     }
 
@@ -2004,6 +2007,16 @@ mod tests {
             .err()
             .unwrap()
             .contains("named fix"));
+        let noted = doc.replace(
+            r#""primary""#,
+            r#""notes":["a named fix applies"],"primary""#,
+        );
+        assert!(check_diagnostics(&t, &output(1, &noted)).is_ok());
+        let fixed = doc.replace(
+            r#""primary""#,
+            r#""fixes":[{"message":"write the named fix","safety":"suggestion","edits":[]}],"primary""#,
+        );
+        assert!(check_diagnostics(&t, &output(1, &fixed)).is_ok());
     }
 
     #[test]

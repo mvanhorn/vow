@@ -56,7 +56,7 @@ Directives are comments of the form `// key: value`, read from anywhere in the t
 | `// unchanged: file` | command tests only: the command must leave `file` as it was; repeatable |
 | `// contains: file text` | command tests only: after the command, `file` must contain `text`; repeatable |
 | `// previous-release: tag dir` | command tests only: before the command runs, the copy becomes a git repository whose commit tagged `tag` holds the contents of `dir`, followed by a commit of the rest of the test |
-| `// message: text` | diagnostics tests only: some reported diagnostic's message must contain `text`; repeatable |
+| `// message: text` | diagnostics tests only: the message, a note or a fix of some reported diagnostic must contain `text`; repeatable |
 
 In a package test, a `vow.toml` may hold `# error:` and `# warning:` directives in TOML comments, for diagnostics whose primary location is in the manifest; the columns count from the start of the manifest line.
 
@@ -81,7 +81,7 @@ A diagnostics test passes when:
 - the diagnostics reported (by severity, code, file and full span) are exactly the ones the directives list. Warnings are compared when the test expects no error, so a program under `accepts/` fails on any warning it does not list, and when the test has a `// warning:` directive;
 - `vow check` exits with 1 when it reports an error and 0 otherwise (16.6), never 3;
 - the document's `errors` and `warnings` counts match the list when it is not truncated (16.5);
-- every message is non-empty and starts lowercase (16.1), and every `// message:` fragment appears in some message;
+- every message is non-empty and starts lowercase (16.1), and every `// message:` fragment appears in some message, note or fix;
 - every fix has safety `safe` or `suggestion`, a message, and edits that do not overlap (16.7);
 - applying every safe fix to a copy of the test and checking it again removes each fixed error and introduces no new one (16.7).
 
