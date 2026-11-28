@@ -2107,6 +2107,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let sig = fn_sig(self.l.db, item).sig.clone();
         let name = info(self.l.db, item).map(|i| i.name).unwrap_or_default();
         let std = vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db));
+        if std
+            && name == "push_str"
+            && sig.self_param.is_some()
+            && matches!(avs.as_slice(), [Arg::Inout(builder), Arg::Val(_)]
+                if matches!(self.l.p.types.get(self.place_ty(builder)), Type::StrBuilder))
+        {
+            // The prelude wrapper only forwards these arguments. Lower
+            // its borrowed string at the call site to avoid an owned call.
+            return self.intrinsic("__sb_push_str", &[], avs, ty, loc);
+        }
         // These prelude methods operate modulo the receiver's bit width.
         // Keeping that width also avoids checked conversions through signed Int.
         if std && sig.self_param.is_some() && matches!(self.l.p.types.get(ty), Type::Int { .. }) {

@@ -35,6 +35,24 @@ pub(crate) fn define<'ctx>(
         .map_err(|e| e.to_string())?;
 
     let mut default = done;
+    if module.get_function("vow_program_arg").is_some()
+        || module.get_function("vow_program_arg_count").is_some()
+    {
+        let set_args = module.add_function(
+            "vow_rt_set_args",
+            ctx.void_type().fn_type(&args, false),
+            None,
+        );
+        let argc = if program.tests.is_empty() {
+            main.get_nth_param(0).unwrap()
+        } else {
+            int.const_int(1, false).into()
+        };
+        let argv = [argc.into(), main.get_nth_param(1).unwrap().into()];
+        builder
+            .build_call(set_args, &argv, "")
+            .map_err(|e| e.to_string())?;
+    }
     let mut cases = Vec::new();
     for (test, id) in program
         .tests

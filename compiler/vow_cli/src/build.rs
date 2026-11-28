@@ -230,7 +230,9 @@ pub fn test(o: BuildOpts) -> ExitCode {
         let out = match &native {
             None => {
                 let r = vow_ir::interp::run_on_big_stack(|| {
-                    vow_ir::interp::Interp::new(&p).run_entry(*f)
+                    vow_ir::interp::Interp::new(&p)
+                        .with_argv(vec![o.path.to_string_lossy().into_owned()])
+                        .run_entry(*f)
                 });
                 match r {
                     Ok(out) => TestOut {
@@ -422,7 +424,10 @@ pub fn run(o: BuildOpts) -> ExitCode {
         };
     }
     let r = vow_ir::interp::run_on_big_stack(|| {
-        let mut it = vow_ir::interp::Interp::new(&p);
+        let argv = std::iter::once(o.path.to_string_lossy().into_owned())
+            .chain(o.args)
+            .collect();
+        let mut it = vow_ir::interp::Interp::new(&p).with_argv(argv);
         it.passthrough = true;
         it.run_main()
     });

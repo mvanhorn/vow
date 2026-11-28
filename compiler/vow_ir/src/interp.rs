@@ -94,6 +94,7 @@ pub struct Interp<'p> {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     stdin: Option<Vec<u8>>,
+    argv: Vec<String>,
     /// Location of the current statement in each active frame.
     stack: Vec<u32>,
     pub copies: usize,
@@ -128,6 +129,7 @@ impl<'p> Interp<'p> {
             stdout: Vec::new(),
             stderr: Vec::new(),
             stdin: None,
+            argv: Vec::new(),
             stack: Vec::new(),
             copies: 0,
             live: 0,
@@ -139,6 +141,11 @@ impl<'p> Interp<'p> {
 
     pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
         self.stdin = Some(input);
+        self
+    }
+
+    pub fn with_argv(mut self, argv: Vec<String>) -> Self {
+        self.argv = argv;
         self
     }
 
@@ -1067,9 +1074,10 @@ impl<'p> Interp<'p> {
                 let V::List(c) = a[0] else {
                     return internal("SbFinish of a non-builder");
                 };
-                let bytes = std::mem::take(self.sb_bytes(c)?);
-                self.dec(c)?;
-                Ok(self.new_str(bytes))
+                // Transfer the argument's reference to the string. A live
+                // builder sharing these bytes detaches on its next append.
+                let len = self.sb_bytes(c)?.len();
+                Ok(V::Str(c, 0, len))
             }
             ListNew => Ok(V::List(self.alloc(CellData::List(Vec::new())))),
             ListLen => {
@@ -1315,6 +1323,46 @@ impl<'p> Interp<'p> {
                 };
                 self.stdin = Some(Vec::new());
                 Ok(self.new_str(input))
+            }
+            EnvArgCount => Ok(V::Int(self.argv.len() as i128)),
+            FsBytes => {
+                let V::List(cell) = a[2] else {
+                    return internal("FsBytes expects a byte list");
+                };
+                let input = self
+                    .list_items(cell)?
+                    .iter()
+                    .map(|v| Self::int(v).map(|n| n as u8))
+                    .collect::<R<Vec<_>>>()?;
+                let path = std::str::from_utf8(self.str_bytes(&a[1])?).expect("Vow Str is UTF-8");
+                let (status, data) =
+                    crate::text_file::execute_bytes(Self::int(&a[0])? != 0, path, &input);
+                let items = data.into_iter().map(|b| V::Int(b.into())).collect();
+                Ok(V::Struct(vec![
+                    V::Int(status.into()),
+                    V::List(self.alloc(CellData::List(items))),
+                ]))
+            }
+            FsText => {
+                let path = std::str::from_utf8(self.str_bytes(&a[1])?).expect("Vow Str is UTF-8");
+                let (status, value) = crate::text_file::execute(
+                    Self::int(&a[0])? as i64,
+                    path,
+                    self.str_bytes(&a[2])?,
+                );
+                Ok(V::Struct(vec![
+                    V::Int(status as i128),
+                    self.new_str(value.into_bytes()),
+                ]))
+            }
+            EnvArg => {
+                let index = Self::int(&a[0])? as usize;
+                let bytes = self
+                    .argv
+                    .get(index)
+                    .map(|s| s.as_bytes().to_vec())
+                    .unwrap_or_default();
+                Ok(self.new_str(bytes))
             }
             Panic => {
                 let msg = String::from_utf8_lossy(self.str_bytes(&a[0])?).into_owned();
