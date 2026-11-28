@@ -812,18 +812,26 @@ impl Infer<'_> {
             // `F: fn() + Send`: a function argument is sendable when the
             // closure it is captures only sendable values (3.8).
             if Some(*iface) == self.b.send && matches!(self.resolve(&t), Ty::Fn(_)) {
-                let arg = c.decl.as_ref().and_then(|(_, decl)| {
-                    decl.iter()
-                        .position(|d| matches!(d, Ty::Param(_, _, n) if !pname.is_empty() && &**n == pname.as_str()))
-                        .and_then(|i| arg_nodes.get(i))
-                        .and_then(|a| exprs(a).next())
-                });
-                if let Some(e) = arg {
-                    if let Some((name, why)) = self.fn_value_unsendable(&e) {
-                        let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("`{}` requires its type parameter `{pname}` to be sendable, but this function captures `{name}`, {why}", c.name))
-                            .label(format!("captures `{name}`"))
-                            .note("a function value is sendable when everything it captures is (3.8); pass a closure or a named function whose captures can be sent");
-                        self.err(d);
+                // Every argument declared as `F` is checked, not just the first.
+                let args: Vec<SyntaxNode> = c
+                    .decl
+                    .as_ref()
+                    .map(|(_, decl)| {
+                        decl.iter()
+                            .enumerate()
+                            .filter(|(_, d)| matches!(d, Ty::Param(_, _, n) if !pname.is_empty() && &**n == pname.as_str()))
+                            .filter_map(|(i, _)| arg_nodes.get(i).and_then(|a| exprs(a).next()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !args.is_empty() {
+                    for e in &args {
+                        if let Some((name, why)) = self.fn_value_unsendable(e) {
+                            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("`{}` requires its type parameter `{pname}` to be sendable, but this function captures `{name}`, {why}", c.name))
+                                .label(format!("captures `{name}`"))
+                                .note("a function value is sendable when everything it captures is (3.8); pass a closure or a named function whose captures can be sent");
+                            self.err(d);
+                        }
                     }
                     continue;
                 }
@@ -886,14 +894,7 @@ impl Infer<'_> {
                         let tail = b
                             .children()
                             .filter(|c| crate::infer::is_expr(c.kind()))
-                            .last()
-                            .and_then(|t| {
-                                if t.kind() == BLOCK {
-                                    crate::stmt::block_tail(&t)
-                                } else {
-                                    Some(t)
-                                }
-                            });
+                            .last();
                         leaks = tail.is_some_and(|t| self.captures_scope(&t));
                     }
                 }
@@ -908,12 +909,12 @@ impl Infer<'_> {
         ret
     }
 
-    /// For `Iterable`, the effects of the iterator it returns are included.
     /// The effects of the operations a generic function may perform through
     /// a bound `t: iface`, once `t` is known (8.5): the implementation's
     /// declared effects for each method of the interface, or the interface
     /// method's own for a default method and for `any I`. A type parameter
-    /// forwards them on to its own instantiation.
+    /// forwards them on to its own instantiation. For `Iterable`, the effects
+    /// of the iterator it returns are included.
     pub fn instance_effects(&self, t: &Ty, iface: ItemId, depth: u32) -> Effects {
         let r = self.resolve(t);
         if depth > 4 {
@@ -1084,10 +1085,16 @@ impl Infer<'_> {
                 // A default interface method on a concrete type runs that
                 // type's implementations of the interface (8.5).
                 if info(self.db, m.owner).map(|i| i.kind) == Some(ItemKind::Interface) {
-                    if matches!(r, Ty::Param(..) | Ty::Assoc(..)) {
-                        // Through a bound, a generic function forwards the
-                        // method's effects to its instantiation (8.5).
-                        c.star_value = true;
+                    if matches!(&r, Ty::Param(o, _, _) if *o == self.item) {
+                        // Through a bound on this function's own type
+                        // parameter, the method's effects are charged where
+                        // the function is instantiated (8.5). Its arguments'
+                        // effects are still performed here.
+                        c.effects = Effects::NONE;
+                    } else if matches!(r, Ty::Param(..) | Ty::Assoc(..)) {
+                        // An impl's or interface's type parameter, or an
+                        // associated type: nothing charges an instantiation
+                        // later, so the interface's declared effects apply.
                     } else {
                         c.effects = c.effects.union(self.instance_effects(&r, m.owner, 0));
                     }
@@ -1373,10 +1380,16 @@ impl Infer<'_> {
             PAREN_EXPR => exprs(e)
                 .next()
                 .and_then(|x| self.value_unsendable_in(&x, strict)),
-            BLOCK => match crate::stmt::block_tail(e) {
-                Some(x) => self.value_unsendable_in(&x, strict),
-                None => None,
-            },
+            BLOCK => {
+                let sp = e.trimmed_span();
+                if let Some(bad) = self.block_unsendable.get(&(sp.start, sp.end)) {
+                    return Some(bad.clone());
+                }
+                match crate::stmt::block_tail(e) {
+                    Some(x) => self.value_unsendable_in(&x, strict),
+                    None => None,
+                }
+            }
             IF_EXPR => e
                 .children()
                 .filter(|c| matches!(c.kind(), BLOCK | IF_EXPR))
@@ -1390,6 +1403,17 @@ impl Infer<'_> {
                         .last()
                         .and_then(|x| self.value_unsendable_in(&x, strict))
                 }),
+            // An aggregate carries whatever its elements capture: a tuple,
+            // list or struct literal, or a call's arguments such as `Some(f)`.
+            TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST => e
+                .children()
+                .find_map(|c| self.value_unsendable_in(&c, false))
+                .or_else(unknown),
+            CALL_EXPR => e
+                .children()
+                .filter(|c| c.kind() == ARG_LIST)
+                .find_map(|c| self.value_unsendable_in(&c, false))
+                .or_else(unknown),
             _ => unknown(),
         }
     }

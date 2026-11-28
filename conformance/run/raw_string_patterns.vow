@@ -1,0 +1,18 @@
+// spec: 1.8.3, 5.2
+// Raw strings in patterns match their contents, as literals and as range
+// bounds.
+fn kind(c: Str) -> Int {
+    match c {
+        r#"say "hi""# => 1,
+        r"x" => 2,
+        r"a"..=r#"z"# => 3,
+        _ => 0,
+    }
+}
+
+fn main() uses io {
+    print(kind("say \"hi\""))
+    print(kind("x"))
+    print(kind("m"))
+    print(kind("A"))
+}

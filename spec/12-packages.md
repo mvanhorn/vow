@@ -102,7 +102,7 @@ The `[policy]` table caps the effects each dependency may use. A dependency with
 
 Effects that reach a dependency's code from the caller, through `uses *` parameters (8.4) and type arguments (8.5), belong to the caller, not to the dependency.
 
-Native code is not effect-checked (18.1). A dependency that calls, directly or transitively, any function bound to native code counts as using every built-in effect, so its cap must allow all nine of them; any narrower cap is rejected (E0808) with the call path to the bound function.
+Native code is not effect-checked (18.1). A dependency that calls, directly or transitively, any function bound to native code counts as using every built-in effect, so its cap must allow all nine of them; any narrower cap is rejected (E0808) with the call path to the bound function. Every call into native code has the `ffi` effect (18.1), so the check is made on effects: a call in the dependency that uses `ffi`, including one to a Vow function that declares `uses ffi`, counts as reaching native code.
 
 A dependency's own `[effects]` cap, if it has one, applies to it as well; the stricter of the two wins.
 

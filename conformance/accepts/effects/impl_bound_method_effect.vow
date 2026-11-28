@@ -1,0 +1,28 @@
+// spec: 8.5, 8.6
+// mode: check
+// The near miss: the impl method declares the interface method's effect.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+struct Loud {}
+
+impl Logger for Loud {
+    fn log(self, msg: Str) uses io {
+        print(msg)
+    }
+}
+
+struct Wrap[T] {
+    inner: T,
+}
+
+impl[T: Logger] Wrap[T] {
+    fn go(self) uses io {
+        self.inner.log("x")
+    }
+}
+
+fn main() uses io {
+    Wrap { inner: Loud {} }.go()
+}

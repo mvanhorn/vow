@@ -150,6 +150,9 @@ pub struct Infer<'a> {
     /// The first capture of each closure checked so far that cannot cross
     /// tasks, by the closure's span (3.8, 13.8).
     pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
+    /// What a block's tail value captures, recorded before the block's
+    /// locals go out of scope (3.8, 13.2).
+    pub block_unsendable: HashMap<(u32, u32), (String, String)>,
     /// The declaration each use of a local resolved to, by the use's span.
     pub use_decl: HashMap<(u32, u32), (u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
@@ -216,6 +219,7 @@ impl<'a> Infer<'a> {
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
             closure_unsendable: HashMap::new(),
+            block_unsendable: HashMap::new(),
             use_decl: HashMap::new(),
             discard_tail: false,
             rec: None,
@@ -459,19 +463,16 @@ impl<'a> Infer<'a> {
                 if x != y || xb.len() != yb.len() {
                     return false;
                 }
-                let pairs: Vec<(Ty, Ty)> = xb
+                let pairs: Option<Vec<(Ty, Ty)>> = xb
                     .iter()
                     .map(|(n, t)| {
-                        (
-                            t.clone(),
-                            yb.iter().find(|(m, _)| m == n).map(|(_, u)| u.clone()),
-                        )
+                        let (_, u) = yb.iter().find(|(m, _)| m == n)?;
+                        Some((t.clone(), u.clone()))
                     })
-                    .map(|(t, u)| (t, u.unwrap_or(Ty::Error)))
                     .collect();
-                if xb.iter().any(|(n, _)| !yb.iter().any(|(m, _)| m == n)) {
+                let Some(pairs) = pairs else {
                     return false;
-                }
+                };
                 pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
             }
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
@@ -497,6 +498,33 @@ impl<'a> Infer<'a> {
     /// Checks that a value of type `found` can be used where `want` is
     /// expected, reporting E0301 at `span` if not. Values convert to
     /// `any I` when they implement `I` (7.10).
+    /// `found` with the effects of `want` when both are function types and
+    /// `found`'s effects are a strict subset of `want`'s (2.11).
+    fn widened_fn(found: &Ty, want: &Ty) -> Option<Ty> {
+        let (Ty::Fn(ff), Ty::Fn(wf)) = (found, want) else {
+            return None;
+        };
+        (!ff.star && !wf.star && ff.effects != wf.effects && wf.effects.contains(ff.effects)).then(
+            || {
+                Ty::Fn(Arc::new(FnTy {
+                    effects: wf.effects,
+                    ..(**ff).clone()
+                }))
+            },
+        )
+    }
+
+    /// `unify`, also letting a function value with fewer effects stand where
+    /// one with more is expected: an `if` or `match` branch, or a list
+    /// element, against the type the others or the context fix (2.11).
+    pub fn unify_widening(&mut self, found: &Ty, want: &Ty) -> bool {
+        let (f, w) = (self.resolve(found), self.resolve(want));
+        match Self::widened_fn(&f, &w) {
+            Some(widened) => self.unify(&widened, &w),
+            None => self.unify(found, want),
+        }
+    }
+
     pub fn coerce(&mut self, found: &Ty, want: &Ty, span: Span) -> bool {
         let w = self.shallow(want);
         let f = self.shallow(found);
@@ -526,18 +554,12 @@ impl<'a> Infer<'a> {
         }
         // A function value whose effects are a subset of the expected
         // type's converts to it (2.11).
-        if let (Ty::Fn(ff), Ty::Fn(wf)) = (&f, &w) {
-            if !ff.star && !wf.star && ff.effects != wf.effects && wf.effects.contains(ff.effects) {
-                let widened = Ty::Fn(Arc::new(FnTy {
-                    effects: wf.effects,
-                    ..(**ff).clone()
-                }));
-                if self.unify(&widened, &w) {
-                    return true;
-                }
-                self.mismatch(found, want, span);
-                return false;
+        if let Some(widened) = Self::widened_fn(&f, &w) {
+            if self.unify(&widened, &w) {
+                return true;
             }
+            self.mismatch(found, want, span);
+            return false;
         }
         // `T` where `T?` is expected is not converted implicitly.
         if self.unify(&f, &w) {

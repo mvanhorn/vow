@@ -1548,9 +1548,19 @@ fn list_shape(p: &Pat, exact: &mut Option<usize>, pre: &mut usize, suf: &mut usi
 
 /// Whether a string literal's text, with its quotes, holds one scalar.
 fn single_scalar(text: &str) -> bool {
+    // A raw string, `r"a"` or `r#"a"#`, has no escapes (1.8.3).
+    if let Some(raw) = text.strip_prefix('r') {
+        let hashes = raw.len() - raw.trim_start_matches('#').len();
+        let close = format!("\"{}", "#".repeat(hashes));
+        let inner = raw[hashes..]
+            .strip_prefix('"')
+            .and_then(|t| t.strip_suffix(close.as_str()));
+        return inner.is_some_and(|t| t.chars().count() == 1);
+    }
     let inner = text
         .strip_prefix('"')
         .and_then(|t| t.strip_suffix('"'))
+        .or_else(|| text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')))
         .unwrap_or(text);
     match inner.strip_prefix('\\') {
         Some(esc) => {

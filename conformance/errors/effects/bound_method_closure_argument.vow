@@ -1,0 +1,14 @@
+// spec: 8.5, 8.4
+// A closure passed to an interface method through a bound still performs
+// its effects in the generic function.
+fn logged[I: Iterator](it: I) -> Int {
+    var n = 0
+    for _x in it.map(fn(x) { print("seen"); x }) { // error: E0404 @15-49
+        n = n + 1
+    }
+    n
+}
+
+fn main() uses io {
+    print(logged([1, 2].iter()))
+}

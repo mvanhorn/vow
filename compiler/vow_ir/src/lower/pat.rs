@@ -370,7 +370,11 @@ impl FnCx<'_, '_> {
     /// The constant a literal pattern denotes, of IR type `t`.
     fn literal_pat_value(&mut self, p: &SyntaxNode, t: TyId) -> Operand {
         let neg = p.child_tokens().any(|x| x.kind() == MINUS);
-        if let Some(s) = p.child(STRING) {
+        // A raw string has no `STRING_TEXT`; it is read from its token below.
+        if let Some(s) = p
+            .child(STRING)
+            .filter(|s| !s.child_tokens().any(|x| x.kind() == RAW_STRING))
+        {
             let text: String = s
                 .child_tokens()
                 .filter(|x| x.kind() == STRING_TEXT)
@@ -403,12 +407,17 @@ impl FnCx<'_, '_> {
                 Operand::Const(Const::Float(if neg { -v } else { v }), t)
             }
             _ => {
+                // `r#"a"#` is `a`: strip the `r`, then the hashes and quote
+                // on each side, without eating quotes or hashes inside.
                 let s = tok.text();
-                let inner = s
-                    .trim_start_matches('r')
-                    .trim_matches('#')
-                    .trim_matches('"')
-                    .trim_matches('\'');
+                let inner = match s.strip_prefix('r') {
+                    Some(raw) => {
+                        let h = raw.len() - raw.trim_start_matches('#').len();
+                        raw.get(h + 1..raw.len().saturating_sub(h + 1))
+                            .unwrap_or("")
+                    }
+                    None => s.trim_matches('\''),
+                };
                 self.str_const(inner)
             }
         }

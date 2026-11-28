@@ -736,7 +736,7 @@ impl Infer<'_> {
             let w = self.shallow(&elem);
             if let Ty::Any(..) = w {
                 self.coerce(&t, &w, e.trimmed_span());
-            } else if !self.unify(&t, &elem) {
+            } else if !self.unify_widening(&t, &elem) {
                 let es = self.show(&elem);
                 let ts = self.show(&t);
                 let d = Diagnostic::error(

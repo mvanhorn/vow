@@ -10,7 +10,8 @@ fn f(x: Float) -> Int {
 fn g(s: Str) -> Int {
     match s {
         "aa"..="z" => 1, // error: E0502 @9-13
-        _ => 2,
+        r"A"..=r#"ZZ"# => 2, // error: E0502 @16-23
+        _ => 3,
     }
 }
 

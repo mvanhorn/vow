@@ -1,0 +1,28 @@
+// spec: 8.5, 8.6
+// An impl's type parameter is not instantiated by a later call, so a method
+// called through its bound charges the interface's declared effects.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+struct Loud {}
+
+impl Logger for Loud {
+    fn log(self, msg: Str) uses io {
+        print(msg)
+    }
+}
+
+struct Wrap[T] {
+    inner: T,
+}
+
+impl[T: Logger] Wrap[T] {
+    fn go(self) {
+        self.inner.log("x") // error: E0404 @9-28
+    }
+}
+
+fn main() uses io {
+    Wrap { inner: Loud {} }.go()
+}

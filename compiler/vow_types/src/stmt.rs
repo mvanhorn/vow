@@ -60,6 +60,9 @@ impl Infer<'_> {
         }
         if stmts.last().is_none_or(|s| s.kind() != EXPR_STMT) {
             ty = Ty::unit();
+        } else if let Some(bad) = block_tail(n).and_then(|t| self.value_unsendable(&t)) {
+            let sp = n.trimmed_span();
+            self.block_unsendable.insert((sp.start, sp.end), bad);
         }
         self.pop_scope();
         self.diverged = diverged;
@@ -666,9 +669,20 @@ impl Infer<'_> {
                     et
                 } else if self.is_never(&et) {
                     tt
+                } else if let Some(w) = want.filter(|w| matches!(self.resolve(w), Ty::Fn(_))) {
+                    // Both branches convert to the expected function type,
+                    // which may have more effects than either (2.11).
+                    let w = w.clone();
+                    for (t, b) in [(&tt, then.as_ref()), (&et, Some(e))] {
+                        if !self.unify_widening(t, &w) {
+                            let span = b.map(crate::call::tail_span).unwrap_or(n.trimmed_span());
+                            self.mismatch(t, &w, span);
+                        }
+                    }
+                    w
                 } else {
                     if (want.is_none() || !self.resolve(want.unwrap()).is_unit())
-                        && !self.unify(&tt, &et)
+                        && !self.unify_widening(&et, &tt)
                     {
                         let a = self.show(&tt);
                         let b = self.show(&et);
@@ -752,7 +766,7 @@ impl Infer<'_> {
                         Some(r) => {
                             let r = r.clone();
                             if (!self.resolve(&r).is_unit() || first_ty.is_some())
-                                && !self.unify(&t, &r)
+                                && !self.unify_widening(&t, &r)
                             {
                                 let a = self.show(&r);
                                 let b2 = self.show(&t);
