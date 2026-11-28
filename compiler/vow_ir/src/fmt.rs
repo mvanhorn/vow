@@ -1,5 +1,5 @@
-//! Printed forms of floats (spec 2.17) and float parsing, shared by the
-//! interpreter and the compiler's constant folding.
+//! Numeric formatting (spec 2.17) and float parsing, shared by the compiler,
+//! interpreter and native runtime.
 
 /// Decimal digits of a signed or unsigned 64-bit integer.
 pub fn integer(bits: i64, unsigned: bool, buf: &mut [u8; 20]) -> &[u8] {
@@ -9,13 +9,26 @@ pub fn integer(bits: i64, unsigned: bool, buf: &mut [u8; 20]) -> &[u8] {
         bits.unsigned_abs()
     };
     let mut i = buf.len();
-    loop {
+    // Emit two digits per division. Indexing this table preserves the
+    // leading zero in internal pairs such as the middle of 10001.
+    const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+        2021222324252627282930313233343536373839\
+        4041424344454647484950515253545556575859\
+        6061626364656667686970717273747576777879\
+        8081828384858687888990919293949596979899";
+    while n >= 100 {
+        let pair = (n % 100) as usize * 2;
+        i -= 2;
+        buf[i..i + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+        n /= 100;
+    }
+    if n < 10 {
         i -= 1;
-        buf[i] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
+        buf[i] = b'0' + n as u8;
+    } else {
+        let pair = n as usize * 2;
+        i -= 2;
+        buf[i..i + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
     }
     if !unsigned && bits < 0 {
         i -= 1;
