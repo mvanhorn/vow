@@ -74,3 +74,48 @@ fn idle_worker_steals_from_an_occupied_submitter() {
     assert_eq!(unsafe { vow_sched_run(2, Some(root), arg) }, 0);
     assert_eq!(shared.stolen.load(Ordering::Relaxed), 1);
 }
+
+#[test]
+fn nested_scopes_join_descendants_without_draining_unrelated_work() {
+    use vow_platform::sched::vow_sched_scope;
+    extern "C" fn add(_: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        unsafe { &*arg.cast::<AtomicUsize>() }.fetch_add(1, Ordering::Relaxed);
+    }
+    extern "C" fn submit(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        for _ in 0..32 {
+            assert_eq!(unsafe { vow_sched_submit(worker, Some(add), arg) }, 0);
+        }
+    }
+    extern "C" fn inner(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        for _ in 0..16 {
+            assert_eq!(unsafe { vow_sched_submit(worker, Some(submit), arg) }, 0);
+        }
+    }
+    extern "C" fn scope_tree(worker: *const VowSchedWorker<'_>, _: *mut c_void) {
+        let count = AtomicUsize::new(0);
+        let arg = std::ptr::from_ref(&count).cast_mut().cast();
+        assert_eq!(unsafe { vow_sched_scope(worker, Some(inner), arg) }, 0);
+        assert_eq!(count.load(Ordering::Relaxed), 512);
+    }
+    extern "C" fn single(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        assert_eq!(unsafe { vow_sched_submit(worker, Some(add), arg) }, 0);
+        assert_eq!(unsafe { vow_sched_scope(worker, Some(scope_tree), arg) }, 0);
+        assert_eq!(
+            unsafe { &*arg.cast::<AtomicUsize>() }.load(Ordering::Relaxed),
+            0
+        );
+    }
+    let unrelated = AtomicUsize::new(0);
+    let arg = std::ptr::from_ref(&unrelated).cast_mut().cast();
+    assert_eq!(unsafe { vow_sched_run(1, Some(single), arg) }, 0);
+    assert_eq!(unrelated.load(Ordering::Relaxed), 1);
+    extern "C" fn concurrent(worker: *const VowSchedWorker<'_>, arg: *mut c_void) {
+        for _ in 0..32 {
+            assert_eq!(
+                unsafe { vow_sched_submit(worker, Some(scope_tree), arg) },
+                0
+            );
+        }
+    }
+    assert_eq!(unsafe { vow_sched_run(4, Some(concurrent), arg) }, 0);
+}

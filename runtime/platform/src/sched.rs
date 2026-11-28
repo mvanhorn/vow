@@ -4,11 +4,20 @@
 use crate::error::{from_io, status, VowStatus, VOW_E_INVALID_INPUT, VOW_OK};
 use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 
 pub type VowSchedEntry = extern "C" fn(*const VowSchedWorker<'_>, *mut c_void);
 
+#[derive(Default)]
+struct Group {
+    // Accessed under the pool state lock, shared by all entries in this scope.
+    pending: AtomicUsize,
+    changed: Condvar,
+}
+
 struct Job {
+    group: Option<Arc<Group>>,
     entry: VowSchedEntry,
     arg: *mut c_void,
 }
@@ -31,31 +40,73 @@ struct Pool {
 pub struct VowSchedWorker<'a> {
     pool: &'a Pool,
     index: usize,
+    group: Option<&'a Arc<Group>>,
 }
 
-fn work(pool: &Pool, index: usize) {
-    let worker = VowSchedWorker { pool, index };
+fn work(pool: &Pool, index: usize, joining: Option<&Arc<Group>>) {
     let mut state = pool.state.lock().unwrap();
     loop {
-        if state.pending == 0 {
+        let pending = joining.map_or(state.pending, |g| g.pending.load(Ordering::Relaxed));
+        if pending == 0 {
             return;
         }
         let n = state.queues.len();
-        let job = state.queues[index]
-            .pop_front()
-            .or_else(|| (1..n).find_map(|offset| state.queues[(index + offset) % n].pop_front()));
+        let job = (0..n).find_map(|offset| {
+            let queue = &mut state.queues[(index + offset) % n];
+            if let Some(group) = joining {
+                // An unrelated entry may depend on this scope returning.
+                let pos = queue
+                    .iter()
+                    .position(|job| job.group.as_ref().is_some_and(|g| Arc::ptr_eq(g, group)))?;
+                queue.remove(pos)
+            } else {
+                queue.pop_front()
+            }
+        });
         if let Some(job) = job {
             drop(state);
+            let worker = VowSchedWorker {
+                pool,
+                index,
+                group: job.group.as_ref(),
+            };
             (job.entry)(&worker, job.arg);
             state = pool.state.lock().unwrap();
+            if let Some(group) = job.group {
+                if group.pending.fetch_sub(1, Ordering::Relaxed) == 1 {
+                    group.changed.notify_one();
+                }
+            }
             state.pending -= 1;
             if state.pending == 0 {
                 pool.ready.notify_all();
             }
         } else {
-            state = pool.ready.wait(state).unwrap();
+            let signal = joining.map_or(&pool.ready, |group| &group.changed);
+            state = signal.wait(state).unwrap();
         }
     }
+}
+
+/// Open a scope on the calling worker and help its children until all return.
+#[no_mangle]
+pub unsafe extern "C" fn vow_sched_scope(
+    worker: *const VowSchedWorker<'_>,
+    entry: Option<VowSchedEntry>,
+    arg: *mut c_void,
+) -> VowStatus {
+    let (Some(parent), Some(entry)) = (worker.as_ref(), entry) else {
+        return status(VOW_E_INVALID_INPUT);
+    };
+    let group = Arc::new(Group::default());
+    let nested = VowSchedWorker {
+        pool: parent.pool,
+        index: parent.index,
+        group: Some(&group),
+    };
+    entry(&nested, arg);
+    work(parent.pool, parent.index, Some(&group));
+    VOW_OK
 }
 
 /// Run the root entry and its descendants to completion. Worker startup is
@@ -84,14 +135,18 @@ pub unsafe extern "C" fn vow_sched_run(
             pool.state.lock().unwrap().queues.push(VecDeque::new());
             let pool = &pool;
             if let Err(error) =
-                std::thread::Builder::new().spawn_scoped(scope, move || work(pool, index))
+                std::thread::Builder::new().spawn_scoped(scope, move || work(pool, index, None))
             {
                 pool.state.lock().unwrap().pending = 0;
                 pool.ready.notify_all();
                 return from_io(&error);
             }
         }
-        pool.state.lock().unwrap().queues[0].push_back(Job { entry, arg });
+        pool.state.lock().unwrap().queues[0].push_back(Job {
+            group: None,
+            entry,
+            arg,
+        });
         pool.ready.notify_one();
         VOW_OK
     })
@@ -108,7 +163,15 @@ pub unsafe extern "C" fn vow_sched_submit(
         return status(VOW_E_INVALID_INPUT);
     };
     let mut state = worker.pool.state.lock().unwrap();
-    state.queues[worker.index].push_back(Job { entry, arg });
+    if let Some(group) = worker.group {
+        group.pending.fetch_add(1, Ordering::Relaxed);
+        group.changed.notify_one();
+    }
+    state.queues[worker.index].push_back(Job {
+        group: worker.group.cloned(),
+        entry,
+        arg,
+    });
     state.pending += 1;
     drop(state);
     worker.pool.ready.notify_one();

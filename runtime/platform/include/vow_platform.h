@@ -160,6 +160,10 @@ typedef void (*vow_sched_entry)(const VowSchedWorker *worker, void *arg);
  * workers (>0). Returns after all entries and worker threads have exited.
  * Worker creation failure returns an error without invoking root. */
 vow_status vow_sched_run(size_t workers, vow_sched_entry root, void *arg);
+/* On the calling worker, run body with a fresh scope on the same pool.
+ * Returns once all entries submitted through the new scope have finished.
+ * Invoke from the worker thread that received the context. */
+vow_status vow_sched_scope(const VowSchedWorker *worker, vow_sched_entry body, void *arg);
 /* worker is borrowed for its entry invocation. Submitted arg must remain
  * live for the new invocation and be safe to access on another thread. */
 vow_status vow_sched_submit(const VowSchedWorker *worker, vow_sched_entry entry, void *arg);
