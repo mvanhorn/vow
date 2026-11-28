@@ -1,0 +1,18 @@
+// spec: 8.4, 13.2
+// mode: check
+import task
+struct Pair { a: Int, b: Int }
+
+fn nested() uses task {
+    task.scope(fn(s) {
+        task.scope(fn(_inner) { let _ = s.spawn(fn() => 42).join() })
+    })
+}
+fn mapped(xs: [Int], f: fn(Int) -> Int uses *) -> [Pair] {
+    let ys = xs.map(fn(x) => Pair { a: f(x), b: x })
+    ys
+}
+fn sorted(xs: [Int], f: fn(Int) -> Int uses *) -> [Int] {
+    xs.sorted_by_key(fn(x) => f(x))
+}
+fn main() {}

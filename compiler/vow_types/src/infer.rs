@@ -42,6 +42,7 @@ pub struct Local {
     pub star: bool,
     /// Parameter captured by this binding, including callbacks that are Send.
     pub captured_star: Option<String>,
+    pub captures_scope: bool,
     /// Declared by `let` with a type the checker had to infer, for E0308.
     pub let_span: Option<Span>,
     /// Read at least once.
@@ -64,6 +65,8 @@ pub struct LoopCx {
     pub is_loop: bool,
     pub broke: bool,
     pub discard_break_value: bool,
+    pub break_scope: bool,
+    pub break_star: Option<String>,
     /// Function-typed locals that a spawn in the body sent while they were
     /// sendable: the local, its name, and the spawn's argument. A later
     /// assignment in the body reaches the spawn on the next iteration.
@@ -164,6 +167,7 @@ pub struct Infer<'a> {
     /// closure or local read captures, by its span; such a closure cannot
     /// outlive the call even when the parameter is also `Send` (8.4).
     pub value_star: HashMap<(u32, u32), String>,
+    pub scope_values: std::collections::HashSet<(u32, u32)>,
     /// The declaration each use of a local resolved to, by the use's span.
     pub use_decl: HashMap<(u32, u32), (u32, u32)>,
     /// Capture status at a local read, retained after its arm scope closes.
@@ -175,6 +179,8 @@ pub struct Infer<'a> {
     pub discard_tail: bool,
     /// Callback arguments that cannot contribute captures to the call result.
     pub nonescaping_args: std::collections::HashSet<(u32, u32)>,
+    /// Calls whose inferred result cannot contain a closure or task scope.
+    pub plain_call_results: std::collections::HashSet<(u32, u32)>,
     pub discard_leaves: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
     pub rec: Option<Box<crate::record::Record>>,
@@ -240,11 +246,13 @@ impl<'a> Infer<'a> {
             closure_unsendable: HashMap::new(),
             block_unsendable: HashMap::new(),
             value_star: HashMap::new(),
+            scope_values: Default::default(),
             use_decl: HashMap::new(),
             local_captures: Default::default(),
             diverging_values: Default::default(),
             discard_tail: false,
             nonescaping_args: Default::default(),
+            plain_call_results: Default::default(),
             discard_leaves: Default::default(),
             rec: None,
         }

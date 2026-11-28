@@ -208,11 +208,50 @@ impl Infer<'_> {
                     self.value_unsendable(v)
                 }
             });
+            let captures_scope = value.as_ref().is_some_and(|v| self.captures_scope(v));
             let captured_star = value.as_ref().and_then(|v| self.star_capture(v));
+            // Keep the origins of tuple components separate across alternative arms.
+            let mut components = Vec::new();
+            if p.kind() == TUPLE_PAT {
+                if let Some(v) = &value {
+                    let leaves = value_leaves(v);
+                    let parts: Vec<_> = p
+                        .children()
+                        .filter(|n| crate::pats::is_pattern(n.kind()))
+                        .collect();
+                    for (i, part) in parts.iter().enumerate() {
+                        if part.kind() != BIND_PAT {
+                            continue;
+                        }
+                        let Some(name) = ident(part) else { continue };
+                        let mut scope = false;
+                        let mut star = None;
+                        for leaf in &leaves {
+                            let element = (leaf.kind() == TUPLE_EXPR
+                                && !parts.iter().any(|p| p.kind() == REST_PAT))
+                            .then(|| exprs(leaf).nth(i))
+                            .flatten();
+                            let source = element.as_ref().unwrap_or(leaf);
+                            scope |= self.captures_scope(source);
+                            star = star.or_else(|| self.star_capture(source));
+                        }
+                        components.push((name.span(), scope, star));
+                    }
+                }
+            }
             self.bind_pattern(p, &t, mutable, value.is_some());
+            if let Some(sc) = self.scopes.last_mut() {
+                for (span, scope, star) in components {
+                    if let Some(binding) = sc.iter_mut().skip(before).find(|b| b.span == span) {
+                        binding.captures_scope = scope;
+                        binding.captured_star = star;
+                    }
+                }
+            }
             if p.kind() == BIND_PAT {
                 if let Some(binding) = self.scopes.last_mut().and_then(|sc| sc.get_mut(before)) {
                     binding.captured_star = captured_star;
+                    binding.captures_scope = captures_scope;
                 }
             }
             if (unsendable.is_some() || (is_fn && value.is_some())) && p.kind() == BIND_PAT {
@@ -280,6 +319,7 @@ impl Infer<'_> {
                 used: false,
                 unused: Some(fix),
                 captured_star: None,
+                captures_scope: false,
                 unsendable: None,
             });
         }
@@ -381,6 +421,10 @@ impl Infer<'_> {
         } else {
             self.value_unsendable(value)
         };
+        let captures_scope = self.captures_scope(value);
+        if captures_scope || self.unconditional() {
+            self.local_mut(at).captures_scope = captures_scope;
+        }
         let captured_star = self.star_capture(value);
         if captured_star.is_some() || self.unconditional() {
             self.local_mut(at).captured_star = captured_star;
@@ -652,6 +696,7 @@ impl Infer<'_> {
         let discard = std::mem::take(&mut self.discard_tail);
         self.push_scope();
         self.condition(cond);
+        let condition_diverges = std::mem::take(&mut self.diverged);
         let then = kids.get(1).cloned();
         let els = kids.get(2).cloned();
         // Without `else` the block's type is checked against `()` below,
@@ -740,7 +785,12 @@ impl Infer<'_> {
             self.assigned_in_branch
                 .extend(then_assigned.into_iter().filter(|_| false));
         }
-        result
+        self.diverged |= condition_diverges;
+        if condition_diverges {
+            self.never_ty()
+        } else {
+            result
+        }
     }
 
     fn mark_init(&mut self, name: &str) {
@@ -759,6 +809,7 @@ impl Infer<'_> {
         };
         let discard = std::mem::take(&mut self.discard_tail);
         let st = self.expr(&scrut, None);
+        let scrutinee_diverges = std::mem::take(&mut self.diverged);
         let arms: Vec<SyntaxNode> = n
             .child(MATCH_ARM_LIST)
             .map(|l| l.children_of(MATCH_ARM).collect())
@@ -839,9 +890,9 @@ impl Infer<'_> {
                 }
             }
         }
-        self.diverged = all_div;
         self.exhaustive(n, &st, &arms);
-        if all_div {
+        self.diverged = all_div || scrutinee_diverges;
+        if self.diverged {
             return self.never_ty();
         }
         match (first_ty, want) {
@@ -895,12 +946,15 @@ impl Infer<'_> {
             }
             _ => {}
         }
+        let header_diverges = std::mem::take(&mut self.diverged);
         self.loops.push(LoopCx {
             label,
             break_ty: None,
             depth: self.depth(),
             is_loop,
             broke: false,
+            break_scope: false,
+            break_star: None,
             discard_break_value: self.discard_leaves.remove(&(n.span().start, n.span().end)),
             spawned: Vec::new(),
         });
@@ -917,6 +971,13 @@ impl Infer<'_> {
         }
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
+        let span = n.span();
+        if lp.break_scope {
+            self.scope_values.insert((span.start, span.end));
+        }
+        if let Some(name) = lp.break_star {
+            self.value_star.insert((span.start, span.end), name);
+        }
         // A spawn earlier in the body than an assignment that makes the
         // value unsendable sends it on the next iteration (13.8).
         for (at, name, span) in &lp.spawned {
@@ -939,6 +1000,10 @@ impl Infer<'_> {
                 // An enclosing loop may assign it later still.
                 outer.spawned.push((*at, name.clone(), *span));
             }
+        }
+        if header_diverges {
+            self.diverged = true;
+            return self.never_ty();
         }
         if is_loop {
             if !lp.broke {
@@ -1097,6 +1162,10 @@ impl Infer<'_> {
                     let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
                     if let Some(i) = idx {
                         self.loops[i].broke = true;
+                        self.loops[i].break_scope |= self.local(at).captures_scope;
+                        if let Some(name) = self.local(at).captured_star.clone() {
+                            self.loops[i].break_star = Some(name);
+                        }
                         if self.loops[i].discard_break_value {
                             self.discarded(n, &t);
                         }
@@ -1143,6 +1212,10 @@ impl Infer<'_> {
                         let t = self.expr(v, None);
                         self.loops[i].break_ty = Some(t);
                     }
+                }
+                self.loops[i].break_scope |= self.captures_scope(v);
+                if let Some(name) = self.star_capture(v) {
+                    self.loops[i].break_star = Some(name);
                 }
                 if !self.loops[i].is_loop {
                     let d = Diagnostic::error(
@@ -1360,7 +1433,9 @@ impl Infer<'_> {
             let before = self.assigned_in_branch.len();
             self.branch_depth += 1;
             if let Some(b) = body {
-                if discard {
+                if discard && matches!(b.kind(), IF_EXPR | MATCH_EXPR) {
+                    self.discard_tail = true;
+                } else if discard {
                     self.mark_discard_leaves(&b);
                 }
                 let t = self.expr(&b, result.as_ref());

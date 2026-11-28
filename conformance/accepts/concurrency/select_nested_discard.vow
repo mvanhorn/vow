@@ -12,3 +12,9 @@ fn main() uses task, io {
         },
     }
 }
+
+fn effect_int() -> Int uses io { print("hi"); 1 }
+fn mixed() uses io, task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, 1) => if true { effect_int() } else { print("ok") }, default => {} }
+}

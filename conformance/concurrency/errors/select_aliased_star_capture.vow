@@ -5,7 +5,7 @@ fn leak[F: fn() -> Int + Send](f: F) -> (fn() -> Int, Int) uses task {
     let job = fn() => f()
     select { // error: E0407 @5-9:6
         send(tx, 1) => (fn() => 0, 1),
-        default => (job, 2),
+        default => (loop { break job }, 2),
     }
 }
 fn main() {}

@@ -188,6 +188,7 @@ fn check_fn(
             used: false,
             unused: None,
             captured_star: None,
+            captures_scope: false,
             unsendable: None,
         });
     }
@@ -218,6 +219,7 @@ fn check_fn(
             used: false,
             unused: None,
             captured_star: None,
+            captures_scope: false,
             unsendable: None,
         });
     }
@@ -249,6 +251,7 @@ fn check_fn(
                 used: false,
                 unused: None,
                 captured_star: None,
+                captures_scope: false,
                 unsendable: None,
             });
         }

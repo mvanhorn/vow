@@ -1410,7 +1410,9 @@ impl Infer<'_> {
         if e.kind() == ARG && self.nonescaping_args.contains(&(span.start, span.end)) {
             return None;
         }
-        if self.diverging_values.contains(&(span.start, span.end)) {
+        if self.plain_call_results.contains(&(span.start, span.end))
+            || self.diverging_values.contains(&(span.start, span.end))
+        {
             return None;
         }
         if e.kind() == PATH_EXPR {
@@ -1497,7 +1499,8 @@ impl Infer<'_> {
             }),
             // An aggregate carries whatever its elements capture: a tuple,
             // list or struct literal, or a call's arguments such as `Some(f)`.
-            TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST | ARG => e
+            TUPLE_EXPR | LIST_EXPR | MAP_EXPR | MAP_ENTRY | STRUCT_LIT | STRUCT_BASE
+            | STRUCT_LIT_FIELD | ARG_LIST | ARG => e
                 .children()
                 .find_map(|c| self.value_unsendable_in(&c, false))
                 .or_else(unknown),
@@ -1520,32 +1523,93 @@ impl Infer<'_> {
         self.escaping_capture(e, &scope).is_some()
     }
 
+    pub(super) fn plain_result_type(&self, t: &Ty, visiting: &mut Vec<ItemId>) -> bool {
+        match self.shallow(t) {
+            Ty::Tuple(items) => items.iter().all(|t| self.plain_result_type(t, visiting)),
+            Ty::Named(id, args) => {
+                if self.b.int_kind(id).is_some()
+                    || self.b.is_float(id)
+                    || [self.b.bool_, self.b.str_, self.b.never].contains(&Some(id))
+                {
+                    return true;
+                }
+                if [
+                    self.b.list,
+                    self.b.map,
+                    self.b.set,
+                    self.b.option,
+                    self.b.result,
+                ]
+                .contains(&Some(id))
+                {
+                    return args.iter().all(|t| self.plain_result_type(t, visiting));
+                }
+                if Some(id) == self.b.scope
+                    || visiting.contains(&id)
+                    || !info(self.db, id)
+                        .is_some_and(|x| matches!(x.kind, ItemKind::Struct | ItemKind::Enum))
+                {
+                    return false;
+                }
+                let def = adt_def(self.db, id);
+                // Opaque builtins may carry runtime state absent from the declaration.
+                if def.fields.is_empty() && def.variants.is_empty() {
+                    return false;
+                }
+                visiting.push(id);
+                let plain = def
+                    .fields
+                    .iter()
+                    .map(|field| &field.ty)
+                    .chain(def.variants.iter().flat_map(|v| &v.fields))
+                    .all(|field| {
+                        let field = field.subst(&|owner, index| {
+                            (owner == id)
+                                .then(|| args.get(index as usize).cloned())
+                                .flatten()
+                        });
+                        self.plain_result_type(&field, visiting)
+                    });
+                visiting.pop();
+                plain
+            }
+            _ => false,
+        }
+    }
+
     fn escaping_capture(&self, e: &SyntaxNode, reason: &str) -> Option<String> {
         for leaf in crate::stmt::value_leaves(e) {
             let sp = leaf.span();
             let key = (sp.start, sp.end);
-            if self.diverging_values.contains(&key)
+            if self.plain_call_results.contains(&key)
+                || self.diverging_values.contains(&key)
                 || (leaf.kind() == ARG && self.nonescaping_args.contains(&key))
             {
                 continue;
             }
+            if reason != STAR_PARAM && self.scope_values.contains(&key) {
+                return Some(reason.to_owned());
+            }
+            if reason == STAR_PARAM {
+                if let Some(name) = self.value_star.get(&key) {
+                    return Some(name.clone());
+                }
+            }
             let found = match leaf.kind() {
-                TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
+                TUPLE_EXPR | LIST_EXPR | MAP_EXPR | MAP_ENTRY | STRUCT_LIT | STRUCT_BASE
+                | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
                     .children()
                     .find_map(|c| self.escaping_capture(&c, reason)),
-                CALL_EXPR | METHOD_CALL_EXPR => leaf
+                METHOD_CALL_EXPR => leaf
+                    .children()
+                    .find_map(|c| self.escaping_capture(&c, reason)),
+                CALL_EXPR => leaf
                     .children_of(ARG_LIST)
                     .find_map(|c| self.escaping_capture(&c, reason)),
                 _ => self
-                    .value_star
-                    .get(&key)
-                    .filter(|_| reason == STAR_PARAM)
-                    .cloned()
-                    .or_else(|| {
-                        self.value_unsendable(&leaf)
-                            .filter(|(_, why)| why.ends_with(reason))
-                            .map(|(name, _)| name)
-                    }),
+                    .value_unsendable(&leaf)
+                    .filter(|(_, why)| why.ends_with(reason))
+                    .map(|(name, _)| name),
             };
             if found.is_some() {
                 return found;
@@ -2461,7 +2525,10 @@ impl Infer<'_> {
                     self.err(d);
                     return Ty::Error;
                 }
-                if !self.check_operator(span, &lt, op.kind(), op.text()) {
+                let operand_ty = if self.is_never(&lt) { &rt } else { &lt };
+                if !self.is_never(operand_ty)
+                    && !self.check_operator(span, operand_ty, op.kind(), op.text())
+                {
                     return Ty::Error;
                 }
                 lt
@@ -2766,6 +2833,14 @@ impl Infer<'_> {
             })
             .map(|(n, _)| n.clone())
             .collect();
+        if cx.captures.iter().any(|(name, t)| {
+            self.find_local(name)
+                .is_some_and(|at| self.local(at).captures_scope)
+                || matches!(self.shallow(t), Ty::Named(id, _) if Some(id) == self.b.scope)
+        }) {
+            let sp = n.span();
+            self.scope_values.insert((sp.start, sp.end));
+        }
         if let Some(bad) = self.unsendable_capture(&cx.captures) {
             let sp = n.trimmed_span();
             self.closure_unsendable.insert((sp.start, sp.end), bad);

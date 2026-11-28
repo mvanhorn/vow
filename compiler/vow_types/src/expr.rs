@@ -89,11 +89,19 @@ impl Infer<'_> {
         }
         let t = self.expr_inner(n, want);
         let sp = n.span();
+        if matches!(n.kind(), CALL_EXPR | METHOD_CALL_EXPR)
+            && self.plain_result_type(&t, &mut Vec::new())
+        {
+            self.plain_call_results.insert((sp.start, sp.end));
+        }
         if self.diverged || self.is_never(&t) {
             self.diverging_values.insert((sp.start, sp.end));
         }
         if n.kind() == PATH_EXPR {
             if let Some(at) = self.find_local(n.text().trim()) {
+                if self.local(at).captures_scope {
+                    self.scope_values.insert((sp.start, sp.end));
+                }
                 if let Some(name) = self.local(at).captured_star.clone() {
                     self.value_star.insert((sp.start, sp.end), name);
                 }
@@ -893,6 +901,15 @@ impl Infer<'_> {
                         }
                         None => {
                             // `{ x }` is `{ x: x }`.
+                            if let Some(at) = self.find_local(&fname) {
+                                let span = f.span();
+                                if self.local(at).captures_scope {
+                                    self.scope_values.insert((span.start, span.end));
+                                }
+                                if let Some(name) = self.local(at).captured_star.clone() {
+                                    self.value_star.insert((span.start, span.end), name);
+                                }
+                            }
                             let t = match self.resolve_name(&fname, name.span(), Some(&ft)) {
                                 Some(r) => self.res_value(r, name.span(), &fname, Some(&ft)),
                                 None => {
