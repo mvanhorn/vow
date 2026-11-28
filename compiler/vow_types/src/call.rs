@@ -70,6 +70,52 @@ const STAR_PARAM: &str = "a `uses *` parameter";
 /// sendable (3.8).
 pub const UNKNOWN_FN: &str = "a function value whose captures are not known here";
 
+/// A concrete body can establish consumption even when its signature
+/// admits higher-order arguments. Count only direct calls outside closures.
+#[salsa::tracked]
+fn only_invokes_parameter(db: &dyn vow_db::Db, id: ItemId, index: usize) -> bool {
+    let sig = &fn_sig(db, id).sig;
+    let param = &sig.params[index];
+    if !sig.has_body
+        || param.pattern
+        || param.inout
+        || sig
+            .owner
+            .is_some_and(|owner| info(db, owner).is_none_or(|i| i.kind != ItemKind::Impl))
+    {
+        return false;
+    }
+    fn used_only_in_calls(node: &SyntaxNode, name: &str, called: &mut bool) -> bool {
+        let mentions = |t: vow_syntax::SyntaxToken| t.kind() == IDENT && t.text() == name;
+        if node.kind() == CLOSURE_EXPR {
+            return !node.tokens().any(mentions);
+        }
+        if node.child_tokens().any(mentions) {
+            return false;
+        }
+        let mut children = node.children();
+        if node.kind() == CALL_EXPR {
+            if let Some(target) = children.next() {
+                let target = unparenthesized(target);
+                if target.kind() == PATH_EXPR
+                    && target.first_token().is_some_and(|t| t.text() == name)
+                {
+                    *called = true;
+                } else if !used_only_in_calls(&target, name, called) {
+                    return false;
+                }
+            }
+        }
+        children.all(|c| used_only_in_calls(&c, name, called))
+    }
+    crate::lower::syntax(db, id)
+        .and_then(|n| n.child(BLOCK))
+        .is_some_and(|body| {
+            let mut called = false;
+            used_only_in_calls(&body, &param.name, &mut called) && called
+        })
+}
+
 fn unparenthesized(mut expr: SyntaxNode) -> SyntaxNode {
     while expr.kind() == PAREN_EXPR {
         let Some(inner) = exprs(&expr).next() else {
@@ -524,6 +570,9 @@ impl Infer<'_> {
         let arg_nodes: Vec<SyntaxNode> = args
             .map(|a| a.children_of(ARG).collect())
             .unwrap_or_default();
+        let spawn = c.item.is_some_and(|id| {
+            self.is_std_item(id) && info(self.db, id).is_some_and(|item| item.name == "spawn")
+        });
         self.rec_call(span, &c, recv.is_some());
         if let Some(id) = c.item {
             let callee_span = args
@@ -755,18 +804,18 @@ impl Infer<'_> {
                 let offset = c.params.len().saturating_sub(sig.params.len());
                 if let Some(index) = i.checked_sub(offset).filter(|j| *j < sig.params.len()) {
                     let declared = &sig.params[index].ty;
-                    let consumed = (self.is_std_item(id)
-                        && is_star
-                        && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
-                        || self.parametric_callback(sig, index)
-                        || self.only_invokes_parameter(id, sig, index);
                     // Opaque results of interface calls can carry the callback.
                     // For those calls expr() records plain data only after the
                     // instantiated result and the where equalities are resolved.
                     if sig.generics.eqs.is_empty()
-                        && consumed
+                        && !spawn
                         && !sig.returns_fn_param()
                         && self.data_result_type(&sig.ret, true, &mut Vec::new())
+                        && ((self.is_std_item(id)
+                            && is_star
+                            && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
+                            || self.parametric_callback(sig, index)
+                            || *only_invokes_parameter(self.db, id, index))
                     {
                         let closure = self.callback_literal(&e);
                         let path = unparenthesized(e.clone());
@@ -942,6 +991,9 @@ impl Infer<'_> {
             c.discardable || c.self_inout == Some(true) || c.params.iter().any(|p| p.2);
         self.last_call_effects = need;
         let ret = self.normalize(&c.ret);
+        if spawn {
+            self.check_spawn(arg_nodes.get(usize::from(c.inst.self_arg)), &ret);
+        }
         // A channel's element type crosses tasks (13.4).
         if c.item.is_some_and(|i| {
             self.is_std_item(i) && info(self.db, i).is_some_and(|x| x.name == "channel")
@@ -1212,9 +1264,6 @@ impl Infer<'_> {
                 let saved = self.method_name.replace((name.clone(), nspan, arg));
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 self.method_name = saved;
-                if name == "spawn" && self.is_std_item(m.item) {
-                    self.check_spawn(args.as_ref(), &t);
-                }
                 t
             }
             None => {
@@ -1371,11 +1420,11 @@ impl Infer<'_> {
 
     /// `s.spawn(f)`: `f` and everything it captures must be sendable, and
     /// so must the task's result (13.2, 13.3, 13.8).
-    fn check_spawn(&mut self, args: Option<&SyntaxNode>, task: &Ty) {
-        let Some(a) = args.and_then(|a| a.children_of(ARG).next()) else {
+    fn check_spawn(&mut self, arg: Option<&SyntaxNode>, task: &Ty) {
+        let Some(a) = arg else {
             return;
         };
-        let Some(e) = exprs(&a).next() else { return };
+        let Some(e) = exprs(a).next() else { return };
         let bad = self.fn_value_unsendable(&e);
         if let Some((name, ts)) = bad {
             if ts.ends_with(STAR_PARAM) {
@@ -1644,48 +1693,6 @@ impl Infer<'_> {
                 data(&p.ty)
             }
         })
-    }
-
-    /// A concrete body can establish consumption even when its signature
-    /// admits higher-order arguments. Count only direct calls outside closures.
-    fn only_invokes_parameter(&self, id: ItemId, sig: &crate::lower::FnSig, index: usize) -> bool {
-        let param = &sig.params[index];
-        if !sig.has_body
-            || param.pattern
-            || param.inout
-            || sig
-                .owner
-                .is_some_and(|owner| info(self.db, owner).is_none_or(|i| i.kind != ItemKind::Impl))
-        {
-            return false;
-        }
-        fn used_only_in_calls(node: &SyntaxNode, name: &str, called: &mut bool) -> bool {
-            let mentions = |t: vow_syntax::SyntaxToken| t.kind() == IDENT && t.text() == name;
-            if node.kind() == CLOSURE_EXPR {
-                return !node.tokens().any(mentions);
-            }
-            if node.child_tokens().any(mentions) {
-                return false;
-            }
-            let mut children = node.children();
-            if node.kind() == CALL_EXPR {
-                if let Some(target) = children.next() {
-                    let target = unparenthesized(target);
-                    if target.kind() == PATH_EXPR && target.text().trim() == name {
-                        *called = true;
-                    } else if !used_only_in_calls(&target, name, called) {
-                        return false;
-                    }
-                }
-            }
-            children.all(|c| used_only_in_calls(&c, name, called))
-        }
-        crate::lower::syntax(self.db, id)
-            .and_then(|n| n.child(BLOCK))
-            .is_some_and(|body| {
-                let mut called = false;
-                used_only_in_calls(&body, &param.name, &mut called) && called
-            })
     }
 
     pub(super) fn callback_literal(&self, e: &SyntaxNode) -> Option<SyntaxNode> {

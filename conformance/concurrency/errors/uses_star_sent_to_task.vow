@@ -8,4 +8,9 @@ fn run(f: fn() -> Int uses *) -> Int uses task {
     })
 }
 
+fn qualified[T: Send](s: task.Scope, f: fn() -> T uses *) uses task {
+    let _ = task.Scope.spawn(s, f) // error: E0901 @33-34
+    let _ = task.Scope.spawn(s, fn() => f()) // error: E0407 @33-44
+}
+
 fn main() {}
