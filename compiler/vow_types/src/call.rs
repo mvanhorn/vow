@@ -570,9 +570,6 @@ impl Infer<'_> {
         let arg_nodes: Vec<SyntaxNode> = args
             .map(|a| a.children_of(ARG).collect())
             .unwrap_or_default();
-        let spawn = c.item.is_some_and(|id| {
-            self.is_std_item(id) && info(self.db, id).is_some_and(|item| item.name == "spawn")
-        });
         self.rec_call(span, &c, recv.is_some());
         if let Some(id) = c.item {
             let callee_span = args
@@ -808,7 +805,6 @@ impl Infer<'_> {
                     // For those calls expr() records plain data only after the
                     // instantiated result and the where equalities are resolved.
                     if sig.generics.eqs.is_empty()
-                        && !spawn
                         && !sig.returns_fn_param()
                         && self.data_result_type(&sig.ret, true, &mut Vec::new())
                         && ((self.is_std_item(id)
@@ -991,7 +987,13 @@ impl Infer<'_> {
             c.discardable || c.self_inout == Some(true) || c.params.iter().any(|p| p.2);
         self.last_call_effects = need;
         let ret = self.normalize(&c.ret);
-        if spawn {
+        if c.item.is_some_and(|id| {
+            self.is_std_item(id)
+                && info(self.db, id).is_some_and(|item| item.name == "spawn")
+                && fn_sig(self.db, id).sig.owner.is_some_and(|owner| {
+                    matches!(&impl_def(self.db, owner).self_ty, Ty::Named(ty, _) if Some(*ty) == self.b.scope)
+                })
+        }) {
             self.check_spawn(arg_nodes.get(usize::from(c.inst.self_arg)), &ret);
         }
         // A channel's element type crosses tasks (13.4).
