@@ -317,7 +317,9 @@ jobs:
           zig build-exe -O ReleaseFast -lc "$src/main.zig" "-femit-bin=$bin/zig$suffix"
           python "$src/measure.py" --vow "$bin/vow$suffix" --rust "$bin/cargo/release/json-rust$suffix" \
             --go "$bin/go$suffix" --zig "$bin/zig$suffix" > json-runtime.json
-          jq -e '.median_seconds | .vow / .rust <= 1.25' json-runtime.json
+          jq -er '.median_seconds | (.vow / .rust) as $ratio |
+            "JSON median: Vow \(.vow)s, Rust \(.rust)s, ratio \($ratio) (limit 1.25)" |
+            if $ratio <= 1.25 then . else error(.) end' json-runtime.json
       - name: Upload JSON parsing measurements
         if: always() && hashFiles('json-runtime.json') != ''
         uses: actions/upload-artifact@v4

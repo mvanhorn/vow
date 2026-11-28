@@ -24,4 +24,10 @@ fn main() uses io {
     q.insert(0, 9)
     print(q)
     print(["b", "a"].sorted())
+    let empty: [Str] = []
+    var left = empty
+    var right = empty
+    left.push("first".to_upper())
+    right.insert(0, "second".to_upper())
+    print((empty.len(), left[0], right[0]))
 }

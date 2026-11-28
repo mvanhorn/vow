@@ -3,7 +3,7 @@
 use crate::abi::storage;
 use inkwell::builder::Builder;
 use inkwell::context::Context;
-use inkwell::module::Module;
+use inkwell::module::{Linkage, Module};
 use inkwell::types::{BasicType, BasicTypeEnum};
 use inkwell::values::{BasicValue, BasicValueEnum, IntValue, PointerValue};
 use inkwell::{AtomicOrdering, IntPredicate};
@@ -33,6 +33,33 @@ pub(crate) fn allocate<'ctx>(
     let size = int.const_int(u64::from(bytes), false);
     let align = int.const_int(u64::from(layout.get_abi_alignment(&repr)), false);
     let visit = crate::rc::visitor(ctx, module, types, elem)?;
+    if capacity.get_zero_extended_constant() == Some(0) {
+        // An empty list has no children. Its zero RC makes it immortal,
+        // and the first write detaches using this element layout and visitor.
+        let name = format!("vow_empty_list_{}", elem.0);
+        let cell = module.get_global(&name).unwrap_or_else(|| {
+            let header = word.array_type(2).const_zero();
+            let init = ctx.const_struct(
+                &[
+                    header.into(),
+                    word.const_zero().into(),
+                    word.const_zero().into(),
+                    ptr.const_null().into(),
+                    size.into(),
+                    align.into(),
+                    visit.into(),
+                ],
+                false,
+            );
+            let global = module.add_global(init.get_type(), None, &name);
+            global.set_linkage(Linkage::Internal);
+            global.set_constant(true);
+            global.set_alignment(16);
+            global.set_initializer(&init);
+            global
+        });
+        return Ok(cell.as_pointer_value());
+    }
     let neg = b
         .build_int_compare(IntPredicate::SLT, capacity, word.const_zero(), "negative")
         .map_err(|e| e.to_string())?;
