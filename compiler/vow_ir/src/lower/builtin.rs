@@ -51,6 +51,8 @@ pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> 
         "__wrap" => (Wrap, &[]),
         "__write" => (Write, &[1]),
         "__read_stdin" => (ReadStdin, &[]),
+        "__env_arg_count" => (EnvArgCount, &[]),
+        "__env_arg" => (EnvArg, &[]),
         "__panic" => (Panic, &[]),
         "__exit" => (Exit, &[]),
         "__live_cells" => (LiveCells, &[]),

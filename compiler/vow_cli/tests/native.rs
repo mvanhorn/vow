@@ -62,6 +62,41 @@ fn both(src: &str) -> (Output, Output) {
     )
 }
 
+#[test]
+fn process_arguments_preserve_order_and_boundaries() {
+    let p = file("import env\nfn main() uses env, io {\n print(env.program() != \"\")\n let values = env.args()\n print(values.len())\n for value in values { print(value) }\n}\n");
+    let path = p.to_str().unwrap();
+    let has_native = native();
+    for backend in ["interp", "cranelift", "llvm"] {
+        if (backend != "interp" && !has_native) || (backend == "llvm" && !cfg!(feature = "llvm")) {
+            continue;
+        }
+        for (args, expected) in [
+            (vec![], "true\n0\n"),
+            (
+                vec!["--today", "", "two words", "東京", "--"],
+                "true\n5\n--today\n\ntwo words\n東京\n--\n",
+            ),
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_vow"))
+                .args(["run", "--backend", backend, path, "--"])
+                .args(args)
+                .env("VOW_LEAK_CHECK", "1")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{backend}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n"),
+                expected
+            );
+        }
+    }
+}
+
 /// Both backends print and exit the same. A program the checker rejects
 /// would pass this vacuously, so a compile error fails it instead.
 fn assert_same(src: &str) {

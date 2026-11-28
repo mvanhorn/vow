@@ -50,6 +50,8 @@ uint32_t vow_platform_abi_version(void);
  * writes to a closed peer return VOW_E_CLOSED instead of killing the
  * process. */
 void vow_rt_init(void);
+void vow_rt_set_args(int32_t argc, const char *const *argv);
+int64_t vow_program_arg_count(void);
 
 /* The lowest stack address a compiled function may start at; set by
  * vow_rt_init, 0 until then. Below it a function panics with "stack
@@ -351,6 +353,7 @@ typedef struct vow_list {
 } vow_list;
 /* A string value: buffer cell (NULL for a constant), first byte, length. */
 typedef struct vow_str_value { VowCell *cell; const uint8_t *ptr; uint64_t len; } vow_str_value;
+void vow_program_arg(int64_t index, vow_str_value *out);
 VowCell *vow_list_new(uint64_t cap, uint32_t elem_size, uint32_t elem_align, vow_elem_visit elem_visit);
 void vow_list_unique(VowCell **cell);
 void vow_list_push(VowCell **cell, const uint8_t *src);

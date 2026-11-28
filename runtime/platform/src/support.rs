@@ -427,6 +427,45 @@ fn new_str(b: &[u8]) -> StrValue {
     }
 }
 
+static PROGRAM_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+/// Capture the process arguments before user code runs. On Windows the
+/// CRT's narrow argv can lose Unicode, so read the original wide arguments.
+#[no_mangle]
+pub unsafe extern "C" fn vow_rt_set_args(argc: i32, argv: *const *const std::ffi::c_char) {
+    PROGRAM_ARGS.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            let _ = argv;
+            std::env::args_os()
+                .take(argc.max(0) as usize)
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect()
+        }
+        #[cfg(not(windows))]
+        {
+            (0..argc)
+                .map(|i| {
+                    std::ffi::CStr::from_ptr(*argv.add(i as usize))
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect()
+        }
+    });
+}
+
+#[no_mangle]
+pub extern "C" fn vow_program_arg_count() -> i64 {
+    PROGRAM_ARGS.get().map_or(0, |args| args.len() as i64)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_program_arg(index: i64, out: *mut StrValue) {
+    let value = PROGRAM_ARGS.get().and_then(|args| args.get(index as usize));
+    out.write(new_str(value.map_or(&[], |s| s.as_bytes())));
+}
+
 /// Appends `len` bytes to a byte list (a string builder).
 #[no_mangle]
 pub unsafe extern "C" fn vow_bytes_push(cell: *mut *mut VowCell, src: *const u8, len: u64) {

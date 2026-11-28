@@ -94,6 +94,7 @@ pub struct Interp<'p> {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     stdin: Option<Vec<u8>>,
+    argv: Vec<String>,
     /// Location of the current statement in each active frame.
     stack: Vec<u32>,
     pub copies: usize,
@@ -128,6 +129,7 @@ impl<'p> Interp<'p> {
             stdout: Vec::new(),
             stderr: Vec::new(),
             stdin: None,
+            argv: Vec::new(),
             stack: Vec::new(),
             copies: 0,
             live: 0,
@@ -139,6 +141,11 @@ impl<'p> Interp<'p> {
 
     pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
         self.stdin = Some(input);
+        self
+    }
+
+    pub fn with_argv(mut self, argv: Vec<String>) -> Self {
+        self.argv = argv;
         self
     }
 
@@ -1315,6 +1322,16 @@ impl<'p> Interp<'p> {
                 };
                 self.stdin = Some(Vec::new());
                 Ok(self.new_str(input))
+            }
+            EnvArgCount => Ok(V::Int(self.argv.len() as i128)),
+            EnvArg => {
+                let index = Self::int(&a[0])? as usize;
+                let bytes = self
+                    .argv
+                    .get(index)
+                    .map(|s| s.as_bytes().to_vec())
+                    .unwrap_or_default();
+                Ok(self.new_str(bytes))
             }
             Panic => {
                 let msg = String::from_utf8_lossy(self.str_bytes(&a[0])?).into_owned();
