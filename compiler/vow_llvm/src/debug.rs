@@ -59,9 +59,6 @@ impl<'ctx> DebugInfo<'ctx> {
         f: &Func,
         value: FunctionValue<'ctx>,
     ) -> Option<(DISubprogram<'ctx>, DIFile<'ctx>)> {
-        if !f.user {
-            return None;
-        }
         let first = f
             .blocks
             .iter()
@@ -73,7 +70,26 @@ impl<'ctx> DebugInfo<'ctx> {
                     .chain([block.term_loc])
             })
             .filter_map(|index| p.locs.get(index as usize))
-            .find(|l| source_line(l))?;
+            .find(|l| source_line(l));
+        if f.user && first.is_none() {
+            return None;
+        }
+        // The runtime walks physical frames, including calls in tail position.
+        let ctx = value.get_type().get_context();
+        value.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(Attribute::get_named_enum_kind_id("noinline"), 0),
+        );
+        for (name, setting) in [("frame-pointer", "all"), ("disable-tail-calls", "true")] {
+            value.add_attribute(
+                AttributeLoc::Function,
+                ctx.create_string_attribute(name, setting),
+            );
+        }
+        if !f.user {
+            return None;
+        }
+        let first = first?;
         let file = self.builder.create_file(&first.file, ".");
         let ty = self
             .builder
@@ -92,18 +108,6 @@ impl<'ctx> DebugInfo<'ctx> {
             true,
         );
         value.set_subprogram(scope);
-        // The runtime walks physical frames, including calls in tail position.
-        let ctx = value.get_type().get_context();
-        value.add_attribute(
-            AttributeLoc::Function,
-            ctx.create_enum_attribute(Attribute::get_named_enum_kind_id("noinline"), 0),
-        );
-        for (name, setting) in [("frame-pointer", "all"), ("disable-tail-calls", "true")] {
-            value.add_attribute(
-                AttributeLoc::Function,
-                ctx.create_string_attribute(name, setting),
-            );
-        }
         Some((scope, file))
     }
 

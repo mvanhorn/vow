@@ -8,6 +8,7 @@ mod intrinsics;
 mod list;
 pub mod lower;
 mod rc;
+mod trace;
 
 use inkwell::module::Module;
 use inkwell::passes::PassBuilderOptions;
@@ -44,10 +45,18 @@ pub fn configure(module: &Module<'_>, triple: &str) -> Result<TargetMachine, Str
 
 /// Verify the lowered module, optimize it for the configured target and emit a relocatable object.
 pub fn emit(module: &Module<'_>, machine: &TargetMachine) -> Result<Vec<u8>, String> {
+    optimize(module, machine)?;
+    object_bytes(module, machine)
+}
+
+fn optimize(module: &Module<'_>, machine: &TargetMachine) -> Result<(), String> {
     module.verify().map_err(|e| e.to_string())?;
     module
         .run_passes("default<O3>", machine, PassBuilderOptions::create())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+fn object_bytes(module: &Module<'_>, machine: &TargetMachine) -> Result<Vec<u8>, String> {
     machine
         .write_to_memory_buffer(module, FileType::Object)
         .map(|buffer| buffer.as_slice().to_vec())
@@ -55,13 +64,24 @@ pub fn emit(module: &Module<'_>, machine: &TargetMachine) -> Result<Vec<u8>, Str
 }
 
 /// Compile a checked Vow program to an object for the native linker.
-pub fn compile(program: &vow_ir::ir::Program, triple: &str) -> Result<Vec<u8>, String> {
+pub fn compile(program: &vow_ir::ir::Program, triple: &str) -> Result<(Vec<u8>, Vec<u8>), String> {
     let ctx = inkwell::context::Context::create();
     let module = ctx.create_module("vow");
     let machine = configure(&module, triple)?;
     lower::lower(&ctx, &module, program)?;
     entry::define(&ctx, &module, program)?;
-    emit(&module, &machine)
+    optimize(&module, &machine)?;
+    // Export only surviving bodies after O3 has specialized and eliminated private functions.
+    for f in module.get_functions() {
+        if f.get_name().to_bytes().starts_with(b"vow_f") && f.count_basic_blocks() > 0 {
+            f.set_linkage(inkwell::module::Linkage::External);
+            f.as_global_value()
+                .set_visibility(inkwell::GlobalVisibility::Hidden);
+        }
+    }
+    let code = object_bytes(&module, &machine)?;
+    let table = trace::compile(program, &code, triple)?;
+    Ok((code, table))
 }
 
 #[cfg(test)]
@@ -84,7 +104,7 @@ mod tests {
             signed: true,
         });
         let source = Loc {
-            file: "exit.vow".into(),
+            file: "src/bin/exit.vow".into(),
             line: 7,
             col: 11,
             func: "main".into(),
@@ -124,7 +144,21 @@ mod tests {
                 "pc-windows-gnullvm",
             ] {
                 let target = format!("{arch}-{suffix}");
-                let bytes = compile(&program, &target).unwrap();
+                let (bytes, table) = compile(&program, &target).unwrap();
+                let table = object::File::parse(table.as_slice()).unwrap();
+                let f = table
+                    .symbols()
+                    .find(|s| s.is_undefined() && matches!(s.name(), Ok("vow_f0" | "_vow_f0")))
+                    .expect("trace table references its function");
+                let entries = table
+                    .sections()
+                    .flat_map(|s| s.relocations())
+                    .filter(|(_, r)| r.target() == object::RelocationTarget::Symbol(f.index()))
+                    .count();
+                assert!(
+                    entries >= 2,
+                    "missing located instruction range for {target}"
+                );
                 let obj = object::File::parse(bytes.as_slice()).unwrap();
                 let section = obj.section_by_name(".debug_line").expect(&target);
                 let lines = DebugLine::new(section.data().unwrap(), LittleEndian);

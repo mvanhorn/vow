@@ -473,10 +473,8 @@ fn main() uses io { print("before"); die("something broke") }"#,
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert_eq!(result.status.code(), Some(101), "{stderr}");
     assert_eq!(result.stdout, b"before\n");
-    assert!(
-        stderr.lines().any(|line| line == "panic: something broke"),
-        "{stderr}"
-    );
+    let reference = vow(&["run", "--backend", "interp", src.to_str().unwrap()]);
+    assert_eq!(result.stderr, reference.stderr, "{stderr}");
 }
 
 #[cfg(feature = "llvm")]

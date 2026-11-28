@@ -21,6 +21,15 @@ pub(crate) fn define<'ctx>(
     let done = ctx.append_basic_block(main, "finish");
     let builder = ctx.create_builder();
     builder.position_at_end(entry);
+    let table = module.add_global(ctx.i8_type(), None, "vow_trace_table");
+    let register = module.add_function(
+        "vow_rt_set_trace_table",
+        ctx.void_type().fn_type(&[ptr.into()], false),
+        None,
+    );
+    builder
+        .build_call(register, &[table.as_pointer_value().into()], "")
+        .map_err(|e| e.to_string())?;
     builder
         .build_call(init, &[], "")
         .map_err(|e| e.to_string())?;

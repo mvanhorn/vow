@@ -223,18 +223,7 @@ pub(crate) fn emit_trap_if<'ctx>(
     builder.position_at_end(fail);
     let word = ctx.i64_type();
     let ptr = ctx.ptr_type(Default::default());
-    let trap = module.get_function("vow_rt_trap").unwrap_or_else(|| {
-        let params = [
-            ctx.i32_type().into(),
-            word.into(),
-            word.into(),
-            word.into(),
-            ptr.into(),
-            word.into(),
-            ptr.into(),
-        ];
-        module.add_function("vow_rt_trap", ctx.void_type().fn_type(&params, false), None)
-    });
+    let trap = trap_wrapper(ctx, module)?;
     let zero = word.const_zero().into();
     let null = ptr.const_null().into();
     let (text, length) = if let Some(message) = message {
@@ -258,7 +247,6 @@ pub(crate) fn emit_trap_if<'ctx>(
                 operands.map_or(zero, |v| v[2].into()),
                 text,
                 length,
-                null,
             ],
             "",
         )
@@ -266,6 +254,96 @@ pub(crate) fn emit_trap_if<'ctx>(
     builder.build_unreachable().map_err(|e| e.to_string())?;
     builder.position_at_end(next);
     Ok(())
+}
+
+/// Pass the wrapper's physical frame to the runtime so the first return
+/// address points at the instruction after the Vow panic call.
+pub(crate) fn trap_wrapper<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+) -> Result<inkwell::values::FunctionValue<'ctx>, String> {
+    use inkwell::attributes::{Attribute, AttributeLoc};
+    if let Some(f) = module.get_function("vow_trap") {
+        return Ok(f);
+    }
+    let ptr = ctx.ptr_type(Default::default());
+    let word = ctx.i64_type();
+    let mut params = vec![
+        ctx.i32_type().into(),
+        word.into(),
+        word.into(),
+        word.into(),
+        ptr.into(),
+        word.into(),
+    ];
+    let f = module.add_function(
+        "vow_trap",
+        ctx.void_type().fn_type(&params, false),
+        Some(inkwell::module::Linkage::Internal),
+    );
+    for attr in ["noinline", "cold", "nomerge"] {
+        f.add_attribute(
+            AttributeLoc::Function,
+            ctx.create_enum_attribute(Attribute::get_named_enum_kind_id(attr), 0),
+        );
+    }
+    f.add_attribute(
+        AttributeLoc::Function,
+        ctx.create_string_attribute("disable-tail-calls", "true"),
+    );
+    let b = ctx.create_builder();
+    b.position_at_end(ctx.append_basic_block(f, "entry"));
+    let address = Intrinsic::find("llvm.frameaddress")
+        .and_then(|i| i.get_declaration(module, &[ptr.into()]))
+        .ok_or("missing LLVM frameaddress")?;
+    let fp = b
+        .build_call(address, &[ctx.i32_type().const_zero().into()], "frame")
+        .map_err(|e| e.to_string())?
+        .try_as_basic_value()
+        .basic()
+        .unwrap();
+    params.push(ptr.into());
+    let rt = module.add_function("vow_rt_trap", ctx.void_type().fn_type(&params, false), None);
+    let mut args: Vec<_> = f.get_param_iter().map(Into::into).collect();
+    args.push(fp.into());
+    b.build_call(rt, &args, "").map_err(|e| e.to_string())?;
+    b.build_unreachable().map_err(|e| e.to_string())?;
+    Ok(f)
+}
+
+/// Stop before reaching the guard page, while the runtime can still print
+/// the Vow frames. All supported targets have a downward-growing stack.
+pub(crate) fn check_stack<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    b: &Builder<'ctx>,
+) -> Result<(), String> {
+    let ptr = ctx.ptr_type(Default::default());
+    let word = ctx.i64_type();
+    let save = Intrinsic::find("llvm.stacksave")
+        .and_then(|i| i.get_declaration(module, &[ptr.into()]))
+        .ok_or("missing LLVM stacksave")?;
+    let sp = b
+        .build_call(save, &[], "stack")
+        .map_err(|e| e.to_string())?
+        .try_as_basic_value()
+        .basic()
+        .unwrap()
+        .into_pointer_value();
+    let addr = b
+        .build_ptr_to_int(sp, word, "stack_addr")
+        .map_err(|e| e.to_string())?;
+    let limit = module
+        .get_global("vow_rt_stack_limit")
+        .unwrap_or_else(|| module.add_global(word, None, "vow_rt_stack_limit"));
+    let low = b
+        .build_load(word, limit.as_pointer_value(), "limit")
+        .map_err(|e| e.to_string())?
+        .into_int_value();
+    let below = b
+        .build_int_compare(IntPredicate::ULT, addr, low, "stack_overflow")
+        .map_err(|e| e.to_string())?;
+    trap_if(ctx, module, b, below, 9, None)
 }
 
 /// Check the mathematical result before emitting LLVM's potentially

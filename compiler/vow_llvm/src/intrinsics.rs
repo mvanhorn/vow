@@ -421,15 +421,21 @@ pub(crate) fn lower<'ctx>(
         }
         Intrinsic::Panic => {
             let (data, len) = parts(0)?;
-            let panic = module.get_function("vow_rt_panic").unwrap_or_else(|| {
-                module.add_function(
-                    "vow_rt_panic",
-                    ctx.void_type().fn_type(&[ptr, word.into()], false),
-                    None,
-                )
-            });
-            b.build_call(panic, &[data.into(), len.into()], "")
-                .map_err(|e| e.to_string())?;
+            let panic = crate::arithmetic::trap_wrapper(ctx, module)?;
+            let zero = word.const_zero().into();
+            b.build_call(
+                panic,
+                &[
+                    ctx.i32_type().const_zero().into(),
+                    zero,
+                    zero,
+                    zero,
+                    data.into(),
+                    len.into(),
+                ],
+                "",
+            )
+            .map_err(|e| e.to_string())?;
             return Ok(None);
         }
         Intrinsic::Exit => {

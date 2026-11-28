@@ -90,6 +90,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                     .map_err(|e| e.to_string())?;
             }
         }
+        crate::arithmetic::check_stack(ctx, module, &builder)?;
         let blocks = (0..f.blocks.len())
             .map(|i| ctx.append_basic_block(value, &format!("bb{i}")))
             .collect::<Vec<_>>();

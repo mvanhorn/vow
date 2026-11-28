@@ -223,13 +223,13 @@ fn driver_cmd(
     l: &str,
     target: &str,
     release: bool,
-    obj: &Path,
+    obj: &[PathBuf],
     pkg: &Path,
     flags: &str,
 ) -> Command {
     let mut words = l.split_whitespace();
     let mut cmd = Command::new(words.next().unwrap_or("cc"));
-    cmd.args(words).arg(obj).arg(pkg.join("libvow_platform.a"));
+    cmd.args(words).args(obj).arg(pkg.join("libvow_platform.a"));
     cmd.arg(format!("-L{}", pkg.display()));
     cmd.args(flags.split_whitespace());
     if target.contains("apple") {
@@ -266,10 +266,13 @@ pub fn build(
         target: Some(target.to_string()),
         optimize: release,
     };
-    let obj = match backend {
-        "cranelift" => vow_cranelift::compile(p, &o)?,
+    let (obj, trace): (Vec<u8>, Option<Vec<u8>>) = match backend {
+        "cranelift" => (vow_cranelift::compile(p, &o)?, None),
         #[cfg(feature = "llvm")]
-        "llvm" => vow_llvm::compile(p, target)?,
+        "llvm" => {
+            let (code, trace) = vow_llvm::compile(p, target)?;
+            (code, Some(trace))
+        }
         _ => return Err(format!("unavailable native backend {backend}")),
     };
     // For debugging the backend: keep a copy of the object file.
@@ -280,9 +283,15 @@ pub fn build(
     let tmp = scratch_dir()?;
     let obj_path = tmp.path().join("main.o");
     std::fs::write(&obj_path, obj).map_err(|e| format!("writing {}: {e}", obj_path.display()))?;
+    let mut objects = vec![obj_path];
+    if let Some(trace) = trace {
+        let path = tmp.path().join("trace.o");
+        std::fs::write(&path, trace).map_err(|e| format!("writing {}: {e}", path.display()))?;
+        objects.push(path);
+    }
     let flags = std::fs::read_to_string(pkg.join("native-static-libs.txt")).unwrap_or_default();
     let mut cmd = if let Ok(l) = std::env::var("VOW_LINKER") {
-        driver_cmd(&l, target, release, &obj_path, &pkg, &flags)
+        driver_cmd(&l, target, release, &objects, &pkg, &flags)
     } else {
         let sys = sysroot(&pkg, target)?;
         let lld = lld()?;
@@ -308,7 +317,7 @@ pub fn build(
         for a in lld_args(target, &sys, release) {
             match a.as_str() {
                 "{obj}" => {
-                    cmd.arg(&obj_path);
+                    cmd.args(&objects);
                 }
                 "{lib}" => {
                     cmd.arg(pkg.join("libvow_platform.a"))
