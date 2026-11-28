@@ -54,7 +54,6 @@ jobs:
           sudo apt-get install -y -qq musl-tools > /dev/null
           rustup target add x86_64-unknown-linux-musl
       - name: Install zig
-        if: runner.os != 'Windows'
         uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
@@ -298,3 +297,24 @@ jobs:
         with:
           name: startup-${{ matrix.os }}
           path: startup.json
+      - name: Measure dynamic JSON parsing
+        if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
+        run: |
+          src=bench/programs/json
+          suffix=
+          if [ "$RUNNER_OS" = "Windows" ]; then suffix=.exe; fi
+          bin="$RUNNER_TEMP/json-bench"
+          mkdir -p "$bin"
+          "target/debug/vow$suffix" build --release "$src/main.vow" -o "$bin/vow$suffix"
+          cargo build --release --locked --manifest-path "$src/Cargo.toml" --target-dir "$bin/cargo"
+          go build -o "$bin/go$suffix" "$src/main.go"
+          zig build-exe -O ReleaseFast -lc "$src/main.zig" "-femit-bin=$bin/zig$suffix"
+          python "$src/measure.py" --vow "$bin/vow$suffix" --rust "$bin/cargo/release/json-rust$suffix" \
+            --go "$bin/go$suffix" --zig "$bin/zig$suffix" > json-runtime.json
+          jq -e '.median_seconds | .vow / .rust <= 1.25' json-runtime.json
+      - name: Upload JSON parsing measurements
+        if: always() && hashFiles('json-runtime.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: json-runtime-${{ matrix.os }}
+          path: json-runtime.json
