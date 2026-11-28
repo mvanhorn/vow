@@ -30,4 +30,13 @@ fn main() uses io {
     let e: Map[Int, Int] = {}
     print(e)
     print(e.is_empty())
+    let snapshot = m
+    m.insert("b", [7])
+    m.insert("c", [8])
+    print(snapshot)
+    print(m)
+    let original = s
+    s.add(9)
+    print(original)
+    print(s)
 }

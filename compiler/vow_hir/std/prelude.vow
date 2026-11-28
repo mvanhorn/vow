@@ -1898,9 +1898,7 @@ impl[K, V] Map[K, V] {
         __map_find(__map_in(self), key) >= 0
     }
     pub fn insert(inout self, key: K, value: V) {
-        var m = __map_in(self)
-        __map_insert(inout m, key, value)
-        self = __map_out(m)
+        __map_insert_entry(inout self, key, value)
     }
     pub fn remove(inout self, key: K) -> V? {
         var m = __map_in(self)
@@ -2001,9 +1999,7 @@ impl[T] Set[T] {
         __list_len(__set_in(self).keys) == 0
     }
     pub fn add(inout self, value: T) {
-        var m = __set_in(self)
-        __map_insert(inout m, value, ())
-        self = __set_out(m)
+        __set_insert_entry(inout self, value)
     }
     pub fn remove(inout self, value: T) -> Bool {
         var m = __set_in(self)
@@ -3481,6 +3477,8 @@ fn __map_in[K, V](m: Map[K, V]) -> __Map[K, V]
 fn __map_out[K, V](m: __Map[K, V]) -> Map[K, V]
 fn __set_in[T](s: Set[T]) -> __Map[T, ()]
 fn __set_out[T](m: __Map[T, ()]) -> Set[T]
+fn __map_insert_entry[K, V](inout m: Map[K, V], key: K, value: V)
+fn __set_insert_entry[T](inout s: Set[T], key: T)
 fn __range_in[T](r: Range[T]) -> __Range[T]
 fn __hasher_in(h: Hasher) -> __Hasher
 fn __hasher_out(h: __Hasher) -> Hasher

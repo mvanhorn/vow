@@ -88,6 +88,22 @@ impl FnCx<'_, '_> {
             }
             return self.unit_const();
         }
+        if matches!(name, "__map_insert_entry" | "__set_insert_entry") {
+            // Map and Set already have the helper's __Map representation.
+            // Pass the caller's place through so a unique table stays unique.
+            let Some(item) = self.l.prelude_item("__map_insert") else {
+                self.l.error("missing prelude helper __map_insert");
+                return self.unit_const();
+            };
+            let mut args = avs;
+            let mut types = gargs.to_vec();
+            if name == "__set_insert_entry" {
+                args.push(Arg::Val(self.unit_const()));
+                types.push(Ty::unit());
+            }
+            let f = self.l.func(item, Subst::default().with(item, &types));
+            return self.call_fn(f, args, ty, loc);
+        }
         if let Some(v) = self.generic_intrinsic(name, gargs, &avs, ty, loc) {
             return v;
         }
