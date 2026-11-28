@@ -3560,13 +3560,15 @@ impl Hasher {
         self = __hasher_out(s)
     }
     fn __mix_str(inout self, s: Str) {
+        var h = __hasher_in(self).state
         let n = __str_len(s)
         var i = 0
         while i < n {
-            self.__mix(__convert(__str_byte(s, i)))
+            let byte: Int = __convert(__str_byte(s, i))
+            h = __wrapping_mul(h ^ byte, 1099511628211)
             i += 1
         }
-        self.__mix(n)
+        self = __hasher_out(__Hasher { state: __wrapping_mul(h ^ n, 1099511628211) })
     }
 }
 

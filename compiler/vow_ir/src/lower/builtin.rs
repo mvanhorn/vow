@@ -9,7 +9,7 @@ use crate::ir::*;
 
 /// The intrinsic a private prelude function stands for, and which of its
 /// arguments it only borrows.
-fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
+pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
     use Intrinsic::*;
     Some(match name {
         "__str_len" => (StrLen, &[0]),

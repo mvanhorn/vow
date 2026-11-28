@@ -1859,6 +1859,19 @@ impl<'l, 'a> FnCx<'l, 'a> {
             }
         }
         // Arguments, receiver first.
+        // A borrowed intrinsic parameter may refer directly to a local if
+        // evaluating the remaining arguments cannot change its value.
+        let borrowed = if !sig.has_body
+            && recv.is_none()
+            && !c.inout.contains(&true)
+            && vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+        {
+            info(self.l.db, item)
+                .and_then(|i| super::builtin::intrinsic_of(&i.name))
+                .map_or(&[][..], |(_, borrowed)| borrowed)
+        } else {
+            &[]
+        };
         let mut avs: Vec<Arg> = Vec::new();
         let mut wbs: Vec<Writeback> = Vec::new();
         if let Some(r) = recv {
@@ -1884,7 +1897,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 wbs.extend(w);
                 avs.push(Arg::Inout(p));
             } else {
-                let v = self.expr(a);
+                let local = if borrowed.contains(&i)
+                    && args[i + 1..]
+                        .iter()
+                        .all(|later| later.kind() == LITERAL || self.named_local(later).is_some())
+                {
+                    self.named_local(a)
+                } else {
+                    None
+                };
+                let v = local.map(Operand::Copy).unwrap_or_else(|| self.expr(a));
                 avs.push(Arg::Val(v));
             }
         }
