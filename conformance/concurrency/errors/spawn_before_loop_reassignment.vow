@@ -1,0 +1,25 @@
+// spec: 13.8, 3.8
+// A loop runs its body again after the assignment, so a spawn earlier in
+// the body sends the closure assigned later.
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn use_conn(c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn) uses task {
+    task.scope(fn(s) {
+        var job = fn() => 0
+        for _ in 0..2 {
+            let _ = s.spawn(job) // error: E0901 @29-32
+            let _ = s.spawn(fn() => job()) // error: E0901 @29-42
+            job = fn() => use_conn(c)
+        }
+    })
+}
+
+fn main() {}

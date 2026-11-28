@@ -1,0 +1,8 @@
+// spec: 12.7, 18.1
+// mode: check
+// The near miss: the policy allows all nine effects.
+import kit
+
+fn main() uses io, ffi {
+    print(kit.magnitude(-3))
+}

@@ -1,0 +1,11 @@
+// spec: 6.6, 8.3
+// mode: check
+// The near miss: the clause covers the body, and the type allows it.
+fn main() uses io, fs {
+    let narrow = fn() uses io {
+        print("x")
+    }
+    let wide: fn() uses io = fn() uses io {}
+    narrow()
+    wide()
+}

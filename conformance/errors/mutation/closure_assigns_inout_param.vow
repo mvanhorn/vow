@@ -1,0 +1,11 @@
+// spec: 3.6
+// A closure receives a copy of a captured `inout` parameter, so it cannot
+// assign it.
+fn set(inout x: Int) {
+    let f = fn() {
+        x = 2 // error: E0604 @9-10
+    }
+    f()
+}
+
+fn main() {}

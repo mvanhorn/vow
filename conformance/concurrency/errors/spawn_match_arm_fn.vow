@@ -1,0 +1,14 @@
+// spec: 3.8, 13.8
+// A function bound by a `match` arm pattern has an origin that is not
+// known where it is spawned.
+import task
+fn run(bad: fn()) uses task {
+    task.scope(fn(s) {
+        let f = match Some(bad) {
+            Some(g) => g,
+            None => fn() {},
+        }
+        let _ = s.spawn(f) // error: E0901 @25-26
+    })
+}
+fn main() {}

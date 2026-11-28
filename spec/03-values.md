@@ -100,6 +100,8 @@ A value is sendable when it may move to another task (chapter 13). Every value i
 
 The built-in interface `Send` (7.7) is implemented exactly by the sendable types. The compiler checks it wherever a value crosses tasks (13.8).
 
+A type parameter is sendable only when it is bounded by `Send` (`T: Send`). A function type is not `Send`, because it says nothing about what its closures capture; a function value is sendable when the compiler can see which closure or named function it is (a closure written there, a named function, or a local bound to one) and that closure's captures are sendable. A function value of unknown origin, such as a parameter of function type, a list element, a field or a value received from a channel, is not sendable (E0901). A function that spawns a function it is given takes it as a type parameter bounded by both a function type and `Send`, `F: fn() -> T + Send`; each argument passed for it is then checked by what it captures.
+
 ## 3.9 Lifetime and release
 
 A value lives as long as some variable, collection, closure or task can still reach it. Values cannot form cycles, because there are no references; release therefore never needs a collector.

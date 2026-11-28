@@ -1,0 +1,8 @@
+// spec: 12.7, 18.1
+// Native code is not effect-checked, so a dependency that reaches it must
+// be allowed every effect; `["io", "ffi"]` is too narrow.
+import kit
+
+fn main() uses io, ffi {
+    print(kit.magnitude(-3))
+}

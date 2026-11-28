@@ -1,0 +1,20 @@
+// spec: 13.8, 3.8
+// mode: check
+// The near miss: the closure assigned later in the loop captures only
+// sendable values.
+import task
+
+fn run(n: Int) uses task {
+    task.scope(fn(s) {
+        var job = fn() => 0
+        for _ in 0..2 {
+            let _ = s.spawn(job)
+            let _ = s.spawn(fn() => job())
+            job = fn() => n
+        }
+    })
+}
+
+fn main() uses task {
+    run(1)
+}

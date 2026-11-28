@@ -1,0 +1,19 @@
+// spec: 5.2, 1.6
+// mode: check
+// The near miss: every literal fits its type, at the very edges.
+fn big(x: Int) -> Int {
+    match x {
+        9223372036854775807 => 1,
+        -9223372036854775808..=-1 => 2,
+        _ => 3,
+    }
+}
+
+fn small(x: Int8) -> Int {
+    match x {
+        127 => 1,
+        -128..=126 => 2,
+    }
+}
+
+fn main() {}

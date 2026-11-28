@@ -1,0 +1,23 @@
+// spec: 13.2, 13.8, 3.8, 7.7
+// mode: check
+// The near miss: a function argument bounded by `Send` is checked where it
+// is passed, by what the closure captures, and may then be spawned.
+import task
+
+fn run[F: fn() -> Int + Send](f: F) -> Int uses task {
+    task.scope(fn(s) {
+        s.spawn(fn() => f()).join()
+    })
+}
+
+fn three() -> Int {
+    3
+}
+
+fn main() uses io, task {
+    let n = 2
+    let local = fn() => n + 1
+    print(run(fn() => n))
+    print(run(three))
+    print(run(local))
+}

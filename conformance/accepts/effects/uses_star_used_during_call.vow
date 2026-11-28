@@ -2,7 +2,8 @@
 // mode: check
 // The twins of errors/effects/uses_star_captured_escapes and
 // concurrency/errors/uses_star_sent_to_task: a `uses *` parameter captured
-// by a closure that is only called during the call.
+// by a closure that is only called during the call, and a function
+// argument bounded by `Send` spawned in a task.
 import task
 
 fn twice(f: fn() -> Int uses *) -> Int {
@@ -14,7 +15,7 @@ fn later(f: fn() -> Int) -> fn() -> Int {
     fn() => f()
 }
 
-fn run(f: fn() -> Int) -> Int uses task {
+fn run[F: fn() -> Int + Send](f: F) -> Int uses task {
     task.scope(fn(s) {
         s.spawn(fn() => f()).join()
     })

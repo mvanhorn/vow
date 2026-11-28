@@ -1,0 +1,7 @@
+// spec: 12.7, 8.3
+import kit
+
+fn main() uses io {
+    let f = kit.make()
+    f()
+}

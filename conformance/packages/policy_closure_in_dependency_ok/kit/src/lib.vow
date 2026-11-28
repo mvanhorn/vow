@@ -1,0 +1,8 @@
+// A closure the dependency returns is still the dependency's code: the
+// caller runs it, but the effect is performed by a call the dependency
+// wrote.
+pub fn make() -> fn() uses io {
+    fn() {
+        print("hi")
+    }
+}

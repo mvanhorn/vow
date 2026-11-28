@@ -1,0 +1,13 @@
+// spec: 2.11, 3.4
+// `inout` markers are part of a function type.
+fn bump(inout x: Int) {
+    x += 1
+}
+
+fn twice(f: fn(Int)) {
+    f(1)
+}
+
+fn main() {
+    twice(bump) // error: E0301 @11-15
+}

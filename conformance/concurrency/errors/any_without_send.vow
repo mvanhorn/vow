@@ -1,0 +1,16 @@
+// spec: 7.10, 13.8, 3.8
+// `any I` is sendable only when `I` requires `Send`: the value inside may
+// hold anything that implements `I`.
+import task
+
+interface Job {
+    fn run(self) -> Int
+}
+
+fn spawn_job(j: any Job) -> Int uses task {
+    task.scope(fn(s) {
+        s.spawn(fn() => j.run()).join() // error: E0901 @17-32
+    })
+}
+
+fn main() {}

@@ -1,0 +1,20 @@
+// spec: 8.6, 8.5
+// mode: check
+// A call through `any I` has that method's declared effects, and a pure
+// default method on a concrete type is pure, even when other methods of
+// the interface use effects.
+interface Mixed {
+    fn pure_op(self) -> Int
+    fn io_op(self) uses io
+    fn pure_def(self) -> Int { 1 }
+}
+struct S {}
+impl Mixed for S {
+    fn pure_op(self) -> Int { 1 }
+    fn io_op(self) uses io { print("hi") }
+}
+fn f(x: any Mixed) -> Int { x.pure_op() }
+fn main() {
+    let _ = f(S {})
+    let _ = S {}.pure_def()
+}

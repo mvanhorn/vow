@@ -1,0 +1,24 @@
+// spec: 3.4, 3.5
+// mode: check
+// The near miss: the receiver and the other arguments are different places,
+// and the receiver is a `var`.
+struct S {
+    v: Int,
+}
+
+impl S {
+    fn take(inout self, inout o: S) {
+        self.v = o.v
+    }
+}
+
+fn main() {
+    var s = S { v: 1 }
+    var t = S { v: 2 }
+    s.take(inout t)
+    var xs = [1]
+    let n = xs.len()
+    xs.push(n)
+    var ys = [1]
+    ys.push(2)
+}

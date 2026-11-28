@@ -1,0 +1,14 @@
+// spec: 7.10, 7.6
+// A type parameter's associated type is fixed only by a `where` clause; a
+// different or unfixed one does not match the `any` type's binding.
+interface Boxed {
+    type Item
+    fn get(self) -> Self.Item
+}
+fn coerce_bad[T: Boxed](x: T) -> any Boxed[Item = Str] where T.Item == Int {
+    x // error: E0301 @5-6
+}
+fn coerce_free[T: Boxed](x: T) -> any Boxed[Item = Str] {
+    x // error: E0301 @5-6
+}
+fn main() {}

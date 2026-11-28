@@ -1,0 +1,16 @@
+// spec: 13.8, 3.8, 7.7
+// mode: check
+// The near miss: both arguments for the `Send`-bounded parameter capture
+// only sendable values.
+import task
+
+fn run2[F: fn() -> Int + Send](a: F, b: F) -> Int uses task {
+    task.scope(fn(s) {
+        a() + s.spawn(fn() => b()).join()
+    })
+}
+
+fn main() uses io, task {
+    let n = 2
+    print(run2(fn() => 1, fn() => n))
+}

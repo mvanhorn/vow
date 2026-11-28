@@ -1,0 +1,15 @@
+// spec: 13.4, 13.8, 3.8, 7.7
+// A type parameter is sendable only when it is bounded by `Send`.
+import task
+
+fn send_any[T](x: T) uses task {
+    task.scope(fn(s) {
+        let _ = s.spawn(fn() => x) // error: E0901 @25-34
+    })
+}
+
+fn make[T]() uses task {
+    let _ = task.channel[T](1) // error: E0901 @13-31
+}
+
+fn main() {}

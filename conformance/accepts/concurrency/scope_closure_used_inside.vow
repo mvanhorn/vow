@@ -1,0 +1,13 @@
+// spec: 13.2
+// mode: check
+// The near miss: the closure over the scope is called inside the body, and
+// the body returns a plain value.
+import task
+
+fn main() uses io, task {
+    let n = task.scope(fn(s) {
+        let start = fn() => s.spawn(fn() => 1)
+        start().join()
+    })
+    print(n)
+}

@@ -1,0 +1,26 @@
+// spec: 13.2, 13.8, 3.8
+// A function value the checker cannot trace to a closure may capture
+// anything, so it cannot be sent: a parameter, a list element, a field, or
+// a value received from a channel.
+import task
+
+struct Holder {
+    f: fn() -> Int,
+}
+
+fn run(f: fn() -> Int, fs: [fn() -> Int], h: Holder) -> Int uses task {
+    task.scope(fn(s) {
+        let a = s.spawn(fn() => f()) // error: E0901 @25-36
+        let b = s.spawn(fs[0]) // error: E0901 @25-30
+        let g = h.f
+        let c = s.spawn(g) // error: E0901 @25-26
+        a.join() + b.join() + c.join()
+    })
+}
+
+fn relay() uses task {
+    let (tx, _rx) = task.channel[fn() -> Int](1) // error: E0901 @21-49
+    tx.close()
+}
+
+fn main() {}

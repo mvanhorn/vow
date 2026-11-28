@@ -1,0 +1,18 @@
+// spec: 3.4
+// mode: check
+// The near miss: the receiver is marked `inout` and is a `var`.
+struct C {
+    n: Int,
+}
+
+impl C {
+    fn bump(inout self) {
+        self.n += 1
+    }
+}
+
+fn main() {
+    var c = C { n: 1 }
+    C.bump(inout c)
+    c.bump()
+}

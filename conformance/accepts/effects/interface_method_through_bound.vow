@@ -1,0 +1,31 @@
+// spec: 8.5, 8.6
+// mode: check
+// The near miss: a generic function calling through a bound declares
+// nothing, and an instantiation with a pure implementation is pure.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+struct Quiet {}
+
+impl Logger for Quiet {
+    fn log(self, msg: Str) {}
+}
+
+fn through[L: Logger](l: L) {
+    l.log("x")
+}
+
+fn outer[L: Logger](l: L) {
+    through(l)
+}
+
+fn quiet() {
+    Quiet {}.log("x")
+    through(Quiet {})
+    outer(Quiet {})
+}
+
+fn main() {
+    quiet()
+}

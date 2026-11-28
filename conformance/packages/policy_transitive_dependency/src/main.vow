@@ -1,0 +1,8 @@
+// spec: 12.7
+// A policy on a dependency covers what it reaches in packages further down,
+// through the declared effects of the functions it calls there.
+import kit
+
+fn main() uses io {
+    kit.hello()
+}

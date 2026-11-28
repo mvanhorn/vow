@@ -61,11 +61,17 @@ pub struct LoopCx {
     /// `loop` (whose value comes from `break`) rather than `for`/`while`.
     pub is_loop: bool,
     pub broke: bool,
+    /// Function-typed locals that a spawn in the body sent while they were
+    /// sendable: the local, its name, and the spawn's argument. A later
+    /// assignment in the body reaches the spawn on the next iteration.
+    pub spawned: Vec<((usize, usize), String, vow_diag::Span)>,
 }
 
 #[derive(Clone, Debug)]
 pub struct ClosureCx {
     pub effects: Effects,
+    /// The closure's written `uses` clause, which bounds its body (6.6).
+    pub declared: Option<Effects>,
     pub ret: Ty,
     /// Locals of enclosing functions it uses.
     pub captures: Vec<(String, Ty)>,
@@ -115,7 +121,7 @@ pub struct Infer<'a> {
     /// `where C.Item == Int`: associated types the signature fixes (7.6).
     pub assoc_eqs: Vec<(Ty, Ty)>,
     /// Effects the package may use, from manifests (8.9, 12.7).
-    pub cap: Option<(Effects, &'static str)>,
+    pub cap: Option<Cap>,
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
     /// Expressions already reported, to avoid duplicates.
@@ -144,6 +150,13 @@ pub struct Infer<'a> {
     /// The first capture of each closure checked so far that cannot cross
     /// tasks, by the closure's span (3.8, 13.8).
     pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
+    /// What a block's tail value captures, recorded before the block's
+    /// locals go out of scope (3.8, 13.2).
+    pub block_unsendable: HashMap<(u32, u32), (String, String)>,
+    /// The first `uses *` (or forwarded, function-bounded) parameter each
+    /// closure captures, by the closure's span; such a closure cannot
+    /// outlive the call even when the parameter is also `Send` (8.4).
+    pub closure_star: HashMap<(u32, u32), String>,
     /// The declaration each use of a local resolved to, by the use's span.
     pub use_decl: HashMap<(u32, u32), (u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
@@ -151,6 +164,15 @@ pub struct Infer<'a> {
     pub discard_tail: bool,
     /// Decisions kept for code generation, when requested.
     pub rec: Option<Box<crate::record::Record>>,
+}
+
+/// The effects a package's code may use (8.9, 12.7).
+#[derive(Clone, Copy, Debug)]
+pub struct Cap {
+    /// The package's own `[effects] allow`.
+    pub allow: Option<Effects>,
+    /// The `[policy]` of packages depending on it, directly or not.
+    pub policy: Option<Effects>,
 }
 
 pub fn show(db: &dyn Db, b: &Builtins, t: &Ty) -> String {
@@ -201,6 +223,8 @@ impl<'a> Infer<'a> {
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
             closure_unsendable: HashMap::new(),
+            block_unsendable: HashMap::new(),
+            closure_star: HashMap::new(),
             use_decl: HashMap::new(),
             discard_tail: false,
             rec: None,
@@ -428,14 +452,34 @@ impl<'a> Infer<'a> {
                 if f.params.len() != g.params.len() {
                     return false;
                 }
-                let mut ok = true;
+                // `inout` markers and effect sets are part of a function
+                // type (2.11); `uses *` stands for any effects.
+                let mut ok = f.star || g.star || f.effects == g.effects;
                 for (p, q) in f.params.iter().zip(g.params.iter()) {
+                    ok &= p.inout == q.inout;
                     ok &= self.unify(&p.ty, &q.ty);
                 }
                 ok & self.unify(&f.ret, &g.ret)
             }
             (Ty::Param(..), Ty::Param(..)) => a == b,
-            (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
+            // `any I[Item = A]` and `any I[Item = B]` are the same type only
+            // when the bindings are (7.10).
+            (Ty::Any(x, xb), Ty::Any(y, yb)) => {
+                if x != y || xb.len() != yb.len() {
+                    return false;
+                }
+                let pairs: Option<Vec<(Ty, Ty)>> = xb
+                    .iter()
+                    .map(|(n, t)| {
+                        let (_, u) = yb.iter().find(|(m, _)| m == n)?;
+                        Some((t.clone(), u.clone()))
+                    })
+                    .collect();
+                let Some(pairs) = pairs else {
+                    return false;
+                };
+                pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+            }
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
                 let ra = self.where_eq(&self.resolve(&a));
                 let rb = self.where_eq(&self.resolve(&b));
@@ -459,23 +503,91 @@ impl<'a> Infer<'a> {
     /// Checks that a value of type `found` can be used where `want` is
     /// expected, reporting E0301 at `span` if not. Values convert to
     /// `any I` when they implement `I` (7.10).
+    /// `found` with the effects of `want` when both are function types and
+    /// `found`'s effects are a strict subset of `want`'s (2.11).
+    fn widened_fn(found: &Ty, want: &Ty) -> Option<Ty> {
+        let (Ty::Fn(ff), Ty::Fn(wf)) = (found, want) else {
+            return None;
+        };
+        (!ff.star && !wf.star && ff.effects != wf.effects && wf.effects.contains(ff.effects)).then(
+            || {
+                Ty::Fn(Arc::new(FnTy {
+                    effects: wf.effects,
+                    ..(**ff).clone()
+                }))
+            },
+        )
+    }
+
+    /// `unify`, also letting a function value with fewer effects stand where
+    /// one with more is expected: an `if` or `match` branch, or a list
+    /// element, against the type the others or the context fix (2.11).
+    pub fn unify_widening(&mut self, found: &Ty, want: &Ty) -> bool {
+        let (f, w) = (self.resolve(found), self.resolve(want));
+        match Self::widened_fn(&f, &w) {
+            Some(widened) => self.unify(&widened, &w),
+            None => self.unify(found, want),
+        }
+    }
+
     pub fn coerce(&mut self, found: &Ty, want: &Ty, span: Span) -> bool {
         let w = self.shallow(want);
         let f = self.shallow(found);
         if self.is_never(&f) {
             return true;
         }
-        if let Ty::Any(i, _) = &w {
+        if let Ty::Any(i, binds) = &w {
             if !matches!(f, Ty::Any(..) | Ty::Var(_) | Ty::Error) {
                 let rf = self.resolve(&f);
                 if self.env().implements(&rf, *i) {
-                    self.rec_coercion(span, &w);
-                    return true;
+                    // The value's associated types must be the ones the
+                    // `any` type fixes (7.10).
+                    let mut ok = true;
+                    for (name, bt) in binds.iter() {
+                        // The interface that declares the associated type,
+                        // which may be a super-interface of `I`.
+                        let Some(owner) =
+                            crate::lower::with_supers(self.db, *i)
+                                .into_iter()
+                                .find(|s| {
+                                    crate::lower::interface_def(self.db, *s)
+                                        .assoc
+                                        .iter()
+                                        .any(|a| a == &**name)
+                                })
+                        else {
+                            continue;
+                        };
+                        let at = match self.env().assoc(&rf, owner, name) {
+                            Some(at) => at,
+                            // A type parameter's associated type is fixed only
+                            // by a `where` clause; otherwise it is opaque.
+                            None if matches!(rf, Ty::Param(..) | Ty::Assoc(..)) => {
+                                self.where_eq(&Ty::Assoc(Arc::new(rf.clone()), owner, name.clone()))
+                            }
+                            None => continue,
+                        };
+                        ok &= self.unify(&at, bt);
+                    }
+                    if ok {
+                        self.rec_coercion(span, &w);
+                        return true;
+                    }
+                    self.mismatch(found, want, span);
+                    return false;
                 }
             }
         }
-        // `T` where `T?` is expected is not converted implicitly; but a
-        // closure's effects are checked by the caller.
+        // A function value whose effects are a subset of the expected
+        // type's converts to it (2.11).
+        if let Some(widened) = Self::widened_fn(&f, &w) {
+            if self.unify(&widened, &w) {
+                return true;
+            }
+            self.mismatch(found, want, span);
+            return false;
+        }
+        // `T` where `T?` is expected is not converted implicitly.
         if self.unify(&f, &w) {
             return true;
         }
@@ -582,8 +694,14 @@ impl<'a> Infer<'a> {
         }
     }
 
-    pub fn declare(&mut self, l: Local) {
+    pub fn declare(&mut self, mut l: Local) {
         self.rec_bind(l.span, &l.ty);
+        // A function value from a parameter, a pattern or a loop may hold
+        // any closure; a `let` or assignment that shows which one replaces
+        // this (3.8).
+        if l.unsendable.is_none() && matches!(self.resolve(&l.ty), Ty::Fn(_)) {
+            l.unsendable = Some((l.name.clone(), crate::call::UNKNOWN_FN.to_string()));
+        }
         if let Some(s) = self.scopes.last_mut() {
             s.push(l);
         }
@@ -663,8 +781,19 @@ impl<'a> Infer<'a> {
             self.err(d);
             return;
         }
+        // A package's cap covers all of its code, closures included.
         if let Some(c) = self.closures.last_mut() {
             c.effects = c.effects.union(need);
+            let over = c.declared.map(|d| need.minus(d)).unwrap_or(Effects::NONE);
+            if !over.is_empty() {
+                let list = over.list();
+                let d = Diagnostic::error("E0404", self.loc(span), format!("`{what}` uses {list}, which this closure's `uses` clause does not declare"))
+                    .label(format!("needs {list}"))
+                    .note(format!("a closure that writes a `uses` clause performs only those effects (6.6); add {list} to it, or drop the clause to infer the effects"));
+                self.err(d);
+                return;
+            }
+            self.check_cap(need, span, what);
             return;
         }
         let missing = need.minus(self.effects);
@@ -672,26 +801,43 @@ impl<'a> Infer<'a> {
             self.missing_effects(missing, span, what);
             return;
         }
-        if let Some((cap, why)) = self.cap {
-            let over = need.minus(cap);
+        self.check_cap(need, span, what);
+    }
+
+    /// E0801 and E0808: `need` exceeds the package's cap.
+    fn check_cap(&mut self, need: Effects, span: Span, what: &str) {
+        let Some(cap) = self.cap else {
+            return;
+        };
+        if let Some(allow) = cap.allow {
+            let over = need.minus(allow);
             if !over.is_empty() {
-                let code = if why == "allow" { "E0801" } else { "E0808" };
-                let msg = if why == "allow" {
-                    format!(
-                        "`{what}` uses {}, which this package's `[effects] allow` does not permit",
-                        over.list()
-                    )
+                let d = Diagnostic::error("E0801", self.loc(span), format!("`{what}` uses {}, which this package's `[effects] allow` does not permit", over.list()))
+                    .label("not permitted for this package")
+                    .note("a package's `vow.toml` caps the effects its code may use (8.9); add the effect to `[effects] allow` if the package should have it");
+                self.err(d);
+                return;
+            }
+        }
+        if let Some(policy) = cap.policy {
+            // Native code is not effect-checked, so reaching it counts as
+            // using every effect (12.7).
+            let ffi = Effects::of("ffi").unwrap_or(Effects::NONE);
+            let (need, native) = if need.contains(ffi) && !ffi.is_empty() {
+                (Effects::ALL, true)
+            } else {
+                (need, false)
+            };
+            let over = need.minus(policy);
+            if !over.is_empty() {
+                let msg = if native {
+                    format!("`{what}` reaches native code, which counts as using every effect, but the `[policy]` of a package depending on this one does not permit {}", over.list())
                 } else {
                     format!("`{what}` uses {}, which the `[policy]` of a package depending on this one does not permit", over.list())
                 };
-                let note = if why == "allow" {
-                    "a package's `vow.toml` caps the effects its code may use (8.9); add the effect to `[effects] allow` if the package should have it"
-                } else {
-                    "the depending package's `[policy]` lists the effects this dependency may use (12.7); widen the policy there or remove the call"
-                };
-                let d = Diagnostic::error(code, self.loc(span), msg)
+                let d = Diagnostic::error("E0808", self.loc(span), msg)
                     .label("not permitted for this package")
-                    .note(note);
+                    .note("the depending package's `[policy]` lists the effects this dependency may use (12.7); a dependency that calls native code must be allowed all nine effects; widen the policy there or remove the call");
                 self.err(d);
             }
         }

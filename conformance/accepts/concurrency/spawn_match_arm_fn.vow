@@ -1,0 +1,14 @@
+// spec: 3.8, 13.8
+// mode: check
+// The near miss: every arm gives a closure written in place.
+import task
+fn run(n: Int) uses task {
+    task.scope(fn(s) {
+        let f = match n {
+            0 => fn() {},
+            _ => fn() {},
+        }
+        let _ = s.spawn(f)
+    })
+}
+fn main() {}

@@ -98,11 +98,11 @@ Packages are fetched into a cache shared by all projects of the user, keyed by c
 
 ## 12.7 Effect policy
 
-The `[policy]` table caps the effects each dependency may use. A dependency without an entry is not capped. The cap applies to the dependency's own code and to the code of the packages it depends on, checked through the whole call graph: a function of the dependency that, directly or through any chain of calls, performs an effect outside the cap is rejected (E0808). The primary location is the call, inside the dependency, that performs the effect; the diagnostic names the dependency and the effect, and its notes give the call path from the dependency's public function to that call.
+The `[policy]` table caps the effects each dependency may use. A dependency without an entry is not capped. The cap applies to the dependency's own code and to the code of the packages it depends on, checked through the whole call graph: a function of the dependency that, directly or through any chain of calls, performs an effect outside the cap is rejected (E0808). The primary location is the call, inside the dependency, that performs the effect; the diagnostic names the dependency and the effect, and its notes give the call path from the dependency's public function to that call. Since every function declares the effects it performs (8.3), a call from the dependency into a package it depends on is charged that function's declared effects, and is the call reported; code in such a package that the dependency never calls is not capped, so another package may still use it freely.
 
 Effects that reach a dependency's code from the caller, through `uses *` parameters (8.4) and type arguments (8.5), belong to the caller, not to the dependency.
 
-Native code is not effect-checked (18.1). A dependency that calls, directly or transitively, any function bound to native code counts as using every built-in effect, so its cap must allow all nine of them; any narrower cap is rejected (E0808) with the call path to the bound function.
+Native code is not effect-checked (18.1). A dependency that calls, directly or transitively, any function bound to native code counts as using every built-in effect, so its cap must allow all nine of them; any narrower cap is rejected (E0808) with the call path to the bound function. Every call into native code has the `ffi` effect (18.1), so the check is made on effects: a call in the dependency that uses `ffi`, including one to a Vow function that declares `uses ffi`, counts as reaching native code.
 
 A dependency's own `[effects]` cap, if it has one, applies to it as well; the stricter of the two wins.
 

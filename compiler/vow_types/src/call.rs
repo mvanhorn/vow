@@ -54,6 +54,9 @@ pub struct Callee {
 
 /// How a capture of a `uses *` parameter is described (8.4).
 const STAR_PARAM: &str = "a `uses *` parameter";
+/// Why a function value whose closure the checker cannot see is not
+/// sendable (3.8).
+pub const UNKNOWN_FN: &str = "a function value whose captures are not known here";
 
 impl Infer<'_> {
     /// Instantiates the signature of `id`. `m` gives the owner's arguments
@@ -540,6 +543,26 @@ impl Infer<'_> {
         let mut inout_places: ByRoot = HashMap::new();
         let mut reads: ByRoot = HashMap::new();
         let mut found: Vec<(Place, Span)> = Vec::new();
+        // The receiver is an argument too: an `inout self` receiver is an
+        // `inout` place, and any other receiver reads its places (3.5).
+        if let Some((rn, _)) = &recv {
+            let ri = usize::MAX;
+            if c.self_inout == Some(true) {
+                if let Some(p) = place_of(rn).map(|p| self.key_place(p)) {
+                    inout_places
+                        .entry(p.key.clone())
+                        .or_default()
+                        .push((ri, p, rn.trimmed_span()));
+                }
+                index_reads(rn, &mut |p, sp| found.push((p, sp)));
+            } else {
+                place_reads(rn, &mut |p, sp| found.push((p, sp)));
+            }
+            for (p, sp) in std::mem::take(&mut found) {
+                let p = self.key_place(p);
+                reads.entry(p.key.clone()).or_default().push((ri, p, sp));
+            }
+        }
         for (i, a) in arg_nodes.iter().enumerate() {
             let e = exprs(a).next();
             let Some(e) = e else { continue };
@@ -651,7 +674,16 @@ impl Infer<'_> {
                         }
                     }
                 }
-                self.coerce(&t, &pty, e.trimmed_span());
+                // The closure's effects were judged above, against the
+                // parameter's.
+                let ct = match (&t, &wf) {
+                    (Ty::Fn(cf), Some(wf)) if !wf.star => Ty::Fn(Arc::new(FnTy {
+                        effects: wf.effects,
+                        ..(**cf).clone()
+                    })),
+                    _ => t.clone(),
+                };
+                self.coerce(&ct, &pty, e.trimmed_span());
                 t
             } else {
                 // A `Str` passed for an `ffi.CStr` parameter is copied into a
@@ -777,6 +809,33 @@ impl Infer<'_> {
                 ))
             };
             let t = self.normalize(t);
+            // `F: fn() + Send`: a function argument is sendable when the
+            // closure it is captures only sendable values (3.8).
+            if Some(*iface) == self.b.send && matches!(self.resolve(&t), Ty::Fn(_)) {
+                // Every argument declared as `F` is checked, not just the first.
+                let args: Vec<SyntaxNode> = c
+                    .decl
+                    .as_ref()
+                    .map(|(_, decl)| {
+                        decl.iter()
+                            .enumerate()
+                            .filter(|(_, d)| matches!(d, Ty::Param(_, _, n) if !pname.is_empty() && &**n == pname.as_str()))
+                            .filter_map(|(i, _)| arg_nodes.get(i).and_then(|a| exprs(a).next()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !args.is_empty() {
+                    for e in &args {
+                        if let Some((name, why)) = self.fn_value_unsendable(e) {
+                            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("`{}` requires its type parameter `{pname}` to be sendable, but this function captures `{name}`, {why}", c.name))
+                                .label(format!("captures `{name}`"))
+                                .note("a function value is sendable when everything it captures is (3.8); pass a closure or a named function whose captures can be sent");
+                            self.err(d);
+                        }
+                    }
+                    continue;
+                }
+            }
             self.require(&t, *iface, span, why);
             // The instantiated operations' effects (8.5).
             need = need.union(self.instance_effects(&t, *iface, 0));
@@ -828,6 +887,17 @@ impl Infer<'_> {
                         leaks = true;
                     }
                 });
+                // A closure the body returns that captures the scope.
+                if !leaks {
+                    let body = arg_nodes.first().and_then(|a| exprs(a).next());
+                    if let Some(b) = body.filter(|b| b.kind() == CLOSURE_EXPR) {
+                        let tail = b
+                            .children()
+                            .filter(|c| crate::infer::is_expr(c.kind()))
+                            .last();
+                        leaks = tail.is_some_and(|t| self.captures_scope(&t));
+                    }
+                }
                 if leaks {
                     let d = Diagnostic::error("E0903", self.loc(span), "the task scope escapes `task.scope`")
                         .label("returns the scope")
@@ -839,18 +909,32 @@ impl Infer<'_> {
         ret
     }
 
-    /// The effects of the `uses *` methods of `iface` (and its supers) as
-    /// the concrete type `t` implements them (8.5, 8.6). A generic function
-    /// or default method forwards these: calling it with `t` performs them.
-    /// For `Iterable`, the effects of the iterator it returns are included.
+    /// The effects of the operations a generic function may perform through
+    /// a bound `t: iface`, once `t` is known (8.5): the implementation's
+    /// declared effects for each method of the interface, or the interface
+    /// method's own for a default method and for `any I`. A type parameter
+    /// forwards them on to its own instantiation. For `Iterable`, the effects
+    /// of the iterator it returns are included.
     pub fn instance_effects(&self, t: &Ty, iface: ItemId, depth: u32) -> Effects {
         let r = self.resolve(t);
-        let Ty::Named(h, args) = &r else {
-            return Effects::NONE;
-        };
         if depth > 4 {
             return Effects::NONE;
         }
+        if let Ty::Any(..) = &r {
+            let mut out = Effects::NONE;
+            for i in with_supers(self.db, iface) {
+                for (_, iid) in &interface_def(self.db, i).methods {
+                    let sig = &fn_sig(self.db, *iid).sig;
+                    if !sig.star {
+                        out = out.union(sig.effects);
+                    }
+                }
+            }
+            return out;
+        }
+        let Ty::Named(h, args) = &r else {
+            return Effects::NONE;
+        };
         let mut out = Effects::NONE;
         for i in with_supers(self.db, iface) {
             let Some((imp, _)) = self.env().explicit_impl(*h, args, i, 0) else {
@@ -858,11 +942,13 @@ impl Infer<'_> {
             };
             let d = impl_def(self.db, imp);
             for (mname, iid) in &interface_def(self.db, i).methods {
-                if !fn_sig(self.db, *iid).sig.star {
-                    continue;
-                }
                 if let Some((_, m)) = d.methods.iter().find(|(n, _)| n == mname) {
                     out = out.union(fn_sig(self.db, *m).sig.effects);
+                } else {
+                    let sig = &fn_sig(self.db, *iid).sig;
+                    if !sig.star {
+                        out = out.union(sig.effects);
+                    }
                 }
             }
             if Some(i) == self.b.iterable {
@@ -999,7 +1085,38 @@ impl Infer<'_> {
                 // A default interface method on a concrete type runs that
                 // type's implementations of the interface (8.5).
                 if info(self.db, m.owner).map(|i| i.kind) == Some(ItemKind::Interface) {
-                    c.effects = c.effects.union(self.instance_effects(&r, m.owner, 0));
+                    if matches!(&r, Ty::Param(o, _, _) if *o == self.item) {
+                        // Through a bound on this function's own type
+                        // parameter, the method's effects are charged where
+                        // the function is instantiated (8.5). Its arguments'
+                        // effects are still performed here.
+                        c.effects = Effects::NONE;
+                    } else if matches!(r, Ty::Param(..) | Ty::Assoc(..)) {
+                        // An impl's or interface's type parameter, or an
+                        // associated type: nothing charges an instantiation
+                        // later, so the interface's declared effects apply.
+                    } else if let Ty::Named(h, a) = &r {
+                        // A default method on a concrete type: its declared
+                        // effects, plus the implementation's effects for the
+                        // `uses *` methods it may call through `self` (8.5, 8.6).
+                        if let Some((imp, _)) = self.env().explicit_impl(*h, a, m.owner, 0) {
+                            // A `uses *` default is charged here, not forwarded.
+                            c.star_value = false;
+                            let d = impl_def(self.db, imp);
+                            for (mname, iid) in &interface_def(self.db, m.owner).methods {
+                                if fn_sig(self.db, *iid).sig.star {
+                                    if let Some((_, im)) =
+                                        d.methods.iter().find(|(n, _)| n == mname)
+                                    {
+                                        c.effects =
+                                            c.effects.union(fn_sig(self.db, *im).sig.effects);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Through `any I`, a call has the interface method's
+                    // declared effects (8.6).
                 }
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 if name == "spawn" && self.is_std_item(m.item) {
@@ -1166,7 +1283,7 @@ impl Infer<'_> {
             return;
         };
         let Some(e) = exprs(&a).next() else { return };
-        let bad = self.value_unsendable(&e);
+        let bad = self.fn_value_unsendable(&e);
         if let Some((name, ts)) = bad {
             if ts.ends_with(STAR_PARAM) {
                 let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
@@ -1175,11 +1292,43 @@ impl Infer<'_> {
                 self.err(d);
                 return;
             }
-            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task"))
+            let msg = if ts == UNKNOWN_FN && e.kind() != CLOSURE_EXPR {
+                format!(
+                    "the spawned function `{name}` is {ts}, so it cannot be sent to another task"
+                )
+            } else {
+                format!("the spawned function captures `{name}`, {ts}, which cannot be sent to another task")
+            };
+            let d = Diagnostic::error("E0901", self.loc(e.trimmed_span()), msg)
                 .label(format!("captures `{name}`"))
                 .note("values that hold foreign resources or a task scope stay in the task that made them (13.8); pass the data the task needs instead");
             self.err(d);
             return;
+        }
+        // Inside a loop, remember the function-typed locals sent here; an
+        // assignment later in the body is checked when the loop ends.
+        if !self.loops.is_empty() {
+            let mut names: Vec<SyntaxNode> = vec![e.clone()];
+            names.extend(e.descendants().filter(|d| d.kind() == PATH_EXPR));
+            for p in names.into_iter().filter(|d| d.kind() == PATH_EXPR) {
+                let name = p.text().trim().to_string();
+                if let Some(at) = self.find_local(&name) {
+                    // Only uses that resolved to this local, not to one
+                    // declared inside the spawned closure and since popped.
+                    let ps = p.trimmed_span();
+                    let decl = self.local(at).span;
+                    let same = self
+                        .use_decl
+                        .get(&(ps.start, ps.end))
+                        .is_none_or(|d| *d == (decl.start, decl.end));
+                    if same && matches!(self.resolve(&self.local(at).ty), Ty::Fn(_)) {
+                        let sp = e.trimmed_span();
+                        if let Some(lp) = self.loops.last_mut() {
+                            lp.spawned.push((at, name.clone(), sp));
+                        }
+                    }
+                }
+            }
         }
         // The result crosses back through `join` (13.3).
         if let Ty::Named(_, targs) = self.resolve(task) {
@@ -1198,7 +1347,24 @@ impl Infer<'_> {
     /// E0407: a returned closure that captures a `uses *` parameter would
     /// outlive the call (8.4).
     pub fn star_escape(&mut self, e: &SyntaxNode) {
-        let bad = self.value_unsendable(e);
+        // A closure over a `uses *` parameter that is also `Send` is not
+        // unsendable, but it still cannot be returned (8.4).
+        let mut tail = Some(e.clone());
+        while let Some(t) = tail.clone() {
+            match t.kind() {
+                PAREN_EXPR => tail = exprs(&t).next(),
+                BLOCK => tail = crate::stmt::block_tail(&t),
+                _ => break,
+            }
+        }
+        let star = tail.filter(|t| t.kind() == CLOSURE_EXPR).and_then(|t| {
+            let sp = t.trimmed_span();
+            self.closure_star.get(&(sp.start, sp.end)).cloned()
+        });
+        let bad = self
+            .value_unsendable(e)
+            .filter(|(_, why)| why.ends_with(STAR_PARAM))
+            .or(star.map(|name| (name, STAR_PARAM.to_string())));
         if let Some((name, why)) = bad {
             if why.ends_with(STAR_PARAM) {
                 let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {why}, which cannot outlive the call"))
@@ -1223,20 +1389,80 @@ impl Infer<'_> {
     /// tails, `if` and `match` branches and named locals to the closures the
     /// value can be.
     pub fn value_unsendable(&self, e: &SyntaxNode) -> Option<(String, String)> {
+        self.value_unsendable_in(e, false)
+    }
+
+    /// Like [`Self::value_unsendable`], for a value of function type: a
+    /// value the checker cannot trace to a closure or a named function may
+    /// capture anything, so it is not sendable (3.8).
+    pub fn fn_value_unsendable(&self, e: &SyntaxNode) -> Option<(String, String)> {
+        self.value_unsendable_in(e, true)
+    }
+
+    fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
+        let unknown = || {
+            strict.then(|| {
+                let text: String = e.text().split_whitespace().collect::<Vec<_>>().join(" ");
+                let text = if text.chars().count() > 40 {
+                    format!("{}...", text.chars().take(40).collect::<String>())
+                } else {
+                    text
+                };
+                (text, UNKNOWN_FN.to_string())
+            })
+        };
         match e.kind() {
             CLOSURE_EXPR => {
                 let sp = e.trimmed_span();
                 self.closure_unsendable.get(&(sp.start, sp.end)).cloned()
             }
-            PATH_EXPR => self
-                .find_local(e.text().trim())
-                .and_then(|at| self.local(at).unsendable.clone()),
-            PAREN_EXPR => exprs(e).next().and_then(|x| self.value_unsendable(&x)),
-            BLOCK => crate::stmt::block_tail(e).and_then(|x| self.value_unsendable(&x)),
+            PATH_EXPR => match self.find_local(e.text().trim()) {
+                Some(at) => self.local(at).unsendable.clone(),
+                // A named function captures nothing. Any other name is a
+                // local of a scope already left, such as a `match` arm's
+                // binding, whose origin is not known here.
+                None if self.names.lookup(e.text().trim()).is_some() => None,
+                None => unknown(),
+            },
+            PAREN_EXPR => exprs(e)
+                .next()
+                .and_then(|x| self.value_unsendable_in(&x, strict)),
+            BLOCK => {
+                let sp = e.trimmed_span();
+                if let Some(bad) = self.block_unsendable.get(&(sp.start, sp.end)) {
+                    return Some(bad.clone());
+                }
+                match crate::stmt::block_tail(e) {
+                    Some(x) => self.value_unsendable_in(&x, strict),
+                    None => None,
+                }
+            }
+            // The branches, not the condition, which may itself be an `if`.
             IF_EXPR => e
                 .children()
+                .filter(|c| crate::infer::is_expr(c.kind()))
+                .skip(1)
                 .filter(|c| matches!(c.kind(), BLOCK | IF_EXPR))
-                .find_map(|c| self.value_unsendable(&c)),
+                .find_map(|c| self.value_unsendable_in(&c, strict)),
+            // `loop { break f }`: what its `break`s give.
+            LOOP_EXPR => e
+                .descendants()
+                .filter(|d| d.kind() == BREAK_EXPR)
+                .filter_map(|b| exprs(&b).next())
+                .find_map(|x| self.value_unsendable_in(&x, strict)),
+            // `Type.f` or `module.f`: a named function captures nothing; a
+            // field of a value holds a function value of unknown origin.
+            FIELD_EXPR => {
+                let root = e.children().next();
+                let is_value = root.as_ref().is_some_and(|r| {
+                    r.kind() != PATH_EXPR || self.find_local(r.text().trim()).is_some()
+                });
+                if is_value {
+                    unknown()
+                } else {
+                    None
+                }
+            }
             MATCH_EXPR => e
                 .children()
                 .filter(|c| c.kind() == MATCH_ARM_LIST)
@@ -1244,10 +1470,32 @@ impl Infer<'_> {
                 .find_map(|arm| {
                     arm.children()
                         .last()
-                        .and_then(|x| self.value_unsendable(&x))
+                        .and_then(|x| self.value_unsendable_in(&x, strict))
                 }),
-            _ => None,
+            // An aggregate carries whatever its elements capture: a tuple,
+            // list or struct literal, or a call's arguments such as `Some(f)`.
+            TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST => e
+                .children()
+                .find_map(|c| self.value_unsendable_in(&c, false))
+                .or_else(unknown),
+            CALL_EXPR => e
+                .children()
+                .filter(|c| c.kind() == ARG_LIST)
+                .find_map(|c| self.value_unsendable_in(&c, false))
+                .or_else(unknown),
+            _ => unknown(),
         }
+    }
+
+    /// Whether the value of `e` is a closure that captures a task scope,
+    /// directly or through another closure (13.2).
+    pub fn captures_scope(&self, e: &SyntaxNode) -> bool {
+        let Some(sc) = self.b.scope else {
+            return false;
+        };
+        let scope = format!("a `{}`", self.show(&Ty::named(sc, vec![])));
+        self.value_unsendable(e)
+            .is_some_and(|(_, why)| why == scope || why.ends_with(&format!(", {scope}")))
     }
 
     /// Whether a value of type `t` cannot cross tasks (3.8).
@@ -1267,15 +1515,27 @@ impl Infer<'_> {
     /// counts (3.8).
     pub fn unsendable_capture(&self, caps: &[(String, Ty)]) -> Option<(String, String)> {
         for (name, t) in caps {
-            if self.find_local(name).is_some_and(|at| self.local(at).star) {
+            // A function-bounded parameter whose type is also bounded by
+            // `Send` may cross tasks.
+            let send_bound = self.b.send.is_some_and(|s| {
+                matches!(self.resolve(t), Ty::Param(..))
+                    && self.env().implements(&self.resolve(t), s)
+            });
+            if !send_bound && self.find_local(name).is_some_and(|at| self.local(at).star) {
                 return Some((name.clone(), STAR_PARAM.to_string()));
             }
-            if self.is_unsendable(t) {
+            // A function value is judged by the closure it holds, which the
+            // binding records (3.8).
+            let is_fn = matches!(self.resolve(t), Ty::Fn(_));
+            if !is_fn && self.is_unsendable(t) {
                 let ts = self.show(&self.resolve(t));
                 return Some((name.clone(), format!("a `{ts}`")));
             }
             if let Some(at) = self.find_local(name) {
                 if let Some((inner, why)) = &self.local(at).unsendable {
+                    if why == UNKNOWN_FN && inner == name {
+                        return Some((name.clone(), why.clone()));
+                    }
                     return Some((
                         name.clone(),
                         format!("a closure that captures `{inner}`, {why}"),
@@ -1446,7 +1706,10 @@ impl Infer<'_> {
                     }
                     // `Type.method(value, ...)`: the receiver is the first
                     // argument.
-                    c.params.insert(0, ("self".into(), r.clone(), false));
+                    // An `inout self` receiver is an `inout` argument here
+                    // (3.4).
+                    let inout = fn_sig(self.db, m.item).sig.self_param == Some(true);
+                    c.params.insert(0, ("self".into(), r.clone(), inout));
                     c.inst.self_arg = true;
                 }
                 c.name = format!("{}.{name}", self.show(&r));
@@ -2195,8 +2458,22 @@ impl Infer<'_> {
             (None, Some(w)) => w.ret.clone(),
             _ => self.fresh(),
         };
+        // A written `uses` clause is the closure's effect set (6.6).
+        // A misplaced `uses *` was reported; the closure is then checked as
+        // if it had no clause, so its body is not reported twice.
+        let declared = n.child(EFFECTS).and_then(|e| {
+            let (set, star, star_span) = self.lower.effects(&e);
+            if star {
+                if let Some(s) = star_span {
+                    self.lower.star_misplaced(s);
+                }
+                return None;
+            }
+            Some(set)
+        });
         self.closures.push(ClosureCx {
             effects: Effects::NONE,
+            declared,
             ret: ret.clone(),
             captures: Vec::new(),
             scope_depth: self.scopes.len(),
@@ -2348,10 +2625,18 @@ impl Infer<'_> {
             let sp = n.trimmed_span();
             self.closure_unsendable.insert((sp.start, sp.end), bad);
         }
+        if let Some((name, _)) = cx
+            .captures
+            .iter()
+            .find(|(name, _)| self.find_local(name).is_some_and(|at| self.local(at).star))
+        {
+            let sp = n.trimmed_span();
+            self.closure_star.insert((sp.start, sp.end), name.clone());
+        }
         let f = FnTy {
             params: ptys,
             ret,
-            effects: cx.effects,
+            effects: cx.declared.unwrap_or(cx.effects),
             star: false,
         };
         (Ty::Fn(Arc::new(f)), caps)

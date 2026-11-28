@@ -1,0 +1,9 @@
+// spec: 12.7, 8.3
+// mode: check
+// The near miss: the policy allows `io`.
+import kit
+
+fn main() uses io {
+    let f = kit.make()
+    f()
+}

@@ -1,0 +1,25 @@
+// spec: 2.11, 4.7, 4.8
+// mode: check
+// Branches and list elements convert to an expected function type whose
+// effects include theirs.
+fn noisy() uses io {
+    print("x")
+}
+
+fn calm() {}
+
+fn pick(c: Bool) -> fn() uses io {
+    if c { calm } else { noisy }
+}
+
+fn main() uses io {
+    let fs: [fn() uses io] = [calm, noisy]
+    let h: fn() uses io = if fs.len() > 1 { calm } else { noisy }
+    let k: fn() uses io = match fs.len() {
+        0 => calm,
+        _ => noisy,
+    }
+    h()
+    k()
+    pick(true)()
+}

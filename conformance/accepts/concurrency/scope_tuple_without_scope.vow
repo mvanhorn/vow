@@ -1,0 +1,18 @@
+// spec: 13.2
+// mode: check
+// The near miss: the returned tuple and named closure capture no scope, so
+// they may outlive `task.scope`.
+import task
+
+fn main() uses io, task {
+    let pair = task.scope(fn(s) {
+        let n = s.spawn(fn() => 2).join()
+        (1, fn() => n)
+    })
+    let later = task.scope(fn(s) {
+        let n = s.spawn(fn() => 1).join()
+        let t = fn() => n
+        t
+    })
+    print(pair.1() + later())
+}

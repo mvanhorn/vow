@@ -1,0 +1,19 @@
+// spec: 3.4
+// Calling an `inout self` method through its type passes the receiver as
+// an `inout` argument, which must be marked and be a `var`.
+struct C {
+    n: Int,
+}
+
+impl C {
+    fn bump(inout self) {
+        self.n += 1
+    }
+}
+
+fn main() {
+    var c = C { n: 1 }
+    C.bump(c) // error: E0603 @12-13
+    let d = C { n: 1 }
+    C.bump(inout d) // error: E0606 @18-19
+}

@@ -1,0 +1,35 @@
+// spec: 7.10, 7.6
+// A value converts to `any I[Item = T]` only when its associated type is
+// `T`, and two `any` types with different bindings are different types.
+interface Source {
+    type Item
+    fn get(self) -> Self.Item
+}
+
+struct Words {}
+
+impl Source for Words {
+    type Item = Str
+    fn get(self) -> Str {
+        "a"
+    }
+}
+
+struct Numbers {}
+
+impl Source for Numbers {
+    type Item = Int
+    fn get(self) -> Int {
+        1
+    }
+}
+
+fn total(s: any Source[Item = Int]) -> Int {
+    s.get()
+}
+
+fn main() {
+    let n: any Source[Item = Int] = Numbers {}
+    let _ = total(Words {}) // error: E0301 @19-27
+    let _: any Source[Item = Str] = n // error: E0301 @37-38
+}

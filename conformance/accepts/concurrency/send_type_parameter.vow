@@ -1,0 +1,19 @@
+// spec: 13.4, 13.8, 3.8, 7.7
+// mode: check
+// The near miss: the type parameters are bounded by `Send`.
+import task
+
+fn send_any[T: Send](x: T) uses task {
+    task.scope(fn(s) {
+        let _ = s.spawn(fn() => x)
+    })
+}
+
+fn make[T: Send]() uses task {
+    let _ = task.channel[T](1)
+}
+
+fn main() uses task {
+    send_any(1)
+    make[Str]()
+}

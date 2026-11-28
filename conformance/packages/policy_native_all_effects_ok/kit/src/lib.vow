@@ -1,0 +1,7 @@
+extern {
+    fn abs(n: ffi.CInt) -> ffi.CInt uses ffi
+}
+
+pub fn magnitude(n: Int) -> Int uses ffi {
+    abs(ffi.CInt.from_int(n)).to_int()
+}

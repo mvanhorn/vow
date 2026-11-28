@@ -1,0 +1,13 @@
+// spec: 3.6
+// mode: check
+// The near miss: the closure returns the new value and the function
+// assigns it.
+fn set(inout x: Int) {
+    let f = fn() => 2
+    x = f()
+}
+
+fn main() {
+    var n = 1
+    set(inout n)
+}

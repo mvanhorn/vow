@@ -1,0 +1,13 @@
+// spec: 2.11, 4.7
+// A branch with more effects than the expected function type does not
+// convert to it.
+fn noisy() uses io {
+    print("x")
+}
+
+fn calm() {}
+
+fn main() uses io {
+    let h: fn() = if true { calm } else { noisy } // error: E0301 @43-48
+    h()
+}

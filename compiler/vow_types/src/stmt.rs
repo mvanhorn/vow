@@ -60,6 +60,9 @@ impl Infer<'_> {
         }
         if stmts.last().is_none_or(|s| s.kind() != EXPR_STMT) {
             ty = Ty::unit();
+        } else if let Some(bad) = block_tail(n).and_then(|t| self.value_unsendable(&t)) {
+            let sp = n.trimmed_span();
+            self.block_unsendable.insert((sp.start, sp.end), bad);
         }
         self.pop_scope();
         self.diverged = diverged;
@@ -184,9 +187,16 @@ impl Infer<'_> {
             let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
             // A closure that captures something not sendable stays so when
             // it is named (3.8).
-            let unsendable = value.as_ref().and_then(|v| self.value_unsendable(v));
+            let is_fn = matches!(self.resolve(&t), Ty::Fn(_));
+            let unsendable = value.as_ref().and_then(|v| {
+                if is_fn {
+                    self.fn_value_unsendable(v)
+                } else {
+                    self.value_unsendable(v)
+                }
+            });
             self.bind_pattern(p, &t, mutable, value.is_some());
-            if unsendable.is_some() && p.kind() == BIND_PAT {
+            if (unsendable.is_some() || (is_fn && value.is_some())) && p.kind() == BIND_PAT {
                 if let Some(sc) = self.scopes.last_mut() {
                     for l in sc.iter_mut().skip(before) {
                         l.unsendable = unsendable.clone();
@@ -329,7 +339,13 @@ impl Infer<'_> {
         let Some(at) = self.find_local(target.text().trim()) else {
             return;
         };
-        match self.value_unsendable(value) {
+        let is_fn = matches!(self.resolve(&self.local(at).ty), Ty::Fn(_));
+        let bad = if is_fn {
+            self.fn_value_unsendable(value)
+        } else {
+            self.value_unsendable(value)
+        };
+        match bad {
             Some(bad) => self.local_mut(at).unsendable = Some(bad),
             None if self.unconditional() => self.local_mut(at).unsendable = None,
             None => {}
@@ -366,7 +382,8 @@ impl Infer<'_> {
                     return true;
                 };
                 let l = self.local(at).clone();
-                if l.depth < self.depth() && !l.inout {
+                // A captured `inout` parameter is a copy too (3.6).
+                if l.depth < self.depth() {
                     let d = Diagnostic::error("E0604", self.loc(e.trimmed_span()), format!("a closure cannot assign `{name}`, which it captures"))
                         .label("captured variable")
                         .secondary(self.loc(l.span), "declared outside the closure")
@@ -474,12 +491,24 @@ impl Infer<'_> {
     /// A method with `inout self` called on a value that cannot change.
     pub fn mutating_receiver(&mut self, recv: &SyntaxNode, _t: &Ty, method: &str) {
         let root_name = place_root(recv);
-        let Some(name) = root_name else { return };
+        let Some(name) = root_name else {
+            // `[1].push(2)`: a value that is not a place has nowhere to
+            // keep the change (3.4).
+            let d = Diagnostic::error(
+                "E0607",
+                self.loc(recv.trimmed_span()),
+                format!("`{method}` changes its receiver, but this receiver is not a variable"),
+            )
+            .label(format!("`{method}` takes `inout self`"))
+            .note("a method that changes its receiver must be called on a place rooted in a `var` (3.4); bind the value with `var` first");
+            self.err(d);
+            return;
+        };
         let Some(at) = self.find_local(&name) else {
             return;
         };
         let l = self.local(at).clone();
-        if l.depth < self.depth() && !l.inout {
+        if l.depth < self.depth() {
             let d = Diagnostic::error(
                 "E0604",
                 self.loc(recv.trimmed_span()),
@@ -640,9 +669,20 @@ impl Infer<'_> {
                     et
                 } else if self.is_never(&et) {
                     tt
+                } else if let Some(w) = want.filter(|w| matches!(self.resolve(w), Ty::Fn(_))) {
+                    // Both branches convert to the expected function type,
+                    // which may have more effects than either (2.11).
+                    let w = w.clone();
+                    for (t, b) in [(&tt, then.as_ref()), (&et, Some(e))] {
+                        if !self.unify_widening(t, &w) {
+                            let span = b.map(crate::call::tail_span).unwrap_or(n.trimmed_span());
+                            self.mismatch(t, &w, span);
+                        }
+                    }
+                    w
                 } else {
                     if (want.is_none() || !self.resolve(want.unwrap()).is_unit())
-                        && !self.unify(&tt, &et)
+                        && !self.unify_widening(&et, &tt)
                     {
                         let a = self.show(&tt);
                         let b = self.show(&et);
@@ -726,7 +766,7 @@ impl Infer<'_> {
                         Some(r) => {
                             let r = r.clone();
                             if (!self.resolve(&r).is_unit() || first_ty.is_some())
-                                && !self.unify(&t, &r)
+                                && !self.unify_widening(&t, &r)
                             {
                                 let a = self.show(&r);
                                 let b2 = self.show(&t);
@@ -816,6 +856,7 @@ impl Infer<'_> {
             depth: self.depth(),
             is_loop,
             broke: false,
+            spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
         let before = self.assigned_in_branch.len();
@@ -830,6 +871,29 @@ impl Infer<'_> {
         }
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
+        // A spawn earlier in the body than an assignment that makes the
+        // value unsendable sends it on the next iteration (13.8).
+        for (at, name, span) in &lp.spawned {
+            if at.0 >= self.scopes.len()
+                || self.scopes[at.0].get(at.1).is_none_or(|l| &l.name != name)
+            {
+                continue;
+            }
+            if let Some((inner, why)) = self.local(*at).unsendable.clone() {
+                let what = if &inner == name {
+                    why
+                } else {
+                    format!("a closure that captures `{inner}`, {why}")
+                };
+                let d = vow_diag::Diagnostic::error("E0901", self.loc(*span), format!("the spawned function uses `{name}`, which a later assignment in the loop makes {what}, so the next iteration cannot send it to another task"))
+                    .label(format!("sends `{name}`"))
+                    .note("a loop runs its body again after the assignment, so the spawn sees the value assigned later in the body (13.8)");
+                self.err(d);
+            } else if let Some(outer) = self.loops.last_mut() {
+                // An enclosing loop may assign it later still.
+                outer.spawned.push((*at, name.clone(), *span));
+            }
+        }
         if is_loop {
             if !lp.broke {
                 self.diverged = true;

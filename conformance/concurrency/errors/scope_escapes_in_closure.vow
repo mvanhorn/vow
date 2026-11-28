@@ -1,0 +1,9 @@
+// spec: 13.2
+// A closure that captures the scope and is returned from the body outlives
+// the scope.
+import task
+
+fn main() uses task {
+    let later = task.scope(fn(s) => fn() { let _ = s.spawn(fn() => 1) }) // error: E0903 @17-73
+    later()
+}

@@ -1,0 +1,16 @@
+// spec: 13.2
+// A closure that captures the scope escapes just as well inside a tuple, or
+// when it is returned by name.
+import task
+
+fn main() uses task {
+    let pair = task.scope(fn(s) { // error: E0903 @16-9:7
+        (1, fn() { let _ = s.spawn(fn() => 2) })
+    })
+    let later = task.scope(fn(s) { // error: E0903 @17-13:7
+        let t = fn() { let _ = s.spawn(fn() => 1) }
+        t
+    })
+    let _ = pair
+    later()
+}

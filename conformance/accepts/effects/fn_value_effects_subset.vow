@@ -1,0 +1,20 @@
+// spec: 2.11, 8.3
+// mode: check
+// The near miss: a pure function converts to a type that allows `io`, and
+// an `io` function to one that declares it.
+fn loud() uses io {
+    print("hi")
+}
+
+fn quiet() {}
+
+fn run(f: fn() uses io) uses io {
+    f()
+}
+
+fn main() uses io {
+    run(loud)
+    run(quiet)
+    let g: fn() uses io = quiet
+    g()
+}

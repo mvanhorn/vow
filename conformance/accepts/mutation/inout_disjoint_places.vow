@@ -38,7 +38,9 @@ fn main() uses io {
     move_to(inout p, y)
     let n = xs.len()
     grow(inout xs, n)
-    xs.push(xs.len())
+    let m = xs.len()
+    xs.push(m)
+    xs.push(ys.len())
     print(xs)
     print(p.x)
 }

@@ -1,0 +1,21 @@
+// spec: 5.2
+// mode: check
+// The near miss: one-character strings, escapes and raw strings included,
+// and a guard for floats.
+fn f(x: Float) -> Int {
+    match x {
+        y if y >= 0.0 && y <= 1.0 => 1,
+        _ => 2,
+    }
+}
+
+fn g(s: Str) -> Int {
+    match s {
+        "a"..="z" => 1,
+        "\t"..="\u{20}" => 2,
+        r"A"..=r#"Z"# => 3,
+        _ => 4,
+    }
+}
+
+fn main() {}

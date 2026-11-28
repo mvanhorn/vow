@@ -1,0 +1,16 @@
+// spec: 2.11, 3.4
+// mode: check
+// The near miss: the parameter's type has the same `inout` marker.
+fn bump(inout x: Int) {
+    x += 1
+}
+
+fn twice(f: fn(inout Int)) {
+    var n = 1
+    f(inout n)
+    f(inout n)
+}
+
+fn main() {
+    twice(bump)
+}

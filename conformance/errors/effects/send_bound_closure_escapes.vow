@@ -1,0 +1,7 @@
+// spec: 8.4, 3.8
+// A forwarded function parameter that is also `Send` still cannot escape
+// the call in a returned closure.
+fn wrap[F: fn() + Send](f: F) -> fn() {
+    fn() => f() // error: E0407 @5-16
+}
+fn main() {}

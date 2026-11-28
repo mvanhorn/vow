@@ -1,0 +1,28 @@
+// spec: 5.2, 1.6
+// An integer literal in a pattern must fit the scrutinee's type, even one
+// too large for any integer type.
+fn big(x: Int) -> Int {
+    match x {
+        170141183460469231731687303715884105727 => 1, // error: E0102 @9-48
+        _ => 2,
+    }
+}
+
+fn small(x: Int8) -> Int {
+    match x {
+        200 => 1, // error: E0102 @9-12
+        0..=300 => 2, // error: E0102 @13-16
+        -129 => 3, // error: E0102 @9-13
+        -300..=-200 => 4, // error: E0102 @9-13, E0102 @16-20
+        _ => 5,
+    }
+}
+
+fn unsigned(x: UInt8) -> Int {
+    match x {
+        -1 => 1, // error: E0102 @9-11
+        _ => 2,
+    }
+}
+
+fn main() {}

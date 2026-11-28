@@ -1,0 +1,10 @@
+// spec: 5.2
+// A range of one-character strings must match at least one string.
+fn f(s: Str) -> Int {
+    match s {
+        "z"..="a" => 1, // error: E0502 @9-18
+        "a".."a" => 2, // error: E0502 @9-17
+        _ => 4,
+    }
+}
+fn main() {}

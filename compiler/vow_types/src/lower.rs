@@ -317,6 +317,19 @@ impl<'a> Lower<'a> {
                             .next()
                             .map(|c| self.ty(&c))
                             .unwrap_or(Ty::Error);
+                        // The name must be an associated type of `I` (7.6).
+                        let known = with_supers(self.db, id)
+                            .into_iter()
+                            .any(|i| interface_assoc_names(self.db, i).contains(&name));
+                        if !known {
+                            let iname = info(self.db, id).map(|i| i.name).unwrap_or_default();
+                            let at = a.first_token().map(|t| t.span()).unwrap_or(span);
+                            let d = Diagnostic::error("E0235", self.loc(at), format!("`{iname}` has no associated type `{name}`"))
+                                .label("unknown associated type")
+                                .note("`any I[Name = T]` fixes an associated type that `I` or one of its super-interfaces declares (7.6, 7.10)");
+                            self.err(d);
+                            continue;
+                        }
                         assoc.push((Arc::from(name.as_str()), ty));
                     }
                 }

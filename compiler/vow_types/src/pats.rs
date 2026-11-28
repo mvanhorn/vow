@@ -234,14 +234,39 @@ impl Infer<'_> {
                     subs.get(i).and_then(|b| {
                         let text: String =
                             b.text().chars().filter(|c| !c.is_whitespace()).collect();
-                        parse_int(&text)
+                        parse_int(&text).or_else(|| scalar_value(b.text().trim()).map(i128::from))
                     })
                 };
                 let inclusive = p.token(DOT2EQ).is_some();
-                if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
+                // Bounds are integer literals or single-scalar strings (5.2).
+                let bad_bound = subs.iter().find_map(|b| {
+                    let tok = b
+                        .tokens()
+                        .find(|t| !matches!(t.kind(), MINUS | WHITESPACE | NEWLINE | COMMENT))?;
+                    match tok.kind() {
+                        INT => None,
+                        STRING_START | RAW_STRING | QUOTE_STRING
+                            if single_scalar(b.text().trim()) =>
+                        {
+                            None
+                        }
+                        STRING_START | RAW_STRING | QUOTE_STRING => {
+                            Some((b.trimmed_span(), "a string that is not one character"))
+                        }
+                        FLOAT => Some((b.trimmed_span(), "a float")),
+                        _ => Some((b.trimmed_span(), "not an integer or a one-character string")),
+                    }
+                });
+                if let Some((bspan, what)) = bad_bound {
+                    let d = Diagnostic::error("E0502", self.loc(bspan), format!("a range pattern bound cannot be {what}"))
+                        .label("not a valid range bound")
+                        .note("range pattern bounds are integer literals of the same type, or one-character string literals (5.2); match floats and longer strings with a guard: `x if x >= a && x <= b`");
+                    self.err(d);
+                } else if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
                     if hi < lo || (!inclusive && hi == lo) {
-                        let op = if inclusive { "..=" } else { ".." };
-                        let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{lo}{op}{hi}` matches no value"))
+                        let range: String =
+                            p.text().split_whitespace().collect::<Vec<_>>().join(" ");
+                        let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{range}` matches no value"))
                             .label("empty range")
                             .note("a range pattern must match at least one value (5.2); `a..b` excludes `b` and `a..=b` includes it");
                         self.err(d);
@@ -551,6 +576,16 @@ impl Infer<'_> {
                     if self.b.int_kind(h).is_some() {
                         self.unify(&v, want);
                     }
+                }
+                // The literal must fit the scrutinee's type (1.6, E0102).
+                let neg = p.tokens().any(|t| t.kind() == MINUS);
+                if let Some(t) = p.tokens().find(|t| t.kind() == INT) {
+                    self.int_literals.push((
+                        p.trimmed_span(),
+                        t.text().to_string(),
+                        neg,
+                        v.clone(),
+                    ));
                 }
                 v
             }
@@ -881,9 +916,10 @@ impl Infer<'_> {
                     ends.first().and_then(|a| parse_int(a)),
                     ends.get(1).and_then(|b| parse_int(b)),
                 ) {
-                    (Some(a), Some(b)) => {
-                        Pat::Ctor(Ctor::Int(a, if inclusive { b } else { b - 1 }), Vec::new())
-                    }
+                    (Some(a), Some(b)) => Pat::Ctor(
+                        Ctor::Int(a, if inclusive { b } else { b.saturating_sub(1) }),
+                        Vec::new(),
+                    ),
                     _ => Pat::Ctor(Ctor::Other(p.text()), Vec::new()),
                 }
             }
@@ -1490,7 +1526,7 @@ fn collect_cuts(p: &Pat, cuts: &mut Vec<i128>) {
     match p {
         Pat::Ctor(Ctor::Int(a, b), _) => {
             cuts.push(*a);
-            cuts.push(b + 1);
+            cuts.push(b.saturating_add(1));
         }
         Pat::Or(alts) => alts.iter().for_each(|a| collect_cuts(a, cuts)),
         _ => {}
@@ -1508,6 +1544,61 @@ fn list_shape(p: &Pat, exact: &mut Option<usize>, pre: &mut usize, suf: &mut usi
         }
         Pat::Or(alts) => alts.iter().for_each(|a| list_shape(a, exact, pre, suf)),
         _ => {}
+    }
+}
+
+/// Whether a string literal's text, with its quotes, holds one scalar.
+/// The scalar value of a one-character string literal, `"a"`, `"\n"`,
+/// `"\u{41}"` or `r"a"`, used to order string range bounds (5.2).
+fn scalar_value(text: &str) -> Option<u32> {
+    if !single_scalar(text) {
+        return None;
+    }
+    if let Some(raw) = text.strip_prefix('r') {
+        let h = raw.len() - raw.trim_start_matches('#').len();
+        return raw.get(h + 1..)?.chars().next().map(|c| c as u32);
+    }
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    match inner.strip_prefix('\\') {
+        None => inner.chars().next().map(|c| c as u32),
+        Some(esc) => match esc {
+            "n" => Some(10),
+            "t" => Some(9),
+            "r" => Some(13),
+            "0" => Some(0),
+            "\\" => Some(92),
+            "\"" => Some(34),
+            "{" => Some(123),
+            "}" => Some(125),
+            _ => esc
+                .strip_prefix("u{")
+                .and_then(|h| h.strip_suffix('}'))
+                .and_then(|h| u32::from_str_radix(h, 16).ok()),
+        },
+    }
+}
+
+fn single_scalar(text: &str) -> bool {
+    // A raw string, `r"a"` or `r#"a"#`, has no escapes (1.8.3).
+    if let Some(raw) = text.strip_prefix('r') {
+        let hashes = raw.len() - raw.trim_start_matches('#').len();
+        let close = format!("\"{}", "#".repeat(hashes));
+        let inner = raw[hashes..]
+            .strip_prefix('"')
+            .and_then(|t| t.strip_suffix(close.as_str()));
+        return inner.is_some_and(|t| t.chars().count() == 1);
+    }
+    let inner = text
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .or_else(|| text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')))
+        .unwrap_or(text);
+    match inner.strip_prefix('\\') {
+        Some(esc) => {
+            esc.chars().count() == 1
+                || (esc.starts_with("u{") && esc.ends_with('}') && esc.matches('}').count() == 1)
+        }
+        None => inner.chars().count() == 1,
     }
 }
 
