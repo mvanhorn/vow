@@ -1,0 +1,12 @@
+// spec: 4.4
+// checked_rem returns None exactly where % panics: a zero divisor and MIN % -1.
+fn main() uses io {
+    let m: Int8 = -128
+    let a: Int8 = 100
+    print(Int.MIN.checked_rem(-1))
+    print(m.checked_rem(-1))
+    print(a.checked_rem(-1))
+    print(7.checked_rem(0))
+    print(7.checked_rem(-2))
+    print(Int.MIN.wrapping_rem(-1))
+}

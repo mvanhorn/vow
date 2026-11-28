@@ -148,40 +148,25 @@ pub fn lower_item(l: &mut Lowerer, fid: FuncId, item: ItemId, sub: Subst) -> Fun
         cx.bind_irrefutable(&pat, lid);
     }
     cx.ret_block = cx.new_block();
+    // Contracts: on entry the interface method's (spec 9.5), then the
+    // function's own; on exit the function's, then the interface method's.
+    let iface_m = iface_method(cx.l, item);
     // `old(e)` in ensures clauses is evaluated on entry.
-    for c in n.children_of(CONTRACT) {
-        if c.token(ENSURES_KW).is_some() {
-            for d in c.descendants() {
-                if d.kind() == CALL_EXPR
-                    && d.children().next().is_some_and(|t| {
-                        t.kind() == PATH_EXPR && t.first_token().is_some_and(|x| x.text() == "old")
-                    })
-                {
-                    if let Some(arg) = d
-                        .child(ARG_LIST)
-                        .and_then(|a| a.children_of(ARG).next())
-                        .and_then(|a| exprs(&a).next())
-                    {
-                        let v = cx.expr(&arg);
-                        let t = cx.node_ty(&arg);
-                        let lid = cx.local(t, "old");
-                        cx.assign(lid, Rvalue::Use(v), 0);
-                        cx.olds.insert(key(&d), lid);
-                    }
-                }
-            }
+    if let Some((m, args)) = &iface_m {
+        if let Some((mn, sw)) = cx.enter_iface(*m, args) {
+            cx.contract_olds(&mn);
+            cx.leave_iface(sw);
         }
     }
+    cx.contract_olds(&n);
     // `requires` clauses, blamed on the caller.
-    for c in n.children_of(CONTRACT) {
-        if c.token(REQUIRES_KW).is_none() {
-            continue;
-        }
-        if let Some(e) = exprs(&c).next() {
-            let msg = format!("requires failed: {}", e.text().trim());
-            cx.check_or_panic(&e, &msg, true);
+    if let Some((m, args)) = &iface_m {
+        if let Some((mn, sw)) = cx.enter_iface(*m, args) {
+            cx.contract_requires(&mn);
+            cx.leave_iface(sw);
         }
     }
+    cx.contract_requires(&n);
     // The body.
     if kind == Some(ItemKind::Const) || kind == Some(ItemKind::AssocConst) {
         if let Some(e) = exprs(&n).next() {
@@ -212,27 +197,170 @@ pub fn lower_item(l: &mut Lowerer, fid: FuncId, item: ItemId, sub: Subst) -> Fun
     // Exit: `ensures` clauses, then return.
     let rb = cx.ret_block;
     cx.cur = rb;
-    if let Some(rd) = n
-        .children_of(CONTRACT)
-        .find(|c| c.token(ENSURES_KW).is_some())
-        .map(|c| c.trimmed_span())
-    {
-        cx.vars.insert((rd.start, rd.end), cx.ret_local);
-    }
-    for c in n.children_of(CONTRACT) {
-        if c.token(ENSURES_KW).is_none() {
-            continue;
-        }
-        let s = c.trimmed_span();
-        cx.vars.insert((s.start, s.end), cx.ret_local);
-        if let Some(e) = exprs(&c).next() {
-            let msg = format!("ensures failed: {}", e.text().trim());
-            cx.check_or_panic(&e, &msg, false);
+    cx.contract_ensures(&n);
+    if let Some((m, args)) = &iface_m {
+        if let Some((mn, sw)) = cx.enter_iface(*m, args) {
+            cx.contract_ensures(&mn);
+            cx.leave_iface(sw);
         }
     }
     let rl = cx.ret_local;
     cx.terminate(Terminator::Return(Operand::Copy(rl)));
     cx.finish()
+}
+
+/// The interface method an implementing method answers to, with the
+/// interface's type arguments: its contracts apply too (spec 9.5).
+fn iface_method(l: &mut Lowerer, item: ItemId) -> Option<(ItemId, (ItemId, Vec<Ty>))> {
+    let it = info(l.db, item)?;
+    let parent = it.parent?;
+    if info(l.db, parent).map(|i| i.kind) != Some(ItemKind::Impl) {
+        return None;
+    }
+    let (iface, args) = vow_types::lower::impl_def(l.db, parent).iface.clone()?;
+    for i in vow_types::lower::with_supers(l.db, iface) {
+        let def = vow_types::lower::interface_def(l.db, i);
+        if let Some((_, m)) = def.methods.iter().find(|(n, _)| *n == it.name) {
+            if *m == item {
+                return None;
+            }
+            return Some((*m, (iface, args)));
+        }
+    }
+    None
+}
+
+/// The lowering context swapped out while an interface method's contract
+/// clauses are lowered into an implementing method.
+pub struct IfaceSwap {
+    item: ItemId,
+    rec: Arc<TypedBody>,
+    sub: Subst,
+    file: String,
+    offset: u32,
+    text: Arc<super::Src>,
+    vars: Vec<((u32, u32), Option<LocalId>)>,
+}
+
+impl FnCx<'_, '_> {
+    /// Switches to the interface method `m`, its parameters bound to this
+    /// function's. `None` when it has no contracts.
+    fn enter_iface(
+        &mut self,
+        m: ItemId,
+        args: &(ItemId, Vec<Ty>),
+    ) -> Option<(SyntaxNode, IfaceSwap)> {
+        let mn = syntax(self.l.db, m)?;
+        mn.children_of(CONTRACT).next()?;
+        let sig = fn_sig(self.l.db, m).sig.clone();
+        let rec = vow_types::record::typed_body(self.l.db, m);
+        let (file, offset, text) = self.l.item_pos(m);
+        let sub = self.sub.clone().with(args.0, &args.1);
+        let mut spans: Vec<((u32, u32), LocalId)> = Vec::new();
+        let mut k = 0;
+        if sig.self_param.is_some() {
+            if let Some(s) = mn
+                .child(PARAM_LIST)
+                .and_then(|p| p.child(SELF_PARAM))
+                .map(|s| s.trimmed_span())
+            {
+                spans.push(((s.start, s.end), self.f.params.first()?.0));
+            }
+            k = 1;
+        }
+        for (i, p) in sig.params.iter().enumerate() {
+            if p.pattern {
+                continue;
+            }
+            let lid = self.f.params.get(i + k)?.0;
+            spans.push(((p.name_span.start, p.name_span.end), lid));
+        }
+        let vars = spans
+            .iter()
+            .map(|(s, lid)| (*s, self.vars.insert(*s, *lid)))
+            .collect();
+        let sw = IfaceSwap {
+            item: std::mem::replace(&mut self.item, m),
+            rec: std::mem::replace(&mut self.rec, rec),
+            sub: std::mem::replace(&mut self.sub, sub),
+            file: std::mem::replace(&mut self.file, file),
+            offset: std::mem::replace(&mut self.offset, offset),
+            text: std::mem::replace(&mut self.text, text),
+            vars,
+        };
+        Some((mn, sw))
+    }
+
+    fn leave_iface(&mut self, sw: IfaceSwap) {
+        self.item = sw.item;
+        self.rec = sw.rec;
+        self.sub = sw.sub;
+        self.file = sw.file;
+        self.offset = sw.offset;
+        self.text = sw.text;
+        for (s, old) in sw.vars {
+            match old {
+                Some(l) => self.vars.insert(s, l),
+                None => self.vars.remove(&s),
+            };
+        }
+    }
+
+    /// Evaluates the `old(e)` expressions of `n`'s ensures clauses on entry.
+    fn contract_olds(&mut self, n: &SyntaxNode) {
+        for c in n.children_of(CONTRACT) {
+            if c.token(ENSURES_KW).is_none() {
+                continue;
+            }
+            for d in c.descendants() {
+                if d.kind() == CALL_EXPR
+                    && d.children().next().is_some_and(|t| {
+                        t.kind() == PATH_EXPR && t.first_token().is_some_and(|x| x.text() == "old")
+                    })
+                {
+                    if let Some(arg) = d
+                        .child(ARG_LIST)
+                        .and_then(|a| a.children_of(ARG).next())
+                        .and_then(|a| exprs(&a).next())
+                    {
+                        let v = self.expr(&arg);
+                        let t = self.node_ty(&arg);
+                        let lid = self.local(t, "old");
+                        self.assign(lid, Rvalue::Use(v), 0);
+                        self.olds.insert(key(&d), lid);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Checks `n`'s `requires` clauses, blamed on the caller.
+    fn contract_requires(&mut self, n: &SyntaxNode) {
+        for c in n.children_of(CONTRACT) {
+            if c.token(REQUIRES_KW).is_none() {
+                continue;
+            }
+            if let Some(e) = exprs(&c).next() {
+                let msg = format!("requires failed: {}", e.text().trim());
+                self.check_or_panic(&e, &msg, true);
+            }
+        }
+    }
+
+    /// Checks `n`'s `ensures` clauses, where `result` is the return value.
+    fn contract_ensures(&mut self, n: &SyntaxNode) {
+        for c in n.children_of(CONTRACT) {
+            if c.token(ENSURES_KW).is_none() {
+                continue;
+            }
+            let s = c.trimmed_span();
+            self.vars.insert((s.start, s.end), self.ret_local);
+            if let Some(e) = exprs(&c).next() {
+                let msg = format!("ensures failed: {}", e.text().trim());
+                self.check_or_panic(&e, &msg, false);
+            }
+        }
+    }
 }
 
 fn empty(l: &mut Lowerer, name: String) -> Func {
@@ -1816,7 +1944,32 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let isig = fn_sig(self.l.db, item).sig.clone();
         let iret = self.l.normalize(&sub.apply(&isig.ret));
         let iret_t = self.l.ty(&iret);
-        let r = if isig.has_body {
+        // Shifts and `checked_rem` depend on the receiver's width.
+        let widthful = matches!(
+            name,
+            "wrapping_shl"
+                | "wrapping_shr"
+                | "checked_shl"
+                | "checked_shr"
+                | "saturating_shl"
+                | "saturating_shr"
+                | "checked_rem"
+        );
+        let helper = if widthful {
+            self.l.prelude_item(&format!("__int_f_{name}"))
+        } else {
+            None
+        };
+        let r = if let (Some(h), Type::Int { bits, signed }) =
+            (helper, self.l.p.types.get(stid).clone())
+        {
+            let it = self.l.int_ty();
+            let bt = self.l.bool_ty();
+            out.push(Arg::Val(Operand::Const(Const::Int(i128::from(bits)), it)));
+            out.push(Arg::Val(Operand::Const(Const::Bool(signed), bt)));
+            let f = self.l.func(h, Subst::default());
+            self.call_fn(f, out, iret_t, loc)
+        } else if isig.has_body {
             let f = self.l.func(item, sub);
             self.call_fn(f, out, iret_t, loc)
         } else {

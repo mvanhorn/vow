@@ -1,0 +1,20 @@
+// spec: 9.3, 9.5, 10.4
+// exit: 101
+// stderr: panic: ensures failed: result > n
+// stderr: interface_contract_concrete.vow:7
+interface Counter {
+    fn step(self, n: Int) -> Int
+        ensures result > n
+}
+
+struct Stuck {}
+
+impl Counter for Stuck {
+    fn step(self, k: Int) -> Int {
+        k
+    }
+}
+
+fn main() uses io {
+    print(Stuck {}.step(5))
+}

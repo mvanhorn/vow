@@ -1,0 +1,23 @@
+// spec: 9.3, 9.5, 10.4
+// exit: 101
+// stderr: panic: requires failed: n > 0
+// stderr: interface_contract_any.vow:22
+interface Counter {
+    fn step(self, n: Int) -> Int
+        requires n > 0
+        ensures result > n
+}
+
+struct Up {}
+
+impl Counter for Up {
+    fn step(self, k: Int) -> Int {
+        k + 1
+    }
+}
+
+fn main() uses io {
+    let c: any Counter = Up {}
+    print(c.step(1))
+    print(c.step(0))
+}
