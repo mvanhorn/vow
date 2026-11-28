@@ -266,12 +266,19 @@ jobs:
               "$RUNNER_TEMP/base-target/debug/vow" build --release "$src" -o "$RUNNER_TEMP/frozen"
             python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt"
           done <<< "$workloads"
+      - name: Evaluate measured workloads under the final runtime rule
+        if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
+        run: |
+          python -B -m unittest discover -s scorecard/tests
+          python scorecard/runtime.py compute-runtime.json > runtime-score.json
       - name: Upload compute runtime measurements
         if: always() && hashFiles('compute-runtime.json') != ''
         uses: actions/upload-artifact@v4
         with:
           name: compute-runtime-${{ matrix.os }}
-          path: compute-runtime.json
+          path: |
+            compute-runtime.json
+            runtime-score.json
       - name: Measure release startup
         if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
         run: |
