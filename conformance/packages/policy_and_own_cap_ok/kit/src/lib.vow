@@ -1,0 +1,5 @@
+import fs
+
+pub fn load() -> Str uses fs {
+    fs.read("config.txt").ok().or("")
+}

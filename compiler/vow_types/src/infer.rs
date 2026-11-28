@@ -115,7 +115,7 @@ pub struct Infer<'a> {
     /// `where C.Item == Int`: associated types the signature fixes (7.6).
     pub assoc_eqs: Vec<(Ty, Ty)>,
     /// Effects the package may use, from manifests (8.9, 12.7).
-    pub cap: Option<(Effects, &'static str)>,
+    pub cap: Option<Cap>,
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
     /// Expressions already reported, to avoid duplicates.
@@ -151,6 +151,15 @@ pub struct Infer<'a> {
     pub discard_tail: bool,
     /// Decisions kept for code generation, when requested.
     pub rec: Option<Box<crate::record::Record>>,
+}
+
+/// The effects a package's code may use (8.9, 12.7).
+#[derive(Clone, Copy, Debug)]
+pub struct Cap {
+    /// The package's own `[effects] allow`.
+    pub allow: Option<Effects>,
+    /// The `[policy]` of packages depending on it, directly or not.
+    pub policy: Option<Effects>,
 }
 
 pub fn show(db: &dyn Db, b: &Builtins, t: &Ty) -> String {
@@ -428,8 +437,11 @@ impl<'a> Infer<'a> {
                 if f.params.len() != g.params.len() {
                     return false;
                 }
-                let mut ok = true;
+                // `inout` markers and effect sets are part of a function
+                // type (2.11); `uses *` stands for any effects.
+                let mut ok = f.star || g.star || f.effects == g.effects;
                 for (p, q) in f.params.iter().zip(g.params.iter()) {
+                    ok &= p.inout == q.inout;
                     ok &= self.unify(&p.ty, &q.ty);
                 }
                 ok & self.unify(&f.ret, &g.ret)
@@ -474,8 +486,22 @@ impl<'a> Infer<'a> {
                 }
             }
         }
-        // `T` where `T?` is expected is not converted implicitly; but a
-        // closure's effects are checked by the caller.
+        // A function value whose effects are a subset of the expected
+        // type's converts to it (2.11).
+        if let (Ty::Fn(ff), Ty::Fn(wf)) = (&f, &w) {
+            if !ff.star && !wf.star && ff.effects != wf.effects && wf.effects.contains(ff.effects) {
+                let widened = Ty::Fn(Arc::new(FnTy {
+                    effects: wf.effects,
+                    ..(**ff).clone()
+                }));
+                if self.unify(&widened, &w) {
+                    return true;
+                }
+                self.mismatch(found, want, span);
+                return false;
+            }
+        }
+        // `T` where `T?` is expected is not converted implicitly.
         if self.unify(&f, &w) {
             return true;
         }
@@ -663,8 +689,10 @@ impl<'a> Infer<'a> {
             self.err(d);
             return;
         }
+        // A package's cap covers all of its code, closures included.
         if let Some(c) = self.closures.last_mut() {
             c.effects = c.effects.union(need);
+            self.check_cap(need, span, what);
             return;
         }
         let missing = need.minus(self.effects);
@@ -672,26 +700,43 @@ impl<'a> Infer<'a> {
             self.missing_effects(missing, span, what);
             return;
         }
-        if let Some((cap, why)) = self.cap {
-            let over = need.minus(cap);
+        self.check_cap(need, span, what);
+    }
+
+    /// E0801 and E0808: `need` exceeds the package's cap.
+    fn check_cap(&mut self, need: Effects, span: Span, what: &str) {
+        let Some(cap) = self.cap else {
+            return;
+        };
+        if let Some(allow) = cap.allow {
+            let over = need.minus(allow);
             if !over.is_empty() {
-                let code = if why == "allow" { "E0801" } else { "E0808" };
-                let msg = if why == "allow" {
-                    format!(
-                        "`{what}` uses {}, which this package's `[effects] allow` does not permit",
-                        over.list()
-                    )
+                let d = Diagnostic::error("E0801", self.loc(span), format!("`{what}` uses {}, which this package's `[effects] allow` does not permit", over.list()))
+                    .label("not permitted for this package")
+                    .note("a package's `vow.toml` caps the effects its code may use (8.9); add the effect to `[effects] allow` if the package should have it");
+                self.err(d);
+                return;
+            }
+        }
+        if let Some(policy) = cap.policy {
+            // Native code is not effect-checked, so reaching it counts as
+            // using every effect (12.7).
+            let ffi = Effects::of("ffi").unwrap_or(Effects::NONE);
+            let (need, native) = if need.contains(ffi) && !ffi.is_empty() {
+                (Effects::ALL, true)
+            } else {
+                (need, false)
+            };
+            let over = need.minus(policy);
+            if !over.is_empty() {
+                let msg = if native {
+                    format!("`{what}` reaches native code, which counts as using every effect, but the `[policy]` of a package depending on this one does not permit {}", over.list())
                 } else {
                     format!("`{what}` uses {}, which the `[policy]` of a package depending on this one does not permit", over.list())
                 };
-                let note = if why == "allow" {
-                    "a package's `vow.toml` caps the effects its code may use (8.9); add the effect to `[effects] allow` if the package should have it"
-                } else {
-                    "the depending package's `[policy]` lists the effects this dependency may use (12.7); widen the policy there or remove the call"
-                };
-                let d = Diagnostic::error(code, self.loc(span), msg)
+                let d = Diagnostic::error("E0808", self.loc(span), msg)
                     .label("not permitted for this package")
-                    .note(note);
+                    .note("the depending package's `[policy]` lists the effects this dependency may use (12.7); a dependency that calls native code must be allowed all nine effects; widen the policy there or remove the call");
                 self.err(d);
             }
         }

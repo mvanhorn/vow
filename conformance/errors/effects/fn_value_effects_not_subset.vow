@@ -1,0 +1,16 @@
+// spec: 2.11, 8.3
+// A function value converts to a function type only when its effects are a
+// subset of the type's; `loud` uses `io`, which `fn()` does not allow.
+fn loud() uses io {
+    print("hi")
+}
+
+fn run(f: fn()) {
+    f()
+}
+
+fn main() uses io {
+    run(loud) // error: E0301 @9-13
+    let g: fn() = loud // error: E0301 @19-23
+    g()
+}

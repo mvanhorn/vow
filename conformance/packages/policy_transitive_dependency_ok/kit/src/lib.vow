@@ -1,0 +1,5 @@
+import deep
+
+pub fn hello() uses io {
+    deep.say("hi")
+}

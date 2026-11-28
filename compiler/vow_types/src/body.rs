@@ -34,34 +34,49 @@ pub fn body_diagnostics(db: &dyn Db, id: ItemId) -> Arc<Vec<Diag>> {
     Arc::new(diags)
 }
 
-/// The effects the package of `id` may use, from its own `[effects] allow`
-/// and the `[policy]` of packages depending on it.
-fn package_cap(db: &dyn Db, id: ItemId) -> Option<(Effects, &'static str)> {
+/// The effects the package of `id` may use: its own `[effects] allow`
+/// (8.9) and the `[policy]` entries of packages depending on it or on a
+/// package that depends on it (12.7). Both apply; the stricter wins.
+fn package_cap(db: &dyn Db, id: ItemId) -> Option<crate::infer::Cap> {
     let ws = Workspace::get(db);
     let m = module_of(db, id.file(db))?;
     let pkg = ws.modules(db)[m as usize].package;
     let pkgs = ws.packages(db);
-    let p = &pkgs[pkg as usize];
-    if let Some(allow) = &p.effects_allow {
-        let set = allow
+    let set_of = |names: &[String]| {
+        names
             .iter()
             .filter_map(|e| Effects::of(e))
-            .fold(Effects::NONE, Effects::union);
-        return Some((set, "allow"));
-    }
-    let mut cap: Option<Effects> = None;
+            .fold(Effects::NONE, Effects::union)
+    };
+    let allow = pkgs[pkg as usize].effects_allow.as_deref().map(set_of);
+    // A policy on a dependency caps the packages it depends on, too.
+    let reaches = |from: u32| {
+        let mut seen = vec![false; pkgs.len()];
+        let mut stack = vec![from];
+        while let Some(p) = stack.pop() {
+            if p as usize >= pkgs.len() || std::mem::replace(&mut seen[p as usize], true) {
+                continue;
+            }
+            if p == pkg {
+                return true;
+            }
+            stack.extend(pkgs[p as usize].deps.iter().map(|d| d.1));
+        }
+        false
+    };
+    let mut policy: Option<Effects> = None;
     for other in pkgs.iter() {
         for (dep, allowed) in &other.policy {
-            if *dep == pkg {
-                let set = allowed
-                    .iter()
-                    .filter_map(|e| Effects::of(e))
-                    .fold(Effects::NONE, Effects::union);
-                cap = Some(cap.map_or(set, |c| Effects(c.0 & set.0)));
+            if reaches(*dep) {
+                let set = set_of(allowed);
+                policy = Some(policy.map_or(set, |c| Effects(c.0 & set.0)));
             }
         }
     }
-    cap.map(|c| (c, "policy"))
+    if allow.is_none() && policy.is_none() {
+        return None;
+    }
+    Some(crate::infer::Cap { allow, policy })
 }
 
 /// The checked body of `id` with every decision recorded, for code

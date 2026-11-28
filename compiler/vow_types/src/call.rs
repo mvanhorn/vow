@@ -651,7 +651,16 @@ impl Infer<'_> {
                         }
                     }
                 }
-                self.coerce(&t, &pty, e.trimmed_span());
+                // The closure's effects were judged above, against the
+                // parameter's.
+                let ct = match (&t, &wf) {
+                    (Ty::Fn(cf), Some(wf)) if !wf.star => Ty::Fn(Arc::new(FnTy {
+                        effects: wf.effects,
+                        ..(**cf).clone()
+                    })),
+                    _ => t.clone(),
+                };
+                self.coerce(&ct, &pty, e.trimmed_span());
                 t
             } else {
                 // A `Str` passed for an `ffi.CStr` parameter is copied into a

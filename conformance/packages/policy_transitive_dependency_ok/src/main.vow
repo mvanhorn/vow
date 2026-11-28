@@ -1,0 +1,9 @@
+// spec: 12.7
+// mode: check
+// The near miss: the policy allows `io`, for the dependency and the
+// packages it depends on.
+import kit
+
+fn main() uses io {
+    kit.hello()
+}

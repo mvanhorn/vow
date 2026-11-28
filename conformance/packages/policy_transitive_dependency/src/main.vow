@@ -1,0 +1,7 @@
+// spec: 12.7
+// A policy on a dependency caps the packages it depends on too.
+import kit
+
+fn main() uses io {
+    kit.hello()
+}

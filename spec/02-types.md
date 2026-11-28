@@ -81,7 +81,7 @@ Writing `Map<K, V>` or `{K: V}` as a type is rejected (E0116) with the fix `Map[
 
 `fn(A, B) -> R uses E` is the type of functions and closures that take an `A` and a `B`, return `R`, and may perform the effects `E` (chapter 8). `-> R` is omitted when `R` is `()`; `uses E` is omitted when there are no effects. Parameter labels and `inout` markers are part of a function type: `fn(inout [Int], Int)`.
 
-Two function types are the same type when their parameters, return type and effect sets are the same. A function value whose effects are a subset of the expected type's effects converts to the expected type.
+Two function types are the same type when their parameters, return type and effect sets are the same. A function value whose effects are a subset of the expected type's effects converts to the expected type. A function value with an effect the expected type does not allow, or with a different `inout` marker, has the wrong type (E0301).
 
 ## 2.12 Structs
 

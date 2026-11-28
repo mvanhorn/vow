@@ -1,0 +1,8 @@
+// spec: 12.7, 8.9
+// The dependency's own `[effects] allow` is narrower than the policy;
+// the stricter of the two wins.
+import kit
+
+fn main() uses io, fs {
+    print(kit.load())
+}

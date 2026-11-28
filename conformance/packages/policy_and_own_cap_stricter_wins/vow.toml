@@ -1,0 +1,10 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"conformance/kit" = { path = "kit" }
+
+[policy]
+"conformance/kit" = ["io", "fs"]

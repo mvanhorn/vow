@@ -1,0 +1,8 @@
+// spec: 12.7, 8.9
+// mode: check
+// The near miss: both the policy and the dependency's own cap allow `fs`.
+import kit
+
+fn main() uses io, fs {
+    print(kit.load())
+}

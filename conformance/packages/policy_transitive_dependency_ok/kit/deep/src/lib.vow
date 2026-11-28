@@ -1,0 +1,3 @@
+pub fn say(s: Str) uses io {
+    print(s)
+}
