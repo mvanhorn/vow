@@ -14,7 +14,9 @@ pub(crate) fn define<'ctx>(
     let args = [int.into(), ptr.into()];
     let main = module.add_function("main", int.fn_type(&args, false), None);
     let init = module.add_function("vow_rt_init", ctx.void_type().fn_type(&[], false), None);
-    let finish = module.add_function("vow_rt_finish", int.fn_type(&[int.into()], false), None);
+    let finish = module.get_function("vow_rt_finish").unwrap_or_else(|| {
+        module.add_function("vow_rt_finish", int.fn_type(&[int.into()], false), None)
+    });
     let entry = ctx.append_basic_block(main, "entry");
     let done = ctx.append_basic_block(main, "finish");
     let builder = ctx.create_builder();

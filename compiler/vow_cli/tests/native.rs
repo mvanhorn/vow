@@ -443,3 +443,38 @@ fn llvm_checked_integer_conversions_report_target_type() {
         );
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_process_exit_and_panic_preserve_output_and_status() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"import proc
+fn main() uses io, proc {
+    print("bye")
+    proc.exit(23)
+}"#,
+    );
+    let result = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+    assert_eq!(
+        result.status.code(),
+        Some(23),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"bye\n");
+    let src = file(
+        r#"fn die(msg: Str) -> Never { panic(msg) }
+fn main() uses io { print("before"); die("something broke") }"#,
+    );
+    let result = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(result.status.code(), Some(101), "{stderr}");
+    assert_eq!(result.stdout, b"before\n");
+    assert!(
+        stderr.lines().any(|line| line == "panic: something broke"),
+        "{stderr}"
+    );
+}

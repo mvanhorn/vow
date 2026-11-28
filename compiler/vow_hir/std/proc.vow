@@ -56,7 +56,9 @@ pub type Pipe
 pub fn run(cmd: Str, args: [Str]) -> Result[Output, ProcError] uses proc
 pub fn spawn(cmd: Str, args: [Str], options: SpawnOptions) -> Result[Child, ProcError] uses proc
 // Flushes standard output and error; does not release handles.
-pub fn exit(code: Int) -> Never uses proc
+pub fn exit(code: Int) -> Never uses proc { __exit(code) }
+
+fn __exit(code: Int) -> Never uses proc
 pub fn pid() -> Int uses proc
 pub fn on_interrupt() -> task.Receiver[()] uses proc
 

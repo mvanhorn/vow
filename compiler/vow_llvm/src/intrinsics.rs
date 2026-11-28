@@ -1,4 +1,4 @@
-//! Lower IR intrinsics that operate on borrowed string windows.
+//! Lower runtime intrinsics to platform ABI calls.
 
 use inkwell::{
     builder::Builder, context::Context, module::Module, values::BasicValueEnum, IntPredicate,
@@ -138,6 +138,44 @@ pub(crate) fn lower<'ctx>(
             } else {
                 result.into()
             }
+        }
+        Intrinsic::Panic => {
+            let (data, len) = parts(0)?;
+            let panic = module.get_function("vow_rt_panic").unwrap_or_else(|| {
+                module.add_function(
+                    "vow_rt_panic",
+                    ctx.void_type().fn_type(&[ptr, word.into()], false),
+                    None,
+                )
+            });
+            b.build_call(panic, &[data.into(), len.into()], "")
+                .map_err(|e| e.to_string())?;
+            return Ok(None);
+        }
+        Intrinsic::Exit => {
+            let int = ctx.i32_type();
+            let code = b
+                .build_int_cast(arg(0)?.into_int_value(), int, "code")
+                .map_err(|e| e.to_string())?;
+            let finish = module.get_function("vow_rt_finish").unwrap_or_else(|| {
+                module.add_function("vow_rt_finish", int.fn_type(&[int.into()], false), None)
+            });
+            let status = b
+                .build_call(finish, &[code.into()], "status")
+                .map_err(|e| e.to_string())?
+                .try_as_basic_value()
+                .basic()
+                .unwrap();
+            let exit = module.get_function("vow_proc_exit").unwrap_or_else(|| {
+                module.add_function(
+                    "vow_proc_exit",
+                    ctx.void_type().fn_type(&[int.into()], false),
+                    None,
+                )
+            });
+            b.build_call(exit, &[status.into()], "")
+                .map_err(|e| e.to_string())?;
+            return Ok(None);
         }
         Intrinsic::Write => {
             let fd = b
