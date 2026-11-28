@@ -238,7 +238,23 @@ impl Infer<'_> {
                     })
                 };
                 let inclusive = p.token(DOT2EQ).is_some();
-                if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
+                // Bounds are integer literals or single-scalar strings (5.2).
+                let bad_bound = subs.iter().find_map(|b| {
+                    let tok = b.tokens().find(|t| !matches!(t.kind(), MINUS | WHITESPACE | NEWLINE | COMMENT))?;
+                    match tok.kind() {
+                        INT => None,
+                        STRING_START | RAW_STRING | QUOTE_STRING if single_scalar(b.text().trim()) => None,
+                        STRING_START | RAW_STRING | QUOTE_STRING => Some((b.trimmed_span(), "a string that is not one character")),
+                        FLOAT => Some((b.trimmed_span(), "a float")),
+                        _ => Some((b.trimmed_span(), "not an integer or a one-character string")),
+                    }
+                });
+                if let Some((bspan, what)) = bad_bound {
+                    let d = Diagnostic::error("E0502", self.loc(bspan), format!("a range pattern bound cannot be {what}"))
+                        .label("not a valid range bound")
+                        .note("range pattern bounds are integer literals of the same type, or one-character string literals (5.2); match floats and longer strings with a guard: `x if x >= a && x <= b`");
+                    self.err(d);
+                } else if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
                     if hi < lo || (!inclusive && hi == lo) {
                         let op = if inclusive { "..=" } else { ".." };
                         let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{lo}{op}{hi}` matches no value"))
@@ -551,6 +567,12 @@ impl Infer<'_> {
                     if self.b.int_kind(h).is_some() {
                         self.unify(&v, want);
                     }
+                }
+                // The literal must fit the scrutinee's type (1.6, E0102).
+                let neg = p.tokens().any(|t| t.kind() == MINUS);
+                if let Some(t) = p.tokens().find(|t| t.kind() == INT) {
+                    self.int_literals
+                        .push((p.trimmed_span(), t.text().to_string(), neg, v.clone()));
                 }
                 v
             }
@@ -881,9 +903,10 @@ impl Infer<'_> {
                     ends.first().and_then(|a| parse_int(a)),
                     ends.get(1).and_then(|b| parse_int(b)),
                 ) {
-                    (Some(a), Some(b)) => {
-                        Pat::Ctor(Ctor::Int(a, if inclusive { b } else { b - 1 }), Vec::new())
-                    }
+                    (Some(a), Some(b)) => Pat::Ctor(
+                        Ctor::Int(a, if inclusive { b } else { b.saturating_sub(1) }),
+                        Vec::new(),
+                    ),
                     _ => Pat::Ctor(Ctor::Other(p.text()), Vec::new()),
                 }
             }
@@ -1490,7 +1513,7 @@ fn collect_cuts(p: &Pat, cuts: &mut Vec<i128>) {
     match p {
         Pat::Ctor(Ctor::Int(a, b), _) => {
             cuts.push(*a);
-            cuts.push(b + 1);
+            cuts.push(b.saturating_add(1));
         }
         Pat::Or(alts) => alts.iter().for_each(|a| collect_cuts(a, cuts)),
         _ => {}
@@ -1508,6 +1531,21 @@ fn list_shape(p: &Pat, exact: &mut Option<usize>, pre: &mut usize, suf: &mut usi
         }
         Pat::Or(alts) => alts.iter().for_each(|a| list_shape(a, exact, pre, suf)),
         _ => {}
+    }
+}
+
+/// Whether a string literal's text, with its quotes, holds one scalar.
+fn single_scalar(text: &str) -> bool {
+    let inner = text
+        .strip_prefix('"')
+        .and_then(|t| t.strip_suffix('"'))
+        .unwrap_or(text);
+    match inner.strip_prefix('\\') {
+        Some(esc) => {
+            esc.chars().count() == 1
+                || (esc.starts_with("u{") && esc.ends_with('}') && esc.matches('}').count() == 1)
+        }
+        None => inner.chars().count() == 1,
     }
 }
 

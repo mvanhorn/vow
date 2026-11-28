@@ -1,0 +1,17 @@
+// spec: 5.2
+// Range pattern bounds are integers or one-character strings.
+fn f(x: Float) -> Int {
+    match x {
+        0.0..=1.0 => 1, // error: E0502 @9-12
+        _ => 2,
+    }
+}
+
+fn g(s: Str) -> Int {
+    match s {
+        "aa"..="z" => 1, // error: E0502 @9-13
+        _ => 2,
+    }
+}
+
+fn main() {}
