@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -82,6 +83,13 @@ def measure(vow, directory):
             }
             subprocess.run(commands[lang], check=True)
             programs[name, lang] = path
+
+    if os.name == "nt":
+        # The default MSVC Rust build imports the Visual C++ redistributable.
+        # Ship the runner's x64 runtime app-local so timing and stripped size
+        # both use the same deployable files. Each EXE counts only its imports.
+        runtime = Path(os.environ["SystemRoot"]) / "System32" / "vcruntime140.dll"
+        shutil.copy2(runtime, directory / runtime.name)
 
     for trial in range(TRIALS + 1):
         for name in WORKLOADS:
