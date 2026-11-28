@@ -136,18 +136,24 @@ impl Reader {
     }
     fn number(inout self) -> Result[Json, JsonError] {
         let start = self.pos
-        let negative = self.take(45)
-        let digits_start = self.pos
+        let bytes = self.bytes
+        let length = bytes.len()
+        let negative = bytes[start] == 45
+        let digits_start = start + (if negative { 1 } else { 0 })
+        var end = digits_start
         var magnitude = 0
-        if !self.take(48) {
-            if !digit(self.peek()) { return Err(self.error("expected digit")) }
-            loop {
-                let b = self.peek()
+        if end < length && bytes[end] == 48 { end += 1 } else {
+            while end < length {
+                let b = bytes[end].to_int()
                 if !digit(b) { break }
-                // Every decimal magnitude of at most 18 digits fits in Int.
-                if self.pos - digits_start < 18 { magnitude = magnitude * 10 + (b - 48) }
-                self.pos += 1
+                if end - digits_start < 18 { magnitude = magnitude * 10 + (b - 48) }
+                end += 1
             }
+            if end == digits_start { return Err(self.error_at(end, "expected digit")) }
+        }
+        self.pos = end
+        if end - digits_start <= 18 && (end == length || (bytes[end] != 46 && bytes[end] != 69 && bytes[end] != 101)) {
+            return Ok(Json.Int(if negative { -magnitude } else { magnitude }))
         }
         var integral = true
         if self.take(46) {
@@ -160,9 +166,6 @@ impl Reader {
             let _ = self.take(43) || self.take(45)
             if !digit(self.peek()) { return Err(self.error("expected exponent digit")) }
             while digit(self.peek()) { self.pos += 1 }
-        }
-        if integral && self.pos - digits_start <= 18 {
-            return Ok(Json.Int(if negative { -magnitude } else { magnitude }))
         }
         let token = self.text[start..self.pos]
         if integral {
@@ -186,25 +189,33 @@ impl Reader {
     fn string(inout self) -> Result[Str, JsonError] {
         self.pos += 1
         let start = self.pos
+        let bytes = self.bytes
+        let length = bytes.len()
         var out: [Byte] = []
         var escaped = false
         loop {
-            let b = self.peek()
+            let run = self.pos
+            var end = run
+            while end < length {
+                let byte = bytes[end]
+                if byte == 34 || byte == 92 || byte < 32 { break }
+                end += 1
+            }
+            self.pos = end
+            if escaped {
+                for i in run..end { out.push(bytes[i]) }
+            }
+            if end == length { return Err(self.error("unterminated string")) }
+            let b = bytes[end]
             if b == 34 {
-                let end = self.pos
                 self.pos += 1
                 if !escaped { return Ok(self.text[start..end]) }
                 return Ok(Str.from_bytes(out).unwrap())
             }
-            if b < 0 { return Err(self.error("unterminated string")) }
             if b < 32 { return Err(self.error("unescaped control character")) }
             self.pos += 1
-            if b != 92 {
-                if escaped { out.push(b.to_uint8()) }
-                continue
-            }
             if !escaped {
-                out = self.bytes[start..self.pos - 1]
+                out = bytes[start..end]
                 escaped = true
             }
             let escape = self.peek()
