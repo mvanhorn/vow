@@ -510,6 +510,8 @@ impl<'a> Lowerer<'a> {
             "Heap" => "__Heap",
             "SortedMap" => "__SortedMap",
             "SortedSet" => "__SortedSet",
+            "Counter" => "__Counter",
+            "BitSet" => "__BitSet",
             _ => return None,
         };
         let (storage, _, _) = vow_hir::modules::module_scope(self.db, file).item(name)?;

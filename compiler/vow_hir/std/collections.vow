@@ -300,6 +300,110 @@ impl BitSet {
     pub fn iter(self) -> Iter[Int]
 }
 
+struct __Counter[T] { counts: Map[T, Int] }
+fn __counter_in[T](c: Counter[T]) -> __Counter[T]
+
+impl[T: Eq + Hash] __Counter[T] {
+    fn new() -> __Counter[T] { __Counter { counts: {} } }
+    fn of(items: [T]) -> __Counter[T] {
+        var c: __Counter[T] = __Counter.new()
+        for x in items { c.add(x) }
+        c
+    }
+    fn add(inout self, value: T) { self.add_n(value, 1) }
+    fn add_n(inout self, value: T, n: Int) {
+        let count = self.get(value) + n
+        self.counts[value] = count
+    }
+    fn get(self, value: T) -> Int { self.counts.get_or(value, 0) }
+    fn len(self) -> Int { self.counts.len() }
+    fn is_empty(self) -> Bool { self.counts.is_empty() }
+    fn total(self) -> Int {
+        var total = 0
+        for n in self.counts.values() { total += n }
+        total
+    }
+    fn most_common(self, n: Int) -> [(T, Int)] {
+        if n <= 0 { return [] }
+        let entries = self.counts.entries()
+        entries.sorted_by(fn(a, b) => compare(b.1, a.1)).take(n)
+    }
+    fn iter(self) -> Iter[(T, Int)] { self.counts.iter() }
+}
+
+struct __BitSet { words: [Int], count: Int }
+fn __bitset_in(s: BitSet) -> __BitSet
+
+impl __BitSet {
+    fn new() -> __BitSet { __BitSet { words: [], count: 0 } }
+    fn with_capacity(bits: Int) -> __BitSet {
+        let n = if bits <= 0 { 0 } else { (bits - 1) / 64 + 1 }
+        __BitSet { words: List[Int].repeat(0, n), count: 0 }
+    }
+    fn len(self) -> Int { self.count }
+    fn is_empty(self) -> Bool { self.count == 0 }
+    fn insert(inout self, bit: Int) {
+        if bit < 0 { panic("negative bit index") }
+        let i = bit / 64
+        while self.words.len() <= i { self.words.push(0) }
+        let mask = 1 << (bit % 64)
+        let old = self.words[i]
+        if (old & mask) == 0 {
+            self.words[i] = old | mask
+            self.count += 1
+        }
+    }
+    fn contains(self, bit: Int) -> Bool {
+        bit >= 0 && bit / 64 < self.words.len() && (self.words[bit / 64] & (1 << (bit % 64))) != 0
+    }
+    fn remove(inout self, bit: Int) {
+        if self.contains(bit) {
+            let i = bit / 64
+            self.words[i] = self.words[i] ^ (1 << (bit % 64))
+            self.count -= 1
+        }
+    }
+    fn clear(inout self) { self.words = []; self.count = 0 }
+    fn append_word(inout self, word: Int) {
+        self.words.push(word)
+        self.count += word.count_ones()
+    }
+    fn union(self, other: __BitSet) -> __BitSet {
+        var out = __BitSet.new()
+        for i in 0..max(self.words.len(), other.words.len()) {
+            out.append_word(self.words.get(i).or(0) | other.words.get(i).or(0))
+        }
+        out
+    }
+    fn intersection(self, other: __BitSet) -> __BitSet {
+        var out = __BitSet.new()
+        for i in 0..min(self.words.len(), other.words.len()) {
+            out.append_word(self.words[i] & other.words[i])
+        }
+        out
+    }
+    fn difference(self, other: __BitSet) -> __BitSet {
+        var out = __BitSet.new()
+        for i in 0..self.words.len() {
+            out.append_word(self.words[i] & !other.words.get(i).or(0))
+        }
+        out
+    }
+    fn members(self) -> [Int] {
+        var out: [Int] = []
+        for i in 0..self.words.len() {
+            var w = self.words[i]
+            while w != 0 {
+                let offset = w.trailing_zeros()
+                out.push(i * 64 + offset)
+                w = w ^ (1 << offset)
+            }
+        }
+        out
+    }
+    fn iter(self) -> Iter[Int] { self.members().iter() }
+}
+
 impl[T] Iterable for Deque[T] {
     type Item = T
     type Iter = Iter[T]
@@ -321,13 +425,13 @@ impl[T: Ord] Iterable for SortedSet[T] {
 impl[T: Eq + Hash] Iterable for Counter[T] {
     type Item = (T, Int)
     type Iter = Iter[(T, Int)]
-    fn iter(self) -> Iter[(T, Int)]
+    fn iter(self) -> Iter[(T, Int)] { __counter_in(self).counts.iter() }
 }
 
 impl Iterable for BitSet {
     type Item = Int
     type Iter = Iter[Int]
-    fn iter(self) -> Iter[Int]
+    fn iter(self) -> Iter[Int] { __bitset_in(self).iter() }
 }
 
 impl[T: Eq] Eq for Deque[T] {
@@ -397,23 +501,31 @@ impl[T: Show] Show for SortedSet[T] {
 impl[T: Send] Send for SortedSet[T] {}
 
 impl[T: Eq + Hash] Eq for Counter[T] {
-    fn eq(self, other: Counter[T]) -> Bool
+    fn eq(self, other: Counter[T]) -> Bool { __counter_in(self).counts == __counter_in(other).counts }
 }
 
 impl[T: Show] Show for Counter[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { __counter_in(self).counts.show() }
+    fn write_to(self, inout out: StrBuilder) { __counter_in(self).counts.write_to(inout out) }
 }
 
 impl[T: Send] Send for Counter[T] {}
 
 impl Eq for BitSet {
-    fn eq(self, other: BitSet) -> Bool
+    fn eq(self, other: BitSet) -> Bool {
+        let a = __bitset_in(self)
+        let b = __bitset_in(other)
+        if a.count != b.count { return false }
+        for i in 0..min(a.words.len(), b.words.len()) {
+            if a.words[i] != b.words[i] { return false }
+        }
+        true
+    }
 }
 
 impl Show for BitSet {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { __bitset_in(self).members().show() }
+    fn write_to(self, inout out: StrBuilder) { __bitset_in(self).members().write_to(inout out) }
 }
 
 impl Send for BitSet {}
