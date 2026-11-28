@@ -129,3 +129,42 @@ fn main() uses io {
     assert_eq!(o.copies, 1);
     assert_eq!(o.live_cells, 0);
 }
+
+#[test]
+fn recursive_reads_borrow_children_and_preserve_the_owned_function_value() {
+    use vow_ir::interp::Interp;
+    use vow_ir::ir::{ParamMode, StmtKind};
+
+    let p = common::compile(
+        r#"
+enum Tree { Leaf(Int), Branch(Tree, Tree) }
+
+fn sum(t: Tree) -> Int {
+    match t {
+        Leaf(n) => n,
+        Branch(a, b) => sum(a) + sum(b),
+    }
+}
+fn apply(f: fn(Tree) -> Int, t: Tree) -> Int { f(t) }
+fn main() uses io {
+    let shared = Branch(Leaf(1), Leaf(2))
+    let root = Branch(shared, shared)
+    print(apply(sum, root))
+    print(sum(shared))
+}
+"#,
+    );
+    let worker = p
+        .funcs
+        .iter()
+        .find(|f| f.name == "sum" && f.params[0].1 == ParamMode::Borrowed)
+        .expect("borrowed recursive traversal");
+    assert!(worker
+        .blocks
+        .iter()
+        .flat_map(|b| &b.stmts)
+        .all(|s| { !matches!(s.kind, StmtKind::Dup(_) | StmtKind::Drop(_)) }));
+    let result = Interp::new(&p).run_main().unwrap();
+    assert_eq!(stdout(&result), "6\n3\n");
+    assert_eq!(result.live_cells, 0);
+}

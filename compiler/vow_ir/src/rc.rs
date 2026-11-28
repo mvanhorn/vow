@@ -31,10 +31,94 @@ type LiveSet = Vec<bool>;
 
 pub fn run(p: &mut Program) {
     let types = std::mem::take(&mut p.types);
-    for f in p.funcs.iter_mut() {
+    let owned_entries = p.funcs.len();
+    for i in 0..owned_entries {
+        let entry = FuncId(i as u32);
+        let worker = FuncId(p.funcs.len() as u32);
+        let f = &mut p.funcs[i];
+        let borrowed = borrowed_recursion(&types, f, entry, worker);
         func(&types, f);
+        if let Some(borrowed) = borrowed {
+            p.funcs.push(borrowed);
+        }
     }
     p.types = types;
+}
+
+/// A read-only recursion can borrow from its caller for the whole descent.
+/// The original entry retains its ownership convention for indirect callers.
+/// The worker creates no owners: every managed temporary copies an input or
+/// reads one of its fields, and no path can mutate, publish or return it.
+fn borrowed_recursion(types: &Types, f: &mut Func, entry: FuncId, worker: FuncId) -> Option<Func> {
+    if f.env || types.managed(f.ret) || f.params.iter().any(|(_, m)| *m != ParamMode::Owned) {
+        return None;
+    }
+    let managed: Vec<_> = f
+        .params
+        .iter()
+        .map(|(l, _)| types.managed(f.local_ty(*l)))
+        .collect();
+    if !managed.contains(&true) {
+        return None;
+    }
+    let scalar = |o: &Operand| match o {
+        Operand::Const(_, t) => !types.managed(*t),
+        Operand::Copy(l) => !types.managed(f.local_ty(*l)),
+        Operand::Move(_) => false,
+    };
+    let borrowed_arg = |a: &Arg| match a {
+        Arg::Val(Operand::Copy(_)) => true,
+        Arg::Val(o) => scalar(o),
+        _ => false,
+    };
+    let mut recursive = false;
+    for block in &f.blocks {
+        for stmt in &block.stmts {
+            let value = match &stmt.kind {
+                StmtKind::Assign(p, v) if p.proj.is_empty() => v,
+                StmtKind::Drop(_) => continue,
+                _ => return None,
+            };
+            match value {
+                Rvalue::Tag(_) | Rvalue::Read(_) | Rvalue::Use(Operand::Copy(_)) => {}
+                Rvalue::Use(o) | Rvalue::UnOp(_, o) if scalar(o) => {}
+                Rvalue::BinOp(_, a, b) if scalar(a) && scalar(b) => {}
+                Rvalue::Call(Callee::Func(id), args)
+                    if *id == entry
+                        && args.len() == managed.len()
+                        && args.iter().all(borrowed_arg) =>
+                {
+                    recursive = true;
+                }
+                _ => return None,
+            }
+        }
+    }
+    if !recursive {
+        return None;
+    }
+    for b in &mut f.blocks {
+        for s in &mut b.stmts {
+            if let StmtKind::Assign(_, Rvalue::Call(Callee::Func(id), args)) = &mut s.kind {
+                *id = worker;
+                for (a, m) in args.iter_mut().zip(&managed) {
+                    if let (true, Arg::Val(o)) = (m, &*a) {
+                        *a = Arg::Borrow(o.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut borrowed = f.clone();
+    for ((_, mode), m) in borrowed.params.iter_mut().zip(managed) {
+        if m {
+            *mode = ParamMode::Borrowed;
+        }
+    }
+    for b in &mut borrowed.blocks {
+        b.stmts.retain(|s| !matches!(s.kind, StmtKind::Drop(_)));
+    }
+    Some(borrowed)
 }
 
 fn managed_locals(types: &Types, f: &Func) -> Vec<bool> {
