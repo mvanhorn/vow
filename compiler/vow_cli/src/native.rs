@@ -338,6 +338,15 @@ pub fn build(
         }
         cmd
     };
+    if target.contains("windows") && backend == "llvm" {
+        let mut pdb = std::ffi::OsString::from("--pdb=");
+        pdb.push(out);
+        pdb.push(".pdb");
+        if std::env::var_os("VOW_LINKER").is_some() {
+            cmd.arg("-Xlinker");
+        }
+        cmd.arg(pdb);
+    }
     cmd.arg("-o").arg(out);
     let r = cmd
         .output()

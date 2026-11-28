@@ -119,9 +119,13 @@ fn shower(root: PathBuf) -> Box<dyn Fn(&str) -> String> {
 }
 
 /// Runs the passes after lowering, or reports lowering errors.
-fn finish(r: Result<vow_ir::ir::Program, Vec<String>>) -> Result<vow_ir::ir::Program, ExitCode> {
+fn finish(
+    r: Result<vow_ir::ir::Program, Vec<String>>,
+    root: &Path,
+) -> Result<vow_ir::ir::Program, ExitCode> {
     match r {
         Ok(mut p) => {
+            p.source_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
             vow_ir::rc::run(&mut p);
             if std::env::var_os("VOW_DUMP_IR").is_some() {
                 eprintln!("{p}");
@@ -157,7 +161,7 @@ pub fn lower(path: &Path) -> Result<vow_ir::ir::Program, ExitCode> {
         return Err(ExitCode::from(EXIT_ERRORS));
     };
     let lowerer = vow_ir::lower::Lowerer::new(db, shower(a.root.clone()));
-    finish(lowerer.program(main))
+    finish(lowerer.program(main), &a.root)
 }
 
 /// `vow test`: runs each test on its own, capturing its output, and prints
@@ -195,7 +199,7 @@ pub fn test(o: BuildOpts) -> ExitCode {
         return ExitCode::from(1);
     }
     let lowerer = vow_ir::lower::Lowerer::new(db, shower(a.root.clone()));
-    let p = match finish(lowerer.tests(&tests)) {
+    let p = match finish(lowerer.tests(&tests), &a.root) {
         Ok(p) => p,
         Err(c) => return c,
     };

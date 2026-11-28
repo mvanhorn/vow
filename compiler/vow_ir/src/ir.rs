@@ -544,6 +544,8 @@ pub struct Loc {
 
 #[derive(Default, Clone, Debug)]
 pub struct Program {
+    /// Directory that owns the relative source paths in locs.
+    pub source_root: std::path::PathBuf,
     pub types: Types,
     pub funcs: Vec<Func>,
     pub strings: Vec<Vec<u8>>,

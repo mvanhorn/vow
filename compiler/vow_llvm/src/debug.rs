@@ -13,6 +13,7 @@ use vow_ir::ir::{Func, Loc, Program};
 pub(crate) struct DebugInfo<'ctx> {
     builder: DebugInfoBuilder<'ctx>,
     unit: DICompileUnit<'ctx>,
+    directory: String,
 }
 
 impl<'ctx> DebugInfo<'ctx> {
@@ -28,16 +29,30 @@ impl<'ctx> DebugInfo<'ctx> {
             FlagBehavior::Warning,
             flags.const_int(4, false),
         );
+        if module
+            .get_triple()
+            .as_str()
+            .to_string_lossy()
+            .contains("-windows-")
+        {
+            // The trace builder still reads DWARF. Native Windows debuggers read CodeView.
+            module.add_basic_value_flag(
+                "CodeView",
+                FlagBehavior::Warning,
+                flags.const_int(1, false),
+            );
+        }
         let source = p
             .locs
             .iter()
             .find(|l| source_line(l))
             .map_or("vow", |l| l.file.as_str());
+        let directory = p.source_root.to_string_lossy().replace('\\', "/");
         let (builder, unit) = module.create_debug_info_builder(
             true,
             DWARFSourceLanguage::C,
             source,
-            ".",
+            &directory,
             "Vow",
             true,
             "",
@@ -50,7 +65,11 @@ impl<'ctx> DebugInfo<'ctx> {
             "",
             "",
         );
-        Self { builder, unit }
+        Self {
+            builder,
+            unit,
+            directory,
+        }
     }
 
     pub fn function(
@@ -87,7 +106,7 @@ impl<'ctx> DebugInfo<'ctx> {
             );
         }
         let first = first?;
-        let file = self.builder.create_file(&first.file, ".");
+        let file = self.builder.create_file(&first.file, &self.directory);
         let ty = self
             .builder
             .create_subroutine_type(file, None, &[], DIFlags::ZERO);
@@ -124,7 +143,7 @@ impl<'ctx> DebugInfo<'ctx> {
                 None,
             );
         };
-        let file = self.builder.create_file(&loc.file, ".");
+        let file = self.builder.create_file(&loc.file, &self.directory);
         let scope = if file != function_file {
             self.builder
                 .create_lexical_block(scope.as_debug_info_scope(), file, loc.line, loc.col)

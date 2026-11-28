@@ -184,6 +184,16 @@ jobs:
           VOW_DUMP_LLVM_IR=indexed-sum.ll target/debug/vow build --release bench/micro/indexed_sum.vow -o indexed-sum
           grep -Eq 'call i64 @llvm.vector.reduce.add.v[0-9]+i64' indexed-sum.ll
           grep -Eq 'call i64 @llvm.vector.reduce.or.v[0-9]+i64' indexed-sum.ll
+      - name: Verify Windows release symbols and source lines
+        if: runner.os == 'Windows'
+        run: |
+          target/debug/vow.exe build --release bench/programs/fib/main.vow -o debug-fib.exe
+          tools="$(cygpath -u "$LLVM_SYS_231_PREFIX")/bin"
+          "$tools/llvm-readobj.exe" --coff-debug-directory debug-fib.exe > debug-directory.txt
+          grep -F 'debug-fib.exe.pdb' debug-directory.txt
+          "$tools/llvm-pdbutil.exe" dump -symbols -l debug-fib.exe.pdb > debug-symbols.txt
+          grep -F 'S_GPROC32' debug-symbols.txt | grep -F '`fib`'
+          grep -E 'bench[/\\]programs[/\\]fib[/\\]main\.vow' debug-symbols.txt
       - name: Verify a Linux release breakpoint on Vow source
         if: runner.os == 'Linux'
         run: |
