@@ -88,7 +88,7 @@ impl Infer<'_> {
             self.discard_tail = false;
         }
         let t = self.expr_inner(n, want);
-        let sp = n.trimmed_span();
+        let sp = n.span();
         if self.diverged || self.is_never(&t) {
             self.diverging_values.insert((sp.start, sp.end));
         }

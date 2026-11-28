@@ -901,9 +901,7 @@ impl Infer<'_> {
             depth: self.depth(),
             is_loop,
             broke: false,
-            discard_break_value: self
-                .discard_leaves
-                .remove(&(n.trimmed_span().start, n.trimmed_span().end)),
+            discard_break_value: self.discard_leaves.remove(&(n.span().start, n.span().end)),
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -1181,7 +1179,7 @@ impl Infer<'_> {
 
     fn mark_discard_leaves(&mut self, e: &SyntaxNode) {
         for leaf in value_leaves(e) {
-            let sp = leaf.trimmed_span();
+            let sp = leaf.span();
             self.discard_leaves.insert((sp.start, sp.end));
         }
     }

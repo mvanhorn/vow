@@ -610,7 +610,7 @@ impl Infer<'_> {
                     if ret.is_unit()
                         || matches!(&ret, Ty::Named(id, _) if [self.b.int, self.b.float, self.b.bool_, self.b.str_].contains(&Some(*id)))
                     {
-                        let sp = a.trimmed_span();
+                        let sp = a.span();
                         self.nonescaping_args.insert((sp.start, sp.end));
                     }
                 }
@@ -1406,7 +1406,7 @@ impl Infer<'_> {
     }
 
     fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
-        let span = e.trimmed_span();
+        let span = e.span();
         if e.kind() == ARG && self.nonescaping_args.contains(&(span.start, span.end)) {
             return None;
         }
@@ -1522,32 +1522,33 @@ impl Infer<'_> {
 
     fn escaping_capture(&self, e: &SyntaxNode, reason: &str) -> Option<String> {
         for leaf in crate::stmt::value_leaves(e) {
-            let sp = leaf.trimmed_span();
+            let sp = leaf.span();
             let key = (sp.start, sp.end);
             if self.diverging_values.contains(&key)
                 || (leaf.kind() == ARG && self.nonescaping_args.contains(&key))
             {
                 continue;
             }
-            let nested = match leaf.kind() {
+            let found = match leaf.kind() {
                 TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
                     .children()
                     .find_map(|c| self.escaping_capture(&c, reason)),
                 CALL_EXPR | METHOD_CALL_EXPR => leaf
                     .children_of(ARG_LIST)
                     .find_map(|c| self.escaping_capture(&c, reason)),
-                CLOSURE_EXPR | PATH_EXPR if reason == STAR_PARAM => {
-                    self.value_star.get(&key).cloned()
-                }
-                _ => None,
+                _ => self
+                    .value_star
+                    .get(&key)
+                    .filter(|_| reason == STAR_PARAM)
+                    .cloned()
+                    .or_else(|| {
+                        self.value_unsendable(&leaf)
+                            .filter(|(_, why)| why.ends_with(reason))
+                            .map(|(name, _)| name)
+                    }),
             };
-            if nested.is_some() {
-                return nested;
-            }
-            if let Some((name, why)) = self.value_unsendable(&leaf) {
-                if why.ends_with(reason) {
-                    return Some(name);
-                }
+            if found.is_some() {
+                return found;
             }
         }
         None
@@ -2777,7 +2778,7 @@ impl Infer<'_> {
                 local.captured_star.clone()
             }
         }) {
-            let sp = n.trimmed_span();
+            let sp = n.span();
             self.value_star.insert((sp.start, sp.end), name);
         }
         let f = FnTy {
