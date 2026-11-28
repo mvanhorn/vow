@@ -172,6 +172,9 @@ jobs:
         with:
           go-version: '1.26.5'
           cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Measure release compute benchmarks
         run: |
           compiler=target/debug/vow
@@ -183,3 +186,15 @@ jobs:
         with:
           name: compute-runtime-${{ matrix.os }}
           path: compute-runtime.json
+      - name: Measure release startup
+        if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
+        run: |
+          compiler=target/debug/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then compiler=target/debug/vow.exe; fi
+          python bench/startup.py "$compiler" --output startup.json
+      - name: Upload startup measurements
+        if: always() && hashFiles('startup.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-${{ matrix.os }}
+          path: startup.json
