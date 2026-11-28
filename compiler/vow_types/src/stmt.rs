@@ -379,7 +379,8 @@ impl Infer<'_> {
                     return true;
                 };
                 let l = self.local(at).clone();
-                if l.depth < self.depth() && !l.inout {
+                // A captured `inout` parameter is a copy too (3.6).
+                if l.depth < self.depth() {
                     let d = Diagnostic::error("E0604", self.loc(e.trimmed_span()), format!("a closure cannot assign `{name}`, which it captures"))
                         .label("captured variable")
                         .secondary(self.loc(l.span), "declared outside the closure")
@@ -487,12 +488,24 @@ impl Infer<'_> {
     /// A method with `inout self` called on a value that cannot change.
     pub fn mutating_receiver(&mut self, recv: &SyntaxNode, _t: &Ty, method: &str) {
         let root_name = place_root(recv);
-        let Some(name) = root_name else { return };
+        let Some(name) = root_name else {
+            // `[1].push(2)`: a value that is not a place has nowhere to
+            // keep the change (3.4).
+            let d = Diagnostic::error(
+                "E0607",
+                self.loc(recv.trimmed_span()),
+                format!("`{method}` changes its receiver, but this receiver is not a variable"),
+            )
+            .label(format!("`{method}` takes `inout self`"))
+            .note("a method that changes its receiver must be called on a place rooted in a `var` (3.4); bind the value with `var` first");
+            self.err(d);
+            return;
+        };
         let Some(at) = self.find_local(&name) else {
             return;
         };
         let l = self.local(at).clone();
-        if l.depth < self.depth() && !l.inout {
+        if l.depth < self.depth() {
             let d = Diagnostic::error(
                 "E0604",
                 self.loc(recv.trimmed_span()),

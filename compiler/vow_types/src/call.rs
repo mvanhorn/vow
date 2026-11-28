@@ -543,6 +543,26 @@ impl Infer<'_> {
         let mut inout_places: ByRoot = HashMap::new();
         let mut reads: ByRoot = HashMap::new();
         let mut found: Vec<(Place, Span)> = Vec::new();
+        // The receiver is an argument too: an `inout self` receiver is an
+        // `inout` place, and any other receiver reads its places (3.5).
+        if let Some((rn, _)) = &recv {
+            let ri = usize::MAX;
+            if c.self_inout == Some(true) {
+                if let Some(p) = place_of(rn).map(|p| self.key_place(p)) {
+                    inout_places
+                        .entry(p.key.clone())
+                        .or_default()
+                        .push((ri, p, rn.trimmed_span()));
+                }
+                index_reads(rn, &mut |p, sp| found.push((p, sp)));
+            } else {
+                place_reads(rn, &mut |p, sp| found.push((p, sp)));
+            }
+            for (p, sp) in std::mem::take(&mut found) {
+                let p = self.key_place(p);
+                reads.entry(p.key.clone()).or_default().push((ri, p, sp));
+            }
+        }
         for (i, a) in arg_nodes.iter().enumerate() {
             let e = exprs(a).next();
             let Some(e) = e else { continue };
@@ -1583,7 +1603,10 @@ impl Infer<'_> {
                     }
                     // `Type.method(value, ...)`: the receiver is the first
                     // argument.
-                    c.params.insert(0, ("self".into(), r.clone(), false));
+                    // An `inout self` receiver is an `inout` argument here
+                    // (3.4).
+                    let inout = fn_sig(self.db, m.item).sig.self_param == Some(true);
+                    c.params.insert(0, ("self".into(), r.clone(), inout));
                     c.inst.self_arg = true;
                 }
                 c.name = format!("{}.{name}", self.show(&r));
