@@ -121,7 +121,7 @@ pub(crate) fn checked<'ctx>(
         let zero = builder
             .build_int_compare(IntPredicate::EQ, rhs, ty.const_zero(), "zero_divisor")
             .map_err(|e| e.to_string())?;
-        trap_if(ctx, module, builder, zero, 2)?;
+        trap_if(ctx, module, builder, zero, 2, None)?;
         if signed {
             let min = ty.const_int(1u64 << (width - 1), false);
             let at_min = builder
@@ -133,7 +133,7 @@ pub(crate) fn checked<'ctx>(
             let overflow = builder
                 .build_and(at_min, minus_one, "overflow")
                 .map_err(|e| e.to_string())?;
-            trap_if(ctx, module, builder, overflow, 1)?;
+            trap_if(ctx, module, builder, overflow, 1, None)?;
         }
         return match (op, signed) {
             (BinOp::Div, true) => builder.build_int_signed_div(lhs, rhs, "quotient"),
@@ -152,7 +152,7 @@ pub(crate) fn checked<'ctx>(
                 "invalid_shift",
             )
             .map_err(|e| e.to_string())?;
-        trap_if(ctx, module, builder, invalid, 6)?;
+        trap_if(ctx, module, builder, invalid, 6, None)?;
         return if op == BinOp::Shl {
             builder.build_left_shift(lhs, rhs, "shift_left")
         } else {
@@ -187,16 +187,17 @@ pub(crate) fn checked<'ctx>(
         .build_extract_value(pair, 1, "overflow")
         .map_err(|e| e.to_string())?
         .into_int_value();
-    trap_if(ctx, module, builder, overflow, 1)?;
+    trap_if(ctx, module, builder, overflow, 1, None)?;
     Ok(value)
 }
 
-fn trap_if<'ctx>(
+pub(crate) fn trap_if<'ctx>(
     ctx: &'ctx Context,
     module: &Module<'ctx>,
     builder: &Builder<'ctx>,
     condition: IntValue<'ctx>,
     kind: u64,
+    message: Option<&str>,
 ) -> Result<(), String> {
     let f = builder
         .get_insert_block()
@@ -224,6 +225,17 @@ fn trap_if<'ctx>(
     });
     let zero = word.const_zero().into();
     let null = ptr.const_null().into();
+    let (text, length) = if let Some(message) = message {
+        let text = builder
+            .build_global_string_ptr(message, "trap_message")
+            .map_err(|e| e.to_string())?;
+        (
+            text.as_pointer_value().into(),
+            word.const_int(message.len() as u64, false).into(),
+        )
+    } else {
+        (null, zero)
+    };
     builder
         .build_call(
             trap,
@@ -232,8 +244,8 @@ fn trap_if<'ctx>(
                 zero,
                 zero,
                 zero,
-                null,
-                zero,
+                text,
+                length,
                 null,
             ],
             "",

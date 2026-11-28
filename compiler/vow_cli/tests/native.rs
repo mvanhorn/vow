@@ -397,3 +397,49 @@ fn main() uses io {
         assert_eq!(result.stdout, b"hello, Vow\nnew\n", "{backend}");
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_wrapping_conversions_use_source_signedness() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"
+fn main() uses io {
+    let neg: Int8 = -1
+    let high: UInt8 = 255
+    if neg.wrap_to_int32() == -1 && high.wrap_to_int32() == 255 && high.wrap_to_int8() == -1 && 300.wrap_to_uint8() == 44 {
+        print("ok")
+    }
+}
+"#,
+    );
+    let result = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(result.stdout, b"ok\n");
+}
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_checked_integer_conversions_report_target_type() {
+    if !native() {
+        return;
+    }
+    for (value, target, name) in [("-1", "uint8", "UInt8"), ("128", "int8", "Int8")] {
+        let src = file(&format!(
+            "fn main() {{ let n: Int = {value}; let _ = n.to_{target}() }}"
+        ));
+        let result = vow(&["run", "--backend", "llvm", src.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(101), "{stderr}");
+        assert!(
+            stderr.contains(&format!("value out of range for {name}")),
+            "{stderr}"
+        );
+    }
+}
