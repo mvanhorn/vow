@@ -1,0 +1,8 @@
+// The decision layer has no effects. The adapter owns the transaction.
+pub fn submit(payload: Str) -> Str {
+    "insert\t" + payload
+}
+
+pub fn get(snapshot: Str) -> Str {
+    "reply\t" + snapshot
+}
