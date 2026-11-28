@@ -24,9 +24,8 @@
 //! atomic load. Local updates are relaxed atomic stores, which compile to the
 //! same plain stores the spec describes and keep Rust's memory model happy.
 //!
-//! The header does not store the payload size. The allocator keeps it in a
-//! 16-byte prefix in front of the header, so payloads may exceed 4 GiB and
-//! the payload stays 16-byte aligned.
+//! The system allocator tracks allocation sizes. Its block starts at the
+//! cell header, and the payload begins 16 bytes later.
 //!
 //! Releasing a cell and marking a graph shared both walk the children with an
 //! explicit work list, so a long chain of cells cannot overflow the stack.
@@ -34,7 +33,6 @@
 //! the transfer's job (channel send, spawn, join), not this module's.
 
 use crate::alloc::vow_panic;
-use std::alloc::{self, Layout};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::atomic::{fence, AtomicI32, AtomicU64, Ordering};
@@ -61,26 +59,17 @@ pub struct VowCell {
 }
 
 pub const VOW_CELL_HEADER: usize = 16;
-const ALIGN: usize = 16;
-/// Bytes in front of the header where the allocator records the payload size.
-const PREFIX: usize = 16;
+// malloc on each supported 64-bit target aligns blocks of at least 16 bytes
+// to 16 bytes. Use its matching unsized free for these cells.
+extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+    fn free(block: *mut c_void);
+}
 
 const _: () = assert!(std::mem::size_of::<VowCell>() == VOW_CELL_HEADER);
-const _: () = assert!(std::mem::align_of::<VowCell>() == ALIGN);
+const _: () = assert!(std::mem::align_of::<VowCell>() == 16);
 
 static LIVE: AtomicU64 = AtomicU64::new(0);
-
-fn cell_layout(size: u64) -> Layout {
-    match usize::try_from(size)
-        .ok()
-        .and_then(|n| n.checked_add(PREFIX + VOW_CELL_HEADER))
-        .and_then(|n| Layout::from_size_align(n, ALIGN).ok())
-        .filter(|l| l.size() <= isize::MAX as usize)
-    {
-        Some(l) => l,
-        None => vow_panic("out of memory"),
-    }
-}
 
 /// Payload pointer of a cell.
 #[inline]
@@ -94,16 +83,18 @@ pub fn payload(c: *mut VowCell) -> *mut c_void {
 /// `out of memory`.
 #[no_mangle]
 pub extern "C" fn vow_rt_alloc(ty: *const VowCellType, size: u64) -> *mut VowCell {
-    let l = cell_layout(size);
-    // SAFETY: the layout is nonzero (it includes the prefix and header).
-    let block = unsafe { alloc::alloc(l) };
-    if block.is_null() {
+    let bytes = usize::try_from(size)
+        .ok()
+        .and_then(|n| n.checked_add(VOW_CELL_HEADER))
+        .filter(|&n| n <= isize::MAX as usize)
+        .unwrap_or_else(|| vow_panic("out of memory"));
+    // SAFETY: bytes includes the complete header, even for an empty payload.
+    let c = unsafe { malloc(bytes) }.cast::<VowCell>();
+    if c.is_null() {
         vow_panic("out of memory");
     }
-    // SAFETY: the block is 16-aligned and large enough for prefix and header.
+    // SAFETY: malloc returned suitably aligned storage for the header and payload.
     unsafe {
-        block.cast::<u64>().write(size);
-        let c = block.add(PREFIX).cast::<VowCell>();
         c.write(VowCell {
             rc: AtomicI32::new(1),
             reserved: 0,
@@ -252,9 +243,8 @@ unsafe fn destroy(c: *mut VowCell) {
 }
 
 unsafe fn free_cell(c: *mut VowCell) {
-    let block = c.cast::<u8>().sub(PREFIX);
-    let l = cell_layout(block.cast::<u64>().read());
-    alloc::dealloc(block, l);
+    // The header is the original allocation pointer. Immortal cells never reach zero.
+    free(c.cast());
     LIVE.fetch_sub(1, Ordering::Relaxed);
 }
 

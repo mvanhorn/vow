@@ -280,12 +280,19 @@ fn free_releases_memory_only() {
 #[test]
 fn payload_size_is_tracked_by_the_allocator() {
     let _g = serial();
-    for size in [0u64, 1, 15, 16, 17, 4096, 1 << 20] {
+    let base = unsafe { vow_rt_live_cells() };
+    let mut cells = Vec::new();
+    for size in (0..=256).chain([4095, 4096, 4097, 1 << 20]) {
         let c = unsafe { vow_rt_alloc(&LEAF, size) };
+        assert_eq!(c as usize % 16, 0, "cell alignment for {size} bytes");
         assert_eq!(payload::<u8>(c) as usize % 16, 0);
         unsafe { std::ptr::write_bytes(payload::<u8>(c), 0xAB, size as usize) };
+        cells.push(c);
+    }
+    for c in cells {
         unsafe { vow_rt_drop(c) };
     }
+    assert_eq!(unsafe { vow_rt_live_cells() }, base);
 }
 
 fn overflow_child(mode: &str) {
