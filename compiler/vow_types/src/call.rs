@@ -859,6 +859,18 @@ impl Infer<'_> {
                         leaks = true;
                     }
                 });
+                // A closure the body returns that captures the scope.
+                if !leaks {
+                    let body = arg_nodes.first().and_then(|a| exprs(a).next());
+                    if let Some(b) = body.filter(|b| b.kind() == CLOSURE_EXPR) {
+                        let tail = b
+                            .children()
+                            .filter(|c| crate::infer::is_expr(c.kind()))
+                            .last()
+                            .and_then(|t| if t.kind() == BLOCK { crate::stmt::block_tail(&t) } else { Some(t) });
+                        leaks = tail.is_some_and(|t| self.captures_scope(&t));
+                    }
+                }
                 if leaks {
                     let d = Diagnostic::error("E0903", self.loc(span), "the task scope escapes `task.scope`")
                         .label("returns the scope")
@@ -870,9 +882,6 @@ impl Infer<'_> {
         ret
     }
 
-    /// The effects of the `uses *` methods of `iface` (and its supers) as
-    /// the concrete type `t` implements them (8.5, 8.6). A generic function
-    /// or default method forwards these: calling it with `t` performs them.
     /// For `Iterable`, the effects of the iterator it returns are included.
     /// The effects of the operations a generic function may perform through
     /// a bound `t: iface`, once `t` is known (8.5): the implementation's
@@ -1242,6 +1251,23 @@ impl Infer<'_> {
             self.err(d);
             return;
         }
+        // Inside a loop, remember the function-typed locals sent here; an
+        // assignment later in the body is checked when the loop ends.
+        if !self.loops.is_empty() {
+            let mut names: Vec<SyntaxNode> = vec![e.clone()];
+            names.extend(e.descendants().filter(|d| d.kind() == PATH_EXPR));
+            for p in names.into_iter().filter(|d| d.kind() == PATH_EXPR) {
+                let name = p.text().trim().to_string();
+                if let Some(at) = self.find_local(&name) {
+                    if matches!(self.resolve(&self.local(at).ty), Ty::Fn(_)) {
+                        let sp = e.trimmed_span();
+                        if let Some(lp) = self.loops.last_mut() {
+                            lp.spawned.push((at, name.clone(), sp));
+                        }
+                    }
+                }
+            }
+        }
         // The result crosses back through `join` (13.3).
         if let Ty::Named(_, targs) = self.resolve(task) {
             if let Some(rt) = targs.first() {
@@ -1336,6 +1362,17 @@ impl Infer<'_> {
                 }),
             _ => unknown(),
         }
+    }
+
+    /// Whether the value of `e` is a closure that captures a task scope,
+    /// directly or through another closure (13.2).
+    pub fn captures_scope(&self, e: &SyntaxNode) -> bool {
+        let Some(sc) = self.b.scope else {
+            return false;
+        };
+        let scope = format!("a `{}`", self.show(&Ty::named(sc, vec![])));
+        self.value_unsendable(e)
+            .is_some_and(|(_, why)| why == scope || why.ends_with(&format!(", {scope}")))
     }
 
     /// Whether a value of type `t` cannot cross tasks (3.8).

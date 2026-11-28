@@ -829,6 +829,7 @@ impl Infer<'_> {
             depth: self.depth(),
             is_loop,
             broke: false,
+            spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
         let before = self.assigned_in_branch.len();
@@ -843,6 +844,27 @@ impl Infer<'_> {
         }
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
+        // A spawn earlier in the body than an assignment that makes the
+        // value unsendable sends it on the next iteration (13.8).
+        for (at, name, span) in &lp.spawned {
+            if at.0 >= self.scopes.len() || self.scopes[at.0].get(at.1).is_none_or(|l| &l.name != name) {
+                continue;
+            }
+            if let Some((inner, why)) = self.local(*at).unsendable.clone() {
+                let what = if &inner == name {
+                    why
+                } else {
+                    format!("a closure that captures `{inner}`, {why}")
+                };
+                let d = vow_diag::Diagnostic::error("E0901", self.loc(*span), format!("the spawned function uses `{name}`, which a later assignment in the loop makes {what}, so the next iteration cannot send it to another task"))
+                    .label(format!("sends `{name}`"))
+                    .note("a loop runs its body again after the assignment, so the spawn sees the value assigned later in the body (13.8)");
+                self.err(d);
+            } else if let Some(outer) = self.loops.last_mut() {
+                // An enclosing loop may assign it later still.
+                outer.spawned.push((*at, name.clone(), *span));
+            }
+        }
         if is_loop {
             if !lp.broke {
                 self.diverged = true;

@@ -61,6 +61,10 @@ pub struct LoopCx {
     /// `loop` (whose value comes from `break`) rather than `for`/`while`.
     pub is_loop: bool,
     pub broke: bool,
+    /// Function-typed locals that a spawn in the body sent while they were
+    /// sendable: the local, its name, and the spawn's argument. A later
+    /// assignment in the body reaches the spawn on the next iteration.
+    pub spawned: Vec<((usize, usize), String, vow_diag::Span)>,
 }
 
 #[derive(Clone, Debug)]
