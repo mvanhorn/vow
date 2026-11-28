@@ -97,6 +97,26 @@ fn linker(target: &str) -> (String, Vec<String>) {
     ("cc".into(), Vec::new())
 }
 
+/// Linker flags that keep executables small: drop the runtime code a
+/// program never reaches (TLS, networking and the rest), and in release
+/// builds strip symbols. Panic traces come from the compiler's own tables,
+/// so stripping loses nothing they need.
+fn size_flags(target: &str, release: bool) -> Vec<&'static str> {
+    let mut f = Vec::new();
+    if target.contains("apple") {
+        f.push("-Wl,-dead_strip");
+        if release {
+            f.extend(["-Wl,-x", "-Wl,-S"]);
+        }
+    } else {
+        f.push("-Wl,--gc-sections");
+        if release {
+            f.push("-s");
+        }
+    }
+    f
+}
+
 /// Compiles and links `p` into the executable `out`.
 pub fn build(
     p: &vow_ir::ir::Program,
@@ -125,6 +145,7 @@ pub fn build(
         .arg(pkg.join("libvow_platform.a"))
         .arg(format!("-L{}", pkg.display()))
         .args(flags.split_whitespace())
+        .args(size_flags(target, release))
         .arg("-o")
         .arg(out);
     let r = cmd
