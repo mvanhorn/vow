@@ -1,0 +1,23 @@
+// spec: 4.13, 10.3
+fn first_even(xs: [Int]) -> Int? {
+    let x = xs.first()?
+    if x % 2 == 0 {
+        Some(x)
+    } else {
+        None
+    }
+}
+
+fn parse_both(a: Str, b: Str) -> Result[Int, Str] {
+    let x = a.parse_int().ok_or("bad a")?
+    let y = b.parse_int().ok_or("bad b")?
+    Ok(x + y)
+}
+
+fn main() uses io {
+    print(first_even([4, 1]))
+    print(first_even([3]))
+    print(first_even([]))
+    print(parse_both("2", "3"))
+    print(parse_both("2", "x"))
+}

@@ -1,0 +1,7 @@
+// spec: 4.13
+fn twice(x: Int) -> Int? {
+    let y = x? // error: E0309 @14-15
+    Some(y * 2)
+}
+
+fn main() {}

@@ -1,0 +1,5 @@
+// spec: 12.10
+// command: api --diff old new --json
+// stdout: "breaking"
+// stdout: answer
+fn main() {}

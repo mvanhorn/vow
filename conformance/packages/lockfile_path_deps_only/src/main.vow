@@ -1,0 +1,8 @@
+// spec: 12.5
+// command: build --locked
+// unchanged: vow.lock
+import kit
+
+fn main() uses io {
+    print(kit.answer())
+}

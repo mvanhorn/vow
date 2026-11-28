@@ -1,0 +1,26 @@
+// spec: 9.5
+// exit: 101
+// stderr: panic: requires failed: n >= 0
+interface Store {
+    fn take(self, n: Int) -> Int
+        requires n >= 0
+        ensures result <= n
+}
+
+struct Box {}
+
+impl Store for Box {
+    fn take(self, n: Int) -> Int {
+        n
+    }
+}
+
+fn use_bound[S: Store](s: S, n: Int) -> Int {
+    s.take(n)
+}
+
+fn main() uses io {
+    print(Box {}.take(3))
+    print(use_bound(Box {}, 2))
+    print(use_bound(Box {}, -1))
+}

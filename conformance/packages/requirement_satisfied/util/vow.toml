@@ -1,0 +1,4 @@
+[package]
+name = "conformance/util"
+version = "0.2.3"
+vow = "1.0"

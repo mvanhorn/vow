@@ -1,0 +1,5 @@
+// spec: 12.11
+// previous-release: v1.0.0 previous
+// command: release 2.0.0
+// contains: vow.toml version = "2.0.0"
+fn main() {}

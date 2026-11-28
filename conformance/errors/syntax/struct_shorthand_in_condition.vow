@@ -1,0 +1,14 @@
+// spec: 4.2.1
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn main() {
+    let x = 1
+    let y = 2
+    let p = Point { x: 1, y: 2 }
+    if p == Point { x, y } { // error: E0110 @22-23
+        let _ = p
+    }
+}

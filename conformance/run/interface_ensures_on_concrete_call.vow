@@ -1,0 +1,21 @@
+// spec: 9.5
+// exit: 101
+// stderr: panic: ensures failed: result >= 0
+interface Sized {
+    fn size(self) -> Int
+        ensures result >= 0
+}
+
+struct Neg {}
+
+impl Sized for Neg {
+    fn size(self) -> Int
+        ensures result < 10
+    {
+        -1
+    }
+}
+
+fn main() uses io {
+    print(Neg {}.size())
+}

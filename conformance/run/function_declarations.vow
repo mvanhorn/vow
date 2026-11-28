@@ -1,0 +1,35 @@
+// spec: 6.2
+// exit: 101
+// stderr: panic: requires failed: lo <= hi
+fn clamp(x: Int, lo: Int, hi: Int) -> Int
+    requires lo <= hi
+{
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+fn is_even(n: Int) -> Bool {
+    if n == 0 { true } else { is_odd(n - 1) }
+}
+
+fn is_odd(n: Int) -> Bool {
+    if n == 0 { false } else { is_even(n - 1) }
+}
+
+fn fact(n: Int) -> Int {
+    if n <= 1 { 1 } else { n * fact(n - 1) }
+}
+
+fn log_twice(msg: Str) uses io {
+    print(msg)
+    print(msg)
+}
+
+fn main() uses io {
+    print(clamp(15, 0, 10))
+    print(clamp(-3, 0, 10))
+    print(is_even(10))
+    print(is_odd(7))
+    print(fact(10))
+    log_twice("hi")
+    print(clamp(1, 5, 0))
+}

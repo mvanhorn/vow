@@ -1,0 +1,16 @@
+// spec: 6.2, 2.6
+// mode: check
+fn log(msg: Str) uses io {
+    print(msg)
+}
+
+fn pick(ok: Bool) -> Int {
+    let x: Int = if ok { 1 } else { panic("no") }
+    x
+}
+
+fn main() uses io {
+    let u: () = log("x")
+    print(u)
+    print(pick(true))
+}

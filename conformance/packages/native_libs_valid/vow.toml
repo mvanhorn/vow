@@ -1,0 +1,7 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[native]
+libs = ["m"]

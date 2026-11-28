@@ -1,0 +1,7 @@
+[package]
+name = "conformance/kit"
+version = "1.0.0"
+vow = "1.0"
+
+[dependencies]
+"conformance/app" = { path = ".." } # error: E0805 @1-18

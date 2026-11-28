@@ -62,6 +62,7 @@ fn rel(p: &Path) -> String {
 const CHECKER_RANGE_TESTS: &[&str] = &[
     "errors/lexical/integer_out_of_range.vow",
     "errors/patterns/pattern_literal_out_of_range.vow",
+    "errors/types/int_widths_convert_explicitly.vow",
 ];
 
 #[test]

@@ -1,0 +1,10 @@
+// spec: 3.7, 2.17
+// mode: check
+import fs
+
+fn describe(a: fs.File) -> Str {
+    let b = a
+    "{a} and {b}"
+}
+
+fn main() {}

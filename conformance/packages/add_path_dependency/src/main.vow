@@ -1,0 +1,4 @@
+// spec: 12.9
+// command: add --path kit
+// contains: vow.toml "conformance/kit"
+fn main() {}

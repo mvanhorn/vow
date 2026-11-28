@@ -1,0 +1,3 @@
+pub fn answer(scale: Int) -> Int {
+    42 * scale
+}

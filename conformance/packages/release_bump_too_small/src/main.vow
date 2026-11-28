@@ -1,0 +1,7 @@
+// spec: 12.11
+// previous-release: v1.0.0 previous
+// command: release 1.1.0
+// exit: 1
+// stderr: E0814
+// unchanged: vow.toml
+fn main() {}

@@ -1,0 +1,12 @@
+// spec: 9.6, 14.1
+// mode: test
+// exit: 1
+fn div(n: Int, d: Int) -> Int
+    requires d != 0
+{
+    n / d
+}
+
+test "a contract violation fails the test" {
+    assert_eq(div(1, 0), 0)
+}

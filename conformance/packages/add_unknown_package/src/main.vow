@@ -1,0 +1,6 @@
+// spec: 12.9
+// command: add conformance/no-such-package-zq7 --json
+// exit: 1
+// stdout: "E0810"
+// unchanged: vow.toml
+fn main() {}

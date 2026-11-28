@@ -1,0 +1,8 @@
+// spec: 3.7
+import fs
+
+fn same(a: fs.File, b: fs.File) -> Bool {
+    a == b // error: E0304 @5-11
+}
+
+fn main() {}

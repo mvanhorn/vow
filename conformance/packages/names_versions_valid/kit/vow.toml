@@ -1,0 +1,4 @@
+[package]
+name = "conformance/kit"
+version = "1.4.0-beta.2"
+vow = "1.0"
