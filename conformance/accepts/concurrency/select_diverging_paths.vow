@@ -11,9 +11,9 @@ fn choose() -> Int uses task {
 }
 
 fn header() -> Int uses task {
-    let (tx, _rx) = task.channel[Int](1)
+    let (_tx, _rx) = task.channel[Int](1)
     select {
-        send(tx, return 7) => {},
+        send(return 7, if true { 1 } else { 2 }) => {},
         default => {},
     }
 }

@@ -1,0 +1,7 @@
+// spec: 13.5, 2.6
+import task
+fn run[T](f: fn(T) -> Never, x: T) -> Never uses task { f(x) }
+fn main() uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    run(fn(x) { select { send(tx, 1) => x, default => x } }, 42) // error: E0301 @62-64
+}

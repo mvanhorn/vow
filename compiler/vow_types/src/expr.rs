@@ -82,6 +82,10 @@ impl Infer<'_> {
     pub fn expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
         let t = self.expr_inner(n, want);
         self.rec_expr(n, &t);
+        let sp = n.trimmed_span();
+        if self.discard_leaves.remove(&(sp.start, sp.end)) {
+            self.discarded(n, &t);
+        }
         if self.is_never(&t) {
             self.diverged = true;
         }

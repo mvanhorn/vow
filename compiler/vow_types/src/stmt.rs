@@ -1160,7 +1160,8 @@ impl Infer<'_> {
         }
         let mut result = want.filter(|t| !self.is_never(t)).cloned();
         let mut default_seen: Option<Span> = None;
-        let mut header_diverges = self.diverged;
+        let prior_diverged = self.diverged;
+        let mut header_diverges = false;
         let mut live_assignments: Option<Vec<String>> = None;
         let mut bodies = Vec::with_capacity(arms.len());
         for arm in arms {
@@ -1206,7 +1207,9 @@ impl Infer<'_> {
                     },
                     _ => None,
                 };
+                self.diverged = false;
                 let t = self.expr(a, elem.as_ref());
+                header_diverges |= self.diverged;
                 arg_tys.push(t);
             }
             let arity = match kw.as_str() {
@@ -1299,7 +1302,6 @@ impl Infer<'_> {
                 Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),
                 _ => Ty::Error,
             });
-            header_diverges |= self.diverged;
             bodies.push((arm, received));
         }
         if header_diverges {
@@ -1322,17 +1324,14 @@ impl Infer<'_> {
             let before = self.assigned_in_branch.len();
             self.branch_depth += 1;
             if let Some(b) = body {
+                if discard {
+                    for leaf in value_leaves(&b) {
+                        let sp = leaf.trimmed_span();
+                        self.discard_leaves.insert((sp.start, sp.end));
+                    }
+                }
                 let t = self.expr(&b, result.as_ref());
                 if !self.is_never(&t) {
-                    if discard {
-                        if b.kind() == BLOCK {
-                            if let Some(tail) = block_tail(&b) {
-                                self.discarded(&tail, &t);
-                            }
-                        } else {
-                            self.discarded(&b, &t);
-                        }
-                    }
                     if let Some(r) = &result {
                         self.coerce(&t, r, crate::call::tail_span(&b));
                     } else {
@@ -1351,8 +1350,9 @@ impl Infer<'_> {
             }
             self.pop_scope();
         }
-        self.diverged = header_diverges || live_assignments.is_none();
-        if self.diverged {
+        let diverges = header_diverges || live_assignments.is_none();
+        self.diverged = prior_diverged || diverges;
+        if diverges {
             self.never_ty()
         } else {
             for name in live_assignments.unwrap_or_default() {
@@ -1361,6 +1361,28 @@ impl Infer<'_> {
             result.unwrap_or_else(Ty::unit)
         }
     }
+}
+
+/// Expressions that supply the normal result of this branch. Header and
+/// condition expressions do not contribute to its result.
+pub(super) fn value_leaves(e: &SyntaxNode) -> Vec<SyntaxNode> {
+    let tails: Vec<_> = match e.kind() {
+        BLOCK => block_tail(e).into_iter().collect(),
+        PAREN_EXPR => exprs(e).take(1).collect(),
+        IF_EXPR => e.children().skip(1).collect(),
+        MATCH_EXPR => e
+            .child(MATCH_ARM_LIST)
+            .into_iter()
+            .flat_map(|list| list.children_of(MATCH_ARM).collect::<Vec<_>>())
+            .filter_map(|arm| exprs(&arm).last())
+            .collect(),
+        SELECT_EXPR => e
+            .children_of(SELECT_ARM)
+            .filter_map(|arm| exprs(&arm).last())
+            .collect(),
+        _ => return vec![e.clone()],
+    };
+    tails.iter().flat_map(value_leaves).collect()
 }
 
 /// The variable at the root of a place: `xs` in `xs[0].name`.

@@ -1357,18 +1357,13 @@ impl Infer<'_> {
     pub fn star_escape(&mut self, e: &SyntaxNode) {
         // A closure over a `uses *` parameter that is also `Send` is not
         // unsendable, but it still cannot be returned (8.4).
-        let mut tail = Some(e.clone());
-        while let Some(t) = tail.clone() {
-            match t.kind() {
-                PAREN_EXPR => tail = exprs(&t).next(),
-                BLOCK => tail = crate::stmt::block_tail(&t),
-                _ => break,
-            }
-        }
-        let star = tail.filter(|t| t.kind() == CLOSURE_EXPR).and_then(|t| {
-            let sp = t.trimmed_span();
-            self.closure_star.get(&(sp.start, sp.end)).cloned()
-        });
+        let star = crate::stmt::value_leaves(e)
+            .into_iter()
+            .filter(|t| t.kind() == CLOSURE_EXPR)
+            .find_map(|t| {
+                let sp = t.trimmed_span();
+                self.closure_star.get(&(sp.start, sp.end)).cloned()
+            });
         let bad = self
             .value_unsendable(e)
             .filter(|(_, why)| why.ends_with(STAR_PARAM))
@@ -1480,6 +1475,11 @@ impl Infer<'_> {
                         .last()
                         .and_then(|x| self.value_unsendable_in(&x, strict))
                 }),
+            SELECT_EXPR => e.children_of(SELECT_ARM).find_map(|arm| {
+                exprs(&arm)
+                    .last()
+                    .and_then(|body| self.value_unsendable_in(&body, strict))
+            }),
             // An aggregate carries whatever its elements capture: a tuple,
             // list or struct literal, or a call's arguments such as `Some(f)`.
             TUPLE_EXPR | LIST_EXPR | STRUCT_LIT | STRUCT_LIT_FIELD | ARG_LIST => e

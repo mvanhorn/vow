@@ -166,6 +166,7 @@ pub struct Infer<'a> {
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
+    pub discard_leaves: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
     pub rec: Option<Box<crate::record::Record>>,
 }
@@ -232,6 +233,7 @@ impl<'a> Infer<'a> {
             closure_star: HashMap::new(),
             use_decl: HashMap::new(),
             discard_tail: false,
+            discard_leaves: Default::default(),
             rec: None,
         }
     }
@@ -413,7 +415,6 @@ impl<'a> Infer<'a> {
             }
             (Ty::Named(id, _), VarKind::Int) if !self.is_int_head(*id) => return false,
             (Ty::Named(id, _), VarKind::Float) if !self.b.is_float(*id) => return false,
-            (Ty::Named(id, _), _) if Some(*id) == self.b.never => return true,
             (Ty::Error, _) => {}
             (_, VarKind::Int | VarKind::Float) if !matches!(t, Ty::Named(..)) => return false,
             _ => {}
@@ -442,10 +443,9 @@ impl<'a> Infer<'a> {
                     let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
                     pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
                 } else {
-                    Some(*x) == self.b.never || Some(*y) == self.b.never
+                    false
                 }
             }
-            (Ty::Named(x, _), _) | (_, Ty::Named(x, _)) if Some(*x) == self.b.never => true,
             (Ty::Tuple(xs), Ty::Tuple(ys)) => {
                 if xs.len() != ys.len() {
                     return false;
