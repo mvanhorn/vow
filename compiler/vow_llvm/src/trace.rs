@@ -220,13 +220,19 @@ pub fn compile(program: &Program, code: &[u8], triple: &str) -> Result<Vec<u8>, 
             num(0),
         ]));
     }
+    let mut names = HashMap::new();
+    let mut name_ptr = |name| {
+        *names
+            .entry(name)
+            .or_insert_with(|| string(&ctx, &module, name))
+    };
     let mut ls = Vec::new();
     for l in live.iter().filter_map(|id| program.locs.get(*id as usize)) {
         ls.push(loc_ty.const_named_struct(&[
-            string(&ctx, &module, &l.func).into(),
+            name_ptr(l.func.as_str()).into(),
             num(l.func.len() as u32),
             num(l.line),
-            string(&ctx, &module, &l.file).into(),
+            name_ptr(l.file.as_str()).into(),
             num(l.file.len() as u32),
             num(l.col),
         ]));
