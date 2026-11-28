@@ -99,19 +99,42 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             let mut ty = f.local_ty(place.local);
             let mut addr = slots[place.local.0 as usize].map(|(_, ptr)| ptr);
             for proj in &place.proj {
-                let (Type::Struct { fields, .. }, Proj::Field(index)) = (p.types.get(ty), proj)
-                else {
-                    return Err(unsupported(f, proj));
-                };
-                if let Some(ptr) = addr {
-                    let record = storage(ctx, &p.types, ty)?.into_struct_type();
-                    addr = Some(
-                        builder
-                            .build_struct_gep(record, ptr, *index, "field")
-                            .map_err(|e| e.to_string())?,
-                    );
+                match (p.types.get(ty), proj) {
+                    (Type::Struct { fields, .. }, Proj::Field(index)) => {
+                        if let Some(ptr) = addr {
+                            addr = Some(
+                                builder
+                                    .build_struct_gep(
+                                        storage(ctx, &p.types, ty)?.into_struct_type(),
+                                        ptr,
+                                        *index,
+                                        "field",
+                                    )
+                                    .map_err(|e| e.to_string())?,
+                            );
+                        }
+                        ty = fields.get(*index as usize).ok_or("invalid field index")?.1;
+                    }
+                    (Type::Enum { variants, .. }, Proj::VariantField(variant, field)) => {
+                        let vi = *variant as usize;
+                        let fi = *field as usize;
+                        let elem = *variants
+                            .get(vi)
+                            .and_then(|v| v.1.get(fi))
+                            .ok_or("invalid enum field")?;
+                        if let Some(ptr) = addr {
+                            let layout = vow_ir::layout::Layouts::default().get(&p.types, ty);
+                            addr = Some(crate::abi::offset(
+                                ctx,
+                                &builder,
+                                ptr,
+                                layout.variants[vi][fi],
+                            )?);
+                        }
+                        ty = elem;
+                    }
+                    _ => return Err(unsupported(f, proj)),
                 }
-                ty = fields.get(*index as usize).ok_or("invalid field index")?.1;
             }
             if matches!(passing(ctx, &p.types, ty)?, Passing::Omitted) {
                 addr = None;
@@ -402,6 +425,56 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                         .map_err(|e| e.to_string())
                                 })
                                 .transpose()?
+                            }
+                            Rvalue::Variant(index, fields) => {
+                                let ty = storage(ctx, &p.types, dest)?;
+                                let slot = scratch(ty, "variant")?;
+                                builder
+                                    .build_store(slot, ty.const_zero())
+                                    .map_err(|e| e.to_string())?;
+                                builder
+                                    .build_store(
+                                        slot,
+                                        ctx.i32_type().const_int(u64::from(*index), false),
+                                    )
+                                    .map_err(|e| e.to_string())?;
+                                let layout = vow_ir::layout::Layouts::default().get(&p.types, dest);
+                                let offsets = layout
+                                    .variants
+                                    .get(*index as usize)
+                                    .ok_or("invalid variant")?;
+                                if offsets.len() != fields.len() {
+                                    return Err("wrong enum field count".into());
+                                }
+                                for (field, off) in fields.iter().zip(offsets) {
+                                    if let Some(v) = read(field)? {
+                                        let at = crate::abi::offset(ctx, &builder, slot, *off)?;
+                                        builder.build_store(at, v).map_err(|e| e.to_string())?;
+                                    }
+                                }
+                                Some(
+                                    builder
+                                        .build_load(ty, slot, "variant_value")
+                                        .map_err(|e| e.to_string())?,
+                                )
+                            }
+                            Rvalue::Tag(place) => {
+                                let ptr = address(place)?.1.ok_or("missing enum tag")?;
+                                let tag = builder
+                                    .build_load(ctx.i32_type(), ptr, "tag")
+                                    .map_err(|e| e.to_string())?
+                                    .into_int_value();
+                                Some(
+                                    builder
+                                        .build_int_cast_sign_flag(
+                                            tag,
+                                            storage(ctx, &p.types, dest)?.into_int_type(),
+                                            false,
+                                            "tag_value",
+                                        )
+                                        .map_err(|e| e.to_string())?
+                                        .into(),
+                                )
                             }
                             Rvalue::Struct(fields) => {
                                 let mut record = storage(ctx, &p.types, dest)?

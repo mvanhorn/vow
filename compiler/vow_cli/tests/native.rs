@@ -576,3 +576,43 @@ fn main() uses io {
         assert!(stderr.contains(expected), "{stderr}");
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn native_enum_payloads_keep_only_active_variant_fields_alive() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"enum Value { Empty, Code(UInt8), Pair(UInt8, Str, UInt16) }
+fn describe(v: Value) -> Str {
+    match v {
+        Empty => "empty",
+        Code(c) => "code {c}",
+        Pair(n, s, k) => "{n}:{s}:{k}",
+    }
+}
+fn main() uses io {
+    let who = "Vow"
+    let a = [Value.Pair(7, "hello {who}", 513), Code(3)]
+    var b = a
+    b.push(Empty)
+    print(describe(a[0]))
+    print(describe(b[1]))
+    print(describe(b[2]))
+}"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend, src.to_str().unwrap()])
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, b"7:hello Vow:513\ncode 3\nempty\n", "{backend}");
+    }
+}

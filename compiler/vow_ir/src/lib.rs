@@ -4,5 +4,6 @@
 pub mod fmt;
 pub mod interp;
 pub mod ir;
+pub mod layout;
 pub mod lower;
 pub mod rc;

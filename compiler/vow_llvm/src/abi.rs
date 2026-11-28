@@ -61,6 +61,15 @@ pub(crate) fn storage<'ctx>(
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(ctx.struct_type(&fields, false).into())
         }
+        Type::Enum { .. } => {
+            let l = vow_ir::layout::Layouts::default().get(types, id);
+            let word = if l.align == 8 {
+                ctx.i64_type()
+            } else {
+                ctx.i32_type()
+            };
+            Ok(word.array_type(l.size / l.align).into())
+        }
         Type::Str => {
             let p = ctx.ptr_type(AddressSpace::default()).into();
             Ok(ctx
@@ -112,6 +121,23 @@ pub fn signature<'ctx>(
         Passing::Scalar(t) => t.fn_type(&args, false),
         _ => ctx.void_type().fn_type(&args, false),
     })
+}
+
+pub(crate) fn offset<'ctx>(
+    ctx: &'ctx Context,
+    b: &inkwell::builder::Builder<'ctx>,
+    base: inkwell::values::PointerValue<'ctx>,
+    bytes: u32,
+) -> Result<inkwell::values::PointerValue<'ctx>, String> {
+    let word = ctx.i64_type();
+    let addr = b
+        .build_ptr_to_int(base, word, "address")
+        .map_err(|e| e.to_string())?;
+    let loc = b
+        .build_int_add(addr, word.const_int(u64::from(bytes), false), "offset")
+        .map_err(|e| e.to_string())?;
+    b.build_int_to_ptr(loc, base.get_type(), "field_ptr")
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
