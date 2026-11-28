@@ -30,6 +30,7 @@ use crate::rc::{
     VowCellType, VowVisit, VOW_CELL_HEADER,
 };
 use std::ffi::c_void;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -511,15 +512,15 @@ unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
 /// The trace lines for the frames from `fp` up: one per generated frame
 /// whose return address maps to a source location.
 unsafe fn trace(fp: *const usize) -> String {
-    let mut s = String::new();
     let t = TABLE.load(Ordering::SeqCst);
     if t.is_null() || fp.is_null() {
-        return s;
+        return String::new();
     }
     let t = &*t;
+    let mut frames = Vec::new();
     let mut fp = fp;
     let mut first = true;
-    for _ in 0..100_000 {
+    loop {
         let ret = *fp.add(1);
         let Some(loc) = lookup(t, ret.wrapping_sub(1)) else {
             break;
@@ -528,13 +529,7 @@ unsafe fn trace(fp: *const usize) -> String {
         if file == "<caller>" && first {
             // A precondition: blame the call site.
         } else if loc.line != 0 {
-            s.push_str(&format!(
-                "  at {} ({}:{}:{})\n",
-                text(loc.func, loc.func_len),
-                file,
-                loc.line,
-                loc.col
-            ));
+            frames.push(loc);
         }
         first = false;
         let next = *fp as *const usize;
@@ -543,7 +538,46 @@ unsafe fn trace(fp: *const usize) -> String {
         }
         fp = next;
     }
+    let mut s = String::new();
+    for (i, loc) in frames.iter().enumerate() {
+        match elide(i, frames.len()) {
+            Elide::Show => {
+                let _ = writeln!(
+                    s,
+                    "  at {} ({}:{}:{})",
+                    text(loc.func, loc.func_len),
+                    text(loc.file, loc.file_len),
+                    loc.line,
+                    loc.col
+                );
+            }
+            Elide::Mark => s.push_str("  ...\n"),
+            Elide::Skip => {}
+        }
+    }
     s
+}
+
+/// Frames kept at each end of a long panic trace (spec 10.5).
+pub const TRACE_KEEP: usize = 16;
+
+/// What happens to frame `i` of a trace of `n` frames: a trace of more than
+/// twice [`TRACE_KEEP`] frames shows the innermost and outermost
+/// `TRACE_KEEP` with one `  ...` line between them.
+pub enum Elide {
+    Show,
+    Mark,
+    Skip,
+}
+
+pub fn elide(i: usize, n: usize) -> Elide {
+    if n <= 2 * TRACE_KEEP || i < TRACE_KEEP || i >= n - TRACE_KEEP {
+        Elide::Show
+    } else if i == TRACE_KEEP {
+        Elide::Mark
+    } else {
+        Elide::Skip
+    }
 }
 
 /// Raises a Vow panic from generated code. `fp` is the frame pointer of the

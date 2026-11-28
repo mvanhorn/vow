@@ -64,6 +64,28 @@ pub struct Outcome {
     pub copies: usize,
 }
 
+/// Frames kept at each end of a long panic trace (spec 10.5).
+const TRACE_KEEP: usize = 16;
+
+/// Calls nested deeper than this panic with `stack overflow` (spec 10.4).
+/// [`run_on_big_stack`] gives the interpreter the host stack it needs.
+pub const MAX_DEPTH: usize = 100_000;
+
+/// Host stack for running the interpreter at [`MAX_DEPTH`].
+pub const STACK_BYTES: usize = 1 << 30;
+
+/// Runs `f` on a thread with a stack deep enough for [`MAX_DEPTH`] calls.
+pub fn run_on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
+    std::thread::scope(|s| {
+        std::thread::Builder::new()
+            .stack_size(STACK_BYTES)
+            .spawn_scoped(s, f)
+            .expect("spawning the interpreter thread")
+            .join()
+            .unwrap_or_else(|e| std::panic::resume_unwind(e))
+    })
+}
+
 pub struct Interp<'p> {
     p: &'p Program,
     heap: Vec<Option<Cell>>,
@@ -357,26 +379,30 @@ impl<'p> Interp<'p> {
 
     fn report_panic(&mut self, msg: &str, trace: &[u32]) {
         self.flush();
-        let mut s = format!("panic: {msg}\n");
-        let mut skip = 0;
+        let mut frames = Vec::new();
         for (i, l) in trace.iter().enumerate() {
-            if skip > 0 {
-                skip -= 1;
-                continue;
-            }
             let loc = &self.p.locs[*l as usize];
             if loc.file == "<caller>" && i == 0 {
                 // A precondition: blame the call site.
-                skip = 0;
                 continue;
             }
             if loc.line == 0 {
                 continue;
             }
-            s.push_str(&format!(
-                "  at {} ({}:{}:{})\n",
-                loc.func, loc.file, loc.line, loc.col
-            ));
+            frames.push(loc);
+        }
+        // A long trace keeps its innermost and outermost frames (spec 10.5).
+        let n = frames.len();
+        let mut s = format!("panic: {msg}\n");
+        for (i, loc) in frames.iter().enumerate() {
+            if n <= 2 * TRACE_KEEP || i < TRACE_KEEP || i >= n - TRACE_KEEP {
+                s.push_str(&format!(
+                    "  at {} ({}:{}:{})\n",
+                    loc.func, loc.file, loc.line, loc.col
+                ));
+            } else if i == TRACE_KEEP {
+                s.push_str("  ...\n");
+            }
         }
         self.stderr.extend_from_slice(s.as_bytes());
         self.flush();
@@ -405,7 +431,7 @@ impl<'p> Interp<'p> {
             return internal(format!("call of `{}`, which has no body", f.name));
         }
         self.depth += 1;
-        if self.depth > 20_000 {
+        if self.depth > MAX_DEPTH {
             self.depth -= 1;
             return panic("stack overflow");
         }

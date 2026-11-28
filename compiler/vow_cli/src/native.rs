@@ -84,7 +84,11 @@ fn linker(target: &str) -> (String, Vec<String>) {
     }
     let arch = target.split('-').next().unwrap_or("x86_64");
     if target.contains("windows") {
-        return (format!("{arch}-w64-mingw32-clang"), Vec::new());
+        // The main thread gets the 8 MiB stack it has elsewhere (spec 10.4).
+        return (
+            format!("{arch}-w64-mingw32-clang"),
+            vec!["-Wl,--stack,8388608".into()],
+        );
     }
     if target.contains("apple") {
         let a = if arch == "aarch64" { "arm64" } else { arch };

@@ -147,6 +147,7 @@ pub(crate) struct Backend<'p> {
     descriptors: HashMap<TyId, DataId>,
     strings: HashMap<u32, DataId>,
     zero_byte: Option<DataId>,
+    stack_limit: Option<DataId>,
     trap: Option<ClifFunc>,
     /// Code ranges and their location indexes, per function.
     ranges: Vec<(ClifFunc, u32, u32, u32)>,
@@ -168,6 +169,7 @@ impl<'p> Backend<'p> {
             descriptors: HashMap::new(),
             strings: HashMap::new(),
             zero_byte: None,
+            stack_limit: None,
             trap: None,
             ranges: Vec::new(),
             data_count: 0,
@@ -365,6 +367,20 @@ impl<'p> Backend<'p> {
         }
         let id = self.data(vec![0], 1);
         self.zero_byte = Some(id);
+        id
+    }
+
+    /// The runtime's `vow_rt_stack_limit`, the lowest stack address a
+    /// function may start at.
+    pub fn stack_limit(&mut self) -> DataId {
+        if let Some(d) = self.stack_limit {
+            return d;
+        }
+        let id = self
+            .module
+            .declare_data("vow_rt_stack_limit", Linkage::Import, true, false)
+            .expect("stack limit declaration");
+        self.stack_limit = Some(id);
         id
     }
 

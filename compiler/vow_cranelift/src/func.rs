@@ -237,6 +237,17 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
             self.fx.b.seal_all_blocks();
             return Ok(());
         }
+        // Stack overflow check: below the runtime's limit, panic (spec 10.4).
+        // Location 0 leaves this frame out of the trace; the caller's frame
+        // shows the call.
+        self.fx.b.set_srcloc(SourceLoc::new(0));
+        let sp = self.fx.b.ins().get_stack_pointer(PTR);
+        let ld = self.be.stack_limit();
+        let la = self.fx.data_addr(self.be, ld);
+        let lim = self.fx.load(PTR, la, 0);
+        let low = self.fx.b.ins().icmp(IntCC::UnsignedLessThan, sp, lim);
+        let z = self.fx.zero64();
+        self.fx.trap_if(self.be, low, 9, [z, z, z], None);
         self.fx.b.ins().jump(self.blocks[0], &[]);
         let mut loc = 0u32;
         for (bi, block) in f.blocks.iter().enumerate() {

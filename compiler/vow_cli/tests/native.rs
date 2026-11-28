@@ -103,6 +103,14 @@ fn empty_runtime_strings_slice() {
 }
 
 #[test]
+fn stack_overflow_matches_the_interpreter() {
+    if !native() {
+        return;
+    }
+    assert_same("fn down(n: Int) -> Int {\n    down(n + 1) + 1\n}\n\nfn main() uses io {\n    print(down(0))\n}\n");
+}
+
+#[test]
 fn values_match_the_interpreter() {
     if !native() {
         return;
