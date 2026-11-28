@@ -8,7 +8,8 @@ use inkwell::types::BasicTypeEnum;
 use inkwell::values::{BasicValueEnum, PointerValue};
 use inkwell::IntPredicate;
 use vow_ir::ir::{
-    BinOp, Const, Func, Operand, ParamMode, Program, Rvalue, StmtKind, Terminator, Type,
+    Arg, BinOp, Callee, Const, Func, Operand, ParamMode, Program, Rvalue, StmtKind, Terminator,
+    Type,
 };
 
 /// Declare the entire program first so later lowering can reference forward and recursive calls.
@@ -76,12 +77,40 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             .build_unconditional_branch(blocks[0])
             .map_err(|e| e.to_string())?;
         let read = |op: &Operand| operand(ctx, p, &builder, &slots, op);
+        let call = |id: vow_ir::ir::FuncId, args: &[Arg]| {
+            let name = format!("vow_f{}", id.0);
+            let callee = module
+                .get_function(&name)
+                .ok_or_else(|| format!("missing definition for {name}"))?;
+            let mut values = Vec::new();
+            for arg in args {
+                match arg {
+                    Arg::Val(op) | Arg::Borrow(op) => {
+                        if let Some(v) = read(op)? {
+                            values.push(v.into());
+                        }
+                    }
+                    Arg::Inout(place) if place.proj.is_empty() => {
+                        let ptr = slots[place.local.0 as usize]
+                            .map(|(_, ptr)| ptr)
+                            .unwrap_or_else(|| ctx.ptr_type(Default::default()).const_null());
+                        values.push(ptr.into());
+                    }
+                    other => return Err(unsupported(f, other)),
+                }
+            }
+            builder
+                .build_call(callee, &values, "call")
+                .map(|v| v.try_as_basic_value().basic())
+                .map_err(|e| e.to_string())
+        };
         for (i, block) in f.blocks.iter().enumerate() {
             builder.position_at_end(blocks[i]);
             for stmt in &block.stmts {
                 match &stmt.kind {
                     StmtKind::Assign(place, rhs) if place.proj.is_empty() => {
                         let value = match rhs {
+                            Rvalue::Call(Callee::Func(id), args) => call(*id, args)?,
                             Rvalue::Use(op) => read(op)?,
                             Rvalue::Read(src) if src.proj.is_empty() => {
                                 read(&Operand::Copy(src.local))?
@@ -155,6 +184,9 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                             }
                             builder.build_store(ptr, v).map_err(|e| e.to_string())?;
                         }
+                    }
+                    StmtKind::Eval(Rvalue::Call(Callee::Func(id), args)) => {
+                        call(*id, args)?;
                     }
                     other => return Err(unsupported(f, other)),
                 }
@@ -307,6 +339,79 @@ mod tests {
             .run_passes("default<O3>", &machine, PassBuilderOptions::create())
             .unwrap();
         assert!(module.print_to_string().to_string().contains("ret i32 42"));
+    }
+    #[test]
+    fn forward_call_mutates_an_inout_local_and_omits_unit_arguments() {
+        use vow_ir::ir::FuncId;
+        let mut program = Program::default();
+        let int = program.types.intern(Type::Int {
+            bits: 32,
+            signed: true,
+        });
+        let unit = program.types.intern(Type::Unit);
+        let x = LocalId(0);
+        let unused = LocalId(1);
+        let void = || Operand::Const(Const::Unit, unit);
+        let number = || LocalDecl {
+            ty: int,
+            name: "x".into(),
+        };
+        let stmt = |kind| Stmt { kind, loc: 0 };
+        let body = |stmts, ret| {
+            vec![Block {
+                stmts,
+                term: Terminator::Return(ret),
+                term_loc: 0,
+            }]
+        };
+        program.funcs.push(Func {
+            name: "main".into(),
+            user: true,
+            env: false,
+            locals: vec![number()],
+            params: vec![],
+            ret: int,
+            blocks: body(
+                vec![stmt(StmtKind::Eval(Rvalue::Call(
+                    Callee::Func(FuncId(1)),
+                    vec![Arg::Val(void()), Arg::Inout(Place::local(x))],
+                )))],
+                Operand::Move(x),
+            ),
+        });
+        program.funcs.push(Func {
+            name: "set".into(),
+            user: true,
+            env: false,
+            locals: vec![
+                number(),
+                LocalDecl {
+                    ty: unit,
+                    name: "unused".into(),
+                },
+            ],
+            params: vec![(unused, ParamMode::Owned), (x, ParamMode::Inout)],
+            ret: unit,
+            blocks: body(
+                vec![stmt(StmtKind::Assign(
+                    Place::local(x),
+                    Rvalue::Use(Operand::Const(Const::Int(23), int)),
+                ))],
+                void(),
+            ),
+        });
+        let ctx = Context::create();
+        let module = ctx.create_module("forward");
+        let machine = crate::configure(&module, "aarch64-apple-darwin").unwrap();
+        lower(&ctx, &module, &program).unwrap();
+        module
+            .get_function("vow_f0")
+            .unwrap()
+            .set_linkage(Linkage::External);
+        module
+            .run_passes("default<O3>", &machine, PassBuilderOptions::create())
+            .unwrap();
+        assert!(module.print_to_string().to_string().contains("ret i32 23"));
     }
     #[test]
     fn compares_the_same_high_bit_as_signed_and_unsigned() {
