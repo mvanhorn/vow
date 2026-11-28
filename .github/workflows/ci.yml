@@ -91,12 +91,26 @@ jobs:
         run: cargo test --locked --workspace
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Install benchmark toolchains
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Fresh development build of the 10k-line project
         run: |
           cargo build --locked --release -p vow_cli
           exe=target/release/vow
           if [ "$RUNNER_OS" = "Windows" ]; then exe=target/release/vow.exe; fi
-          python bench/programs/build10k/fresh.py "$exe"
+          python bench/programs/build10k/fresh.py "$exe" --compare --output fresh-build.json
+      - name: Upload fresh build measurements
+        if: always() && hashFiles('fresh-build.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-build-${{ matrix.os }}
+          path: fresh-build.json
       - name: vow --version
         run: |
           exe=target/debug/vow
@@ -171,14 +185,6 @@ jobs:
           runner=target/debug/vow-conformance
           if [ "$RUNNER_OS" = "Windows" ]; then runner=target/debug/vow-conformance.exe; fi
           "$runner" --suite conformance --spec spec --target cranelift
-      - name: Install Go for the runtime comparison
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.26.5'
-          cache: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Verify vectorized checked integer sum
         run: |
           VOW_DUMP_LLVM_IR=indexed-sum.ll target/debug/vow build --release bench/micro/indexed_sum.vow -o indexed-sum
