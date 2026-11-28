@@ -1,0 +1,9 @@
+// spec: 4.2
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn main() uses io {
+    print(P { x: 1, y: 2, x: 3 }) // error: E0210 @27-31
+}

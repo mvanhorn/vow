@@ -1,0 +1,6 @@
+// spec: 4.3
+// Ranges do not chain.
+fn main() uses io {
+    let r = 0..5..9 // error: E0110 @17-19
+    print(r)
+}

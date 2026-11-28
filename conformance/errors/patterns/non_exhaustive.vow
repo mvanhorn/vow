@@ -6,7 +6,7 @@ enum Shape {
 }
 
 fn area(s: Shape) -> Float {
-    match s { // error: E0506
+    match s { // error: E0506 @5-10
         Circle(r) => r * r,
         Square(w) => w * w,
     }

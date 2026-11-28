@@ -1,7 +1,7 @@
 // spec: 14.4
 import task
 
-test "channels" for (rx: task.Receiver[Int]) { // error: E1101
+test "channels" for (rx: task.Receiver[Int]) { // error: E1101 @22-44
     assert(true)
 }
 

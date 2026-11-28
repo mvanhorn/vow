@@ -1,0 +1,21 @@
+// spec: 6.5
+// The duplicate is in a second impl block for the same type.
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+}
+
+impl Counter {
+    fn get(self) -> Int { // error: E0216 @8-11
+        0
+    }
+}
+
+fn main() uses io {
+    print(Counter { count: 1 }.get())
+}

@@ -1,0 +1,25 @@
+// spec: 8.4, 13.2
+// mode: check
+// The twins of errors/effects/uses_star_captured_escapes and
+// concurrency/errors/uses_star_sent_to_task: a `uses *` parameter captured
+// by a closure that is only called during the call.
+import task
+
+fn twice(f: fn() -> Int uses *) -> Int {
+    let g = fn() => f() + f()
+    g()
+}
+
+fn later(f: fn() -> Int) -> fn() -> Int {
+    fn() => f()
+}
+
+fn run(f: fn() -> Int) -> Int uses task {
+    task.scope(fn(s) {
+        s.spawn(fn() => f()).join()
+    })
+}
+
+fn main() uses io, task {
+    print(twice(fn() => 1) + later(fn() => 2)() + run(fn() => 3))
+}

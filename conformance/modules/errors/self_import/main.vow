@@ -1,0 +1,7 @@
+// spec: 11.3
+// A module that imports itself is rejected.
+import helpers
+
+fn main() uses io {
+    print(helpers.one())
+}

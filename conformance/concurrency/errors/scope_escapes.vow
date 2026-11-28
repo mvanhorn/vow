@@ -2,5 +2,5 @@
 import task
 
 fn main() uses task {
-    let leaked = task.scope(fn(s) => s) // error: E0903
+    let leaked = task.scope(fn(s) => s) // error: E0903 @18-40
 }

@@ -43,6 +43,14 @@ pub(crate) fn single_pattern(p: &mut Parser) {
 }
 
 fn alternative(p: &mut Parser) {
+    if !p.enter() {
+        return;
+    }
+    alternative_inner(p);
+    p.leave();
+}
+
+fn alternative_inner(p: &mut Parser) {
     match p.current() {
         IDENT if p.current_text() == "_" => {
             p.start(WILDCARD_PAT);

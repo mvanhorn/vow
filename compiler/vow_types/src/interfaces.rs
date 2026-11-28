@@ -10,7 +10,7 @@ use vow_hir::modules::module;
 use vow_hir::ItemId;
 
 use crate::builtins::Builtins;
-use crate::lower::{adt_def, impl_def, interface_def, with_supers, Bound, GenericParam};
+use crate::lower::{adt_def, impl_def, interface_def, with_supers, Bound, GenericParam, ImplDef};
 use crate::ty::Ty;
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
@@ -20,6 +20,10 @@ pub struct ImplIndex {
     /// Impls whose self type has no item at its head (tuples, functions,
     /// type parameters).
     pub other: Vec<ItemId>,
+    /// Every impl, in program order.
+    pub seq: Vec<ItemId>,
+    /// Each impl's place in `seq`.
+    pub pos: std::collections::BTreeMap<salsa::Id, usize>,
 }
 
 impl ImplIndex {
@@ -38,12 +42,14 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
     let mut by_head: HashMap<ItemId, Vec<ItemId>> = HashMap::new();
     let mut order: Vec<ItemId> = Vec::new();
     let mut other = Vec::new();
+    let mut seq = Vec::new();
     for i in 0..ws.modules(db).len() {
         let file = module(db, i as u32).file;
         for it in file_items(db, file).items.iter() {
             if it.kind != ItemKind::Impl {
                 continue;
             }
+            seq.push(it.id);
             match &impl_def(db, it.id).self_ty {
                 Ty::Named(h, _) => {
                     if !by_head.contains_key(h) {
@@ -59,7 +65,17 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
         .into_iter()
         .map(|h| (h, by_head.remove(&h).unwrap_or_default()))
         .collect();
-    Arc::new(ImplIndex { by_head, other })
+    let pos = seq
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (salsa::plumbing::AsId::as_id(x), i))
+        .collect();
+    Arc::new(ImplIndex {
+        by_head,
+        other,
+        seq,
+        pos,
+    })
 }
 
 /// Matches `pat`, written with the type parameters of `owner`, against `ty`,
@@ -164,7 +180,25 @@ impl Env<'_> {
         }
         let b = self.b;
         match ty {
-            Ty::Var(_) | Ty::Error | Ty::Assoc(..) => None,
+            Ty::Var(_) | Ty::Error => None,
+            Ty::Assoc(base, owner, name) => {
+                // Not known yet: decided once the base is.
+                if base.has_unknowns() || base.has_error() {
+                    return None;
+                }
+                // A rigid associated type has the interfaces its declaration
+                // and `where` clauses give it, and no others (7.6).
+                let declared = crate::lower::interface_assoc_decls(self.db, *owner)
+                    .iter()
+                    .filter(|d| d.name.as_str() == &**name)
+                    .flat_map(|d| d.bounds.iter())
+                    .any(|bd| matches!(bd, Bound::Iface { iface: i, .. } if with_supers(self.db, *i).contains(&iface)));
+                if declared || self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
+                    None
+                } else {
+                    Some(String::new())
+                }
+            }
             Ty::Param(..) => {
                 if self.param_bounds(ty).contains(&iface) || Some(iface) == b.send {
                     None
@@ -258,20 +292,61 @@ impl Env<'_> {
             if !match_ty(&d.self_ty, &ty, imp, &mut subst) {
                 continue;
             }
-            let ok = d.generics.params.iter().enumerate().all(|(k, gp)| {
-                let Some(Some(arg)) = subst.get(k) else {
-                    return true;
-                };
-                gp.bounds.iter().all(|bd| match bd {
-                    Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
-                    Bound::Fn(_) => true,
-                })
-            });
-            if ok {
+            if self.bounds_hold(d, &subst, depth) {
                 return Some((imp, subst));
             }
         }
         None
+    }
+
+    /// Whether `ty` implements `iface` with the interface arguments `args`
+    /// (7.6). Arguments that are not fully known are taken to match.
+    pub fn implements_with_args(&self, ty: &Ty, iface: ItemId, args: &[Ty]) -> bool {
+        if args.is_empty() || args.iter().any(|a| a.has_unknowns() || has_param(a)) {
+            return self.missing(ty, iface, 0).is_none();
+        }
+        let Ty::Named(head, _) = ty else {
+            return self.missing(ty, iface, 0).is_none();
+        };
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        idx.for_head(*head).iter().any(|&imp| {
+            let d = impl_def(self.db, imp);
+            let Some((i, iargs)) = &d.iface else {
+                return false;
+            };
+            let mut subst = Vec::new();
+            if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                return false;
+            }
+            if !self.bounds_hold(d, &subst, 0) {
+                return false;
+            }
+            iargs.len() == args.len()
+                && iargs.iter().zip(args).all(|(x, want)| {
+                    let x = x.subst(&|o, k| {
+                        if o == imp {
+                            subst.get(k as usize).cloned().flatten()
+                        } else {
+                            None
+                        }
+                    });
+                    has_param(&x) || x == *want
+                })
+        })
+    }
+
+    /// Whether the impl's type parameters, bound to `subst` by matching its
+    /// self type, satisfy the impl's bounds.
+    fn bounds_hold(&self, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+        d.generics.params.iter().enumerate().all(|(k, gp)| {
+            let Some(Some(arg)) = subst.get(k) else {
+                return true;
+            };
+            gp.bounds.iter().all(|bd| match bd {
+                Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
+                Bound::Fn(_) => true,
+            })
+        })
     }
 
     fn implements_direct(&self, _i: ItemId, _iface: ItemId) -> bool {
@@ -486,6 +561,42 @@ impl Env<'_> {
         }
     }
 
+    /// The interfaces whose implementations for `ty` provide a method
+    /// `name`, when `ty` has no method of that name of its own (4.8).
+    pub fn method_ifaces(&self, ty: &Ty, name: &str) -> Vec<ItemId> {
+        let Ty::Named(head, _) = ty else {
+            return Vec::new();
+        };
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        let mut out = Vec::new();
+        for &imp in idx.for_head(*head) {
+            let d = impl_def(self.db, imp);
+            let mut subst = Vec::new();
+            if !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                continue;
+            }
+            // An impl whose bounds `ty` does not meet provides nothing.
+            if d.iface.is_some() && !self.bounds_hold(d, &subst, 0) {
+                continue;
+            }
+            match &d.iface {
+                None if d.methods.iter().any(|(n, _)| n == name) => return Vec::new(),
+                None => {}
+                Some((iface, _)) => {
+                    if let Some(i) = with_supers(self.db, *iface)
+                        .into_iter()
+                        .find(|i| iface_method(self.db, *i, name).is_some())
+                    {
+                        if !out.contains(&i) {
+                            out.push(i);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Methods of the structurally derived interfaces, such as `to_str`.
     fn derived_method(&self, ty: &Ty, name: &str) -> Option<MethodRef> {
         let b = self.b;
@@ -599,4 +710,10 @@ pub fn is_ffi_int(db: &dyn Db, b: &Builtins, head: ItemId) -> bool {
                 "CInt" | "CUInt" | "CLong" | "CULong" | "CSize" | "CChar"
             )
         })
+}
+
+fn has_param(t: &Ty) -> bool {
+    let mut p = false;
+    t.walk(&mut |x| p |= matches!(x, Ty::Param(..)));
+    p
 }

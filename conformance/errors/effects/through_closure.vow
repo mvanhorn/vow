@@ -1,8 +1,8 @@
 // spec: 8.3, 6.6
 fn run_twice() {
     let f = fn() => print("x")
-    f() // error: E0404
-    f() // error: E0404
+    f() // error: E0404 @5-8
+    f() // error: E0404 @5-8
 }
 
 fn main() uses io {

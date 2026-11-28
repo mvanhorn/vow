@@ -1,0 +1,13 @@
+// spec: 7.6, 7.9
+// `Iterable.Iter` must implement `Iterator`.
+struct Bag {}
+
+impl Iterable for Bag {
+    type Item = Int
+    type Iter = Int // error: E0307 @17-20
+    fn iter(self) -> Int {
+        1
+    }
+}
+
+fn main() {}

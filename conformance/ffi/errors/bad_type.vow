@@ -1,6 +1,6 @@
 // spec: 18.3
 extern {
-    fn puts(s: Str) -> ffi.CInt uses ffi // error: E1001
+    fn puts(s: Str) -> ffi.CInt uses ffi // error: E1001 @16-19
 }
 
 fn main() {}

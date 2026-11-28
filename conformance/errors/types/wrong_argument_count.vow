@@ -4,5 +4,5 @@ fn add(a: Int, b: Int) -> Int {
 }
 
 fn main() uses io {
-    print(add(1)) // error: E0302
+    print(add(1)) // error: E0302 @11-17
 }

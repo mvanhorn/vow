@@ -1,0 +1,46 @@
+// spec: 8.4, 8.5, 8.6
+// mode: check
+// The twins of errors/effects/uses_star_call_site_effect,
+// fn_bound_effect_forwarded, adapter_closure_effect,
+// any_call_uses_interface_effects and interface_method_through_bound_effect.
+fn each(xs: [Int], f: fn(Int) uses *) {
+    let g = fn(x: Int) => f(x)
+    for x in xs {
+        g(x)
+    }
+}
+
+fn apply[F: fn(Int) -> Int](f: F) -> Int {
+    f(1)
+}
+
+fn shout(x: Int) -> Int uses io {
+    print(x)
+    x
+}
+
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+struct Silent {}
+
+impl Logger for Silent {
+    fn log(self, msg: Str) {}
+}
+
+fn pure_calls(xs: [Int]) -> Int {
+    each(xs, fn(_x) {})
+    Silent {}.log("x")
+    apply(fn(x) => x + 1) + xs.iter().map(fn(x) => x * 2).sum()
+}
+
+fn loud_calls(xs: [Int], l: any Logger) -> Int uses io {
+    each(xs, fn(x) => print(x))
+    l.log("x")
+    apply(shout) + xs.iter().map(shout).sum()
+}
+
+fn main() uses io {
+    print(pure_calls([1]) + loud_calls([2], Silent {}))
+}

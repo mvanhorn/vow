@@ -1,0 +1,6 @@
+// spec: 4.4
+fn main() uses io {
+    let a: Int32 = 1
+    let b: Int64 = 2
+    print(a * b) // error: E0301 @11-16
+}

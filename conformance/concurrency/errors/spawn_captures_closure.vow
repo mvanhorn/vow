@@ -1,0 +1,20 @@
+// spec: 13.8, 3.8
+// A closure that captures a closure capturing a C handle is not sendable.
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn use_conn(c: Conn) -> Int {
+    1
+}
+
+fn run(c: Conn) uses task {
+    let inner = fn() => use_conn(c)
+    task.scope(fn(s) {
+        let _ = s.spawn(fn() => inner()) // error: E0901 @25-40
+    })
+}
+
+fn main() {}

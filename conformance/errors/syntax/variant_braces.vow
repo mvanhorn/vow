@@ -1,6 +1,6 @@
 // spec: 2.13
 enum Shape {
-    Circle { r: Float }, // error: E0115
+    Circle { r: Float }, // error: E0115 @12-24
     Empty,
 }
 

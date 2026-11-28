@@ -1,0 +1,22 @@
+// spec: 7.5, 7.4
+interface Shape {
+    fn area(self) -> Float
+    fn name(self) -> Str {
+        "shape"
+    }
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+    fn name(self) -> Int { // error: E0218 @19-25
+        4
+    }
+}
+
+fn main() {}

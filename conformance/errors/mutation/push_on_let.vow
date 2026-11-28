@@ -1,6 +1,6 @@
 // spec: 3.3, 3.4
 fn main() uses io {
     let xs = [1]
-    xs.push(2) // error: E0607
+    xs.push(2) // error: E0607 @5-7
     print(xs)
 }

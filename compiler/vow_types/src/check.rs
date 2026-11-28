@@ -100,8 +100,23 @@ fn unused_imports(db: &dyn Db, file: SourceFile, root: &vow_syntax::SyntaxNode) 
             .iter()
             .filter(|b| span.contains(b.span.start))
             .collect();
-        let unused: Vec<&&vow_hir::modules::ImportBinding> =
-            names.iter().filter(|b| !used.contains(&b.name)).collect();
+        // An imported interface brings its methods into scope (4.8), so a
+        // call of one of them uses the import.
+        let methods_used = |b: &vow_hir::modules::ImportBinding| match b.target {
+            vow_hir::modules::Def::Item(i)
+                if item_info(db, i).as_ref().map(|x| x.kind) == Some(ItemKind::Interface) =>
+            {
+                interface_def(db, i)
+                    .methods
+                    .iter()
+                    .any(|(m, _)| used.contains(m))
+            }
+            _ => false,
+        };
+        let unused: Vec<&&vow_hir::modules::ImportBinding> = names
+            .iter()
+            .filter(|b| !used.contains(&b.name) && !methods_used(b))
+            .collect();
         if unused.is_empty() {
             continue;
         }
@@ -123,6 +138,13 @@ fn unused_imports(db: &dyn Db, file: SourceFile, root: &vow_syntax::SyntaxNode) 
                 // Only trailing spaces or a comment may share the line.
                 if rest[..line_end].trim().is_empty() {
                     end += line_end;
+                    // An import alone in its group at the top of the file
+                    // or after a blank line takes the blank line after it.
+                    let before = &text[..(span.start as usize).min(text.len())];
+                    let alone = before.trim().is_empty() || before.ends_with("\n\n");
+                    if alone && text[end.min(text.len())..].starts_with('\n') {
+                        end += 1;
+                    }
                 }
                 d = d.fix_edit(
                     vow_diag::Safety::Safe,

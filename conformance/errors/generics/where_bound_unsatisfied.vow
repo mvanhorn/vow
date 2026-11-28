@@ -1,0 +1,16 @@
+// spec: 7.2
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+fn describe[T](s: T) -> Float where T: Shape {
+    s.area()
+}
+
+fn main() uses io {
+    print(describe(Sq { side: 1.0 })) // error: E0307 @11-37
+}

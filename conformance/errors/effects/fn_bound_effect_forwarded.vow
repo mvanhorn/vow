@@ -1,0 +1,19 @@
+// spec: 8.5, 7.2
+// `apply` forwards the effects of `F`; instantiated with an io function, the
+// call uses io.
+fn apply[F: fn(Int) -> Int](f: F) -> Int {
+    f(1)
+}
+
+fn shout(x: Int) -> Int uses io {
+    print(x)
+    x
+}
+
+fn quiet() -> Int {
+    apply(shout) // error: E0404 @5-17
+}
+
+fn main() uses io {
+    print(quiet())
+}

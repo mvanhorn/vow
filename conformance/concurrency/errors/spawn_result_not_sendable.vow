@@ -1,0 +1,19 @@
+// spec: 13.3, 13.8
+// The task's result crosses back through `join`.
+import task
+
+extern handle Conn = ffi.Ptr release close_conn
+
+fn close_conn(p: ffi.Ptr) uses ffi {}
+
+fn open_conn() -> Conn uses ffi {
+    todo()
+}
+
+fn run() uses task, ffi {
+    task.scope(fn(s) {
+        let _ = s.spawn(fn() => open_conn()) // error: E0901 @25-44
+    })
+}
+
+fn main() {}

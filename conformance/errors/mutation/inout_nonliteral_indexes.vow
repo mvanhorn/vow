@@ -1,0 +1,15 @@
+// spec: 3.5
+// `xs[i]` and `xs[j]` may be the same element.
+fn swap(inout a: Int, inout b: Int) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() uses io {
+    var xs = [1, 2]
+    let i = 0
+    let j = 1
+    swap(inout xs[i], inout xs[j]) // error: E0605 @29-34
+    print(xs)
+}

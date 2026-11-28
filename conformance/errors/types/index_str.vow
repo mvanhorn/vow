@@ -1,0 +1,5 @@
+// spec: 4.7
+fn main() uses io {
+    let s = "hello"
+    print(s[0]) // error: E0318 @11-15
+}

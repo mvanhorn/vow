@@ -1,0 +1,5 @@
+fn main() uses io {
+    var names = ["a"]
+    names.push("b")
+    print(names)
+}

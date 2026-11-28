@@ -1,0 +1,11 @@
+pub interface B {
+    fn m(self) -> Int
+}
+pub struct P {
+    pub x: Int,
+}
+impl B for P {
+    fn m(self) -> Int {
+        2
+    }
+}

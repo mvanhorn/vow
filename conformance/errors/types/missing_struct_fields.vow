@@ -5,5 +5,5 @@ struct P {
 }
 
 fn main() uses io {
-    print(P { x: 1 }) // error: E0320
+    print(P { x: 1 }) // error: E0320 @11-21
 }

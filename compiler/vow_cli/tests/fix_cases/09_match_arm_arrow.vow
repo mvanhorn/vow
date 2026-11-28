@@ -1,0 +1,7 @@
+fn main() uses io {
+    let n = 2
+    match n {
+        1 -> print("one"),
+        _ -> print("other"),
+    }
+}

@@ -1,0 +1,5 @@
+// spec: 10.6
+// assert has only one- and two-argument forms.
+fn main() {
+    assert(true, "a", "b") // error: E0302 @5-27
+}

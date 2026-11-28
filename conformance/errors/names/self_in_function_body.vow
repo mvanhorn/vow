@@ -1,0 +1,15 @@
+// spec: 6.5
+// `self` used in an associated function, which has no receiver.
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn zero() -> Int {
+        self.count // error: E0224 @9-13
+    }
+}
+
+fn main() uses io {
+    print(Counter.zero())
+}

@@ -3,7 +3,7 @@ test "same" {
     assert(true)
 }
 
-test "same" { // error: E0202
+test "same" { // error: E0202 @1-5
     assert(true)
 }
 

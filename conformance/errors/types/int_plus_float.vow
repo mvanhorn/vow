@@ -2,5 +2,5 @@
 fn main() uses io {
     let a = 1
     let b = 2.5
-    print(a + b) // error: E0301
+    print(a + b) // error: E0301 @11-16
 }

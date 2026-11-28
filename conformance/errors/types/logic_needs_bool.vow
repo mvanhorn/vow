@@ -1,0 +1,5 @@
+// spec: 4.5
+fn main() uses io {
+    let n = 1
+    print(n && true) // error: E0301 @11-12
+}

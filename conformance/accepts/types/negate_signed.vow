@@ -1,0 +1,8 @@
+// spec: 4.4
+// mode: check
+// The twin of errors/types/negate_unsigned: unary minus on a signed type.
+fn main() uses io {
+    let n: Int32 = 5
+    print(-n)
+    print(-2.5)
+}

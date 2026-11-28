@@ -1,0 +1,6 @@
+// spec: 5.3
+fn main() uses io {
+    match (1, 2) {
+        (x, x) => print(x), // error: E0213 @13-14
+    }
+}

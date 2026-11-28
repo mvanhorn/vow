@@ -1,6 +1,6 @@
 // spec: 8.7, 9.3
 fn f(n: Int) -> Int
-    requires print_true(n) // error: E0406
+    requires print_true(n) // error: E0406 @14-27
 {
     n
 }

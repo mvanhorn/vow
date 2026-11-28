@@ -1,0 +1,62 @@
+// spec: 7.6, 7.9
+// mode: check
+// The twins of errors/generics/assoc_type_* and where_assoc_equality.
+interface Keyed {
+    type Key: Hash
+    fn key(self) -> Self.Key
+}
+
+struct Job {
+    id: Int,
+}
+
+impl Keyed for Job {
+    type Key = Int
+    fn key(self) -> Int {
+        self.id
+    }
+}
+
+struct Bag {
+    xs: [Int],
+}
+
+impl Iterable for Bag {
+    type Item = Int
+    type Iter = Iter[Int]
+    fn iter(self) -> Iter[Int] {
+        self.xs.iter()
+    }
+}
+
+interface Container {
+    type Item
+    fn items(self) -> [Self.Item]
+}
+
+struct Scores {
+    all: [Int],
+}
+
+impl Container for Scores {
+    type Item = Int
+    fn items(self) -> [Int] {
+        self.all
+    }
+}
+
+fn sum[C: Container](c: C) -> Int where C.Item == Int {
+    var t = 0
+    for x in c.items() {
+        t += x
+    }
+    t
+}
+
+fn main() uses io {
+    var t = 0
+    for x in Bag { xs: [1, 2] } {
+        t += x
+    }
+    print(t + sum(Scores { all: [3] }) + Job { id: 4 }.key())
+}

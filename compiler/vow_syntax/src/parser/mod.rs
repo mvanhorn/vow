@@ -77,6 +77,8 @@ pub fn parse(text: &str, mode: Mode) -> Parse {
         discarded: Diagnostic::error("E0110", Span::at(0), ""),
         eof_reported: false,
         fuel: 0,
+        depth: 0,
+        deep_reported: false,
     };
     items::source_file(&mut p);
     let mut errors = p.errors;
@@ -191,7 +193,16 @@ pub(crate) struct Parser<'t> {
     eof_reported: bool,
     /// Guards against a parsing loop that makes no progress.
     fuel: u32,
+    /// How deeply the syntax being parsed nests, to keep the tree shallow
+    /// enough for every later pass (MAX_NESTING).
+    depth: u32,
+    deep_reported: bool,
 }
+
+/// How deeply expressions, types, patterns and operator chains may nest.
+/// Deeper input is reported once and skipped, so a generated or corrupted
+/// file cannot exhaust the stack of the passes that walk the tree.
+pub(crate) const MAX_NESTING: u32 = 1000;
 
 impl<'t> Parser<'t> {
     fn is_trivia_at(&self, i: usize) -> bool {
@@ -247,6 +258,12 @@ impl<'t> Parser<'t> {
 
     pub(crate) fn current_span(&self) -> Span {
         self.nth_span(0)
+    }
+
+    /// The span from `start` to the end of the last token consumed, empty
+    /// when nothing was consumed since `start` (malformed input).
+    pub(crate) fn since(&self, start: u32) -> Span {
+        Span::new(start, self.prev_end().max(start))
     }
 
     /// The end of the last token consumed, trivia excluded.
@@ -438,6 +455,62 @@ impl<'t> Parser<'t> {
             self.bump();
         }
         self.finish();
+    }
+
+    /// Enters one level of nesting. At the limit, reports it once, skips
+    /// the construct here (a bracketed group, or one token) and returns
+    /// `false`; the caller then parses nothing.
+    pub(crate) fn enter(&mut self) -> bool {
+        if self.depth < MAX_NESTING {
+            self.depth += 1;
+            return true;
+        }
+        self.too_deep();
+        if matches!(self.current(), L_PAREN | L_BRACK | L_BRACE) {
+            self.start(ERROR);
+            let mut depth = 0u32;
+            loop {
+                match self.current() {
+                    EOF => break,
+                    L_PAREN | L_BRACK | L_BRACE => depth += 1,
+                    R_PAREN | R_BRACK | R_BRACE => {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            self.bump();
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                self.bump();
+            }
+            self.finish();
+        } else if !matches!(self.current(), EOF | R_PAREN | R_BRACK | R_BRACE | NEWLINE) {
+            self.start(ERROR);
+            self.bump();
+            self.finish();
+        }
+        false
+    }
+
+    pub(crate) fn leave(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
+    }
+
+    /// Reports, once per file, that the input nests too deeply.
+    pub(crate) fn too_deep(&mut self) {
+        if self.deep_reported {
+            return;
+        }
+        self.deep_reported = true;
+        let span = self.current_span();
+        self.error(
+            "E0110",
+            span,
+            format!("this nests more than {MAX_NESTING} levels deep"),
+        )
+        .label("too deeply nested")
+        .note("expressions, types, patterns and chains of operators may nest at most this deep; split the expression with `let` bindings or helper functions");
     }
 
     /// Consumes significant newlines and `;`.

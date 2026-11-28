@@ -1,5 +1,5 @@
 // spec: 2.1
 fn main() uses io {
-    let x: Strng = "a" // error: E0208
+    let x: Strng = "a" // error: E0208 @12-17
     print(x)
 }

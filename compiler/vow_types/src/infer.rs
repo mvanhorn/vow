@@ -5,6 +5,7 @@
 //! cannot be known is `Ty::Error`, which unifies with everything and is
 //! never reported again, so one mistake gives one diagnostic.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use vow_db::Db;
@@ -47,6 +48,9 @@ pub struct Local {
     /// replaces its name to keep it on purpose (`_x`, or `x: _x` in a
     /// struct pattern shorthand), or `None` when no edit is safe.
     pub unused: Option<Option<String>>,
+    /// A closure that captures a value that is not sendable (3.8): the
+    /// captured name and why it is not sendable.
+    pub unsendable: Option<(String, String)>,
 }
 
 #[derive(Clone, Debug)]
@@ -66,6 +70,9 @@ pub struct ClosureCx {
     /// Locals of enclosing functions it uses.
     pub captures: Vec<(String, Ty)>,
     pub scope_depth: usize,
+    /// `?` operators in the body while its return type was still unknown:
+    /// (span, on a `Result`), checked once the body is done (10.3).
+    pub tries: Vec<(vow_diag::Span, bool)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -105,6 +112,8 @@ pub struct Infer<'a> {
     pub kind: BodyKind,
     pub generics: Vec<GenericParam>,
     pub preds: Vec<(Ty, Bound)>,
+    /// `where C.Item == Int`: associated types the signature fixes (7.6).
+    pub assoc_eqs: Vec<(Ty, Ty)>,
     /// Effects the package may use, from manifests (8.9, 12.7).
     pub cap: Option<(Effects, &'static str)>,
     /// Bindings declared by `let` whose types are checked at the end.
@@ -132,7 +141,11 @@ pub struct Infer<'a> {
     /// Bindings already reported as unused.
     pub reported_unused: Vec<Span>,
     pub last_call_effects: Effects,
-    pub last_captures: Vec<(String, Ty)>,
+    /// The first capture of each closure checked so far that cannot cross
+    /// tasks, by the closure's span (3.8, 13.8).
+    pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
+    /// The declaration each use of a local resolved to, by the use's span.
+    pub use_decl: HashMap<(u32, u32), (u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
@@ -171,6 +184,7 @@ impl<'a> Infer<'a> {
             kind,
             generics: Vec::new(),
             preds: Vec::new(),
+            assoc_eqs: Vec::new(),
             cap: None,
             pending_lets: Vec::new(),
             reported: Vec::new(),
@@ -186,7 +200,8 @@ impl<'a> Infer<'a> {
             last_call_discardable: false,
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
-            last_captures: Vec::new(),
+            closure_unsendable: HashMap::new(),
+            use_decl: HashMap::new(),
             discard_tail: false,
             rec: None,
         }
@@ -216,7 +231,7 @@ impl<'a> Infer<'a> {
     }
 
     /// `t` with unresolved literal variables shown as their default type.
-    fn literal_defaults(&self, t: &Ty) -> Ty {
+    pub fn literal_defaults(&self, t: &Ty) -> Ty {
         match t {
             Ty::Var(v) => match self.kinds[*v as usize] {
                 VarKind::Int => self
@@ -422,12 +437,19 @@ impl<'a> Infer<'a> {
             (Ty::Param(..), Ty::Param(..)) => a == b,
             (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
-                let ra = self.resolve(&a);
-                let rb = self.resolve(&b);
-                if matches!(ra, Ty::Assoc(..)) || matches!(rb, Ty::Assoc(..)) {
-                    true
-                } else {
-                    self.unify(&ra, &rb)
+                let ra = self.where_eq(&self.resolve(&a));
+                let rb = self.where_eq(&self.resolve(&b));
+                // An associated type of a type still being inferred may
+                // become anything. One of a type parameter is rigid: it is
+                // only itself (7.6).
+                let open = |t: &Ty| matches!(t, Ty::Assoc(base, ..) if base.has_unknowns() || base.has_error());
+                match (&ra, &rb) {
+                    _ if open(&ra) || open(&rb) => true,
+                    (Ty::Assoc(..), Ty::Assoc(..)) => ra == rb,
+                    (Ty::Assoc(..), Ty::Var(_) | Ty::Error)
+                    | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => self.unify(&ra, &rb),
+                    (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => false,
+                    _ => self.unify(&ra, &rb),
                 }
             }
             _ => false,
@@ -503,6 +525,16 @@ impl<'a> Infer<'a> {
     }
 
     /// Whether `a` and `b` could unify, without binding anything.
+    /// `t` replaced by the type a `where` equality fixes it to (7.6).
+    pub fn where_eq(&self, t: &Ty) -> Ty {
+        if let Ty::Assoc(..) = t {
+            if let Some((_, r)) = self.assoc_eqs.iter().find(|(l, _)| l == t) {
+                return r.clone();
+            }
+        }
+        t.clone()
+    }
+
     pub fn unify_probe(&mut self, a: &Ty, b: &Ty) -> bool {
         let saved = (self.vars.clone(), self.kinds.clone());
         let ok = self.unify(a, b);
@@ -596,6 +628,19 @@ impl<'a> Infer<'a> {
         } else {
             None
         }
+    }
+
+    /// E0406: a contract that assigns or calls with `inout` changes the
+    /// program it checks (9.3). Closures inside the contract may change
+    /// their own locals.
+    pub fn contract_mutation(&mut self, span: Span, what: &str) {
+        if self.contract == Contract::None || !self.closures.is_empty() {
+            return;
+        }
+        let d = Diagnostic::error("E0406", self.loc(span), format!("a contract cannot {what}"))
+            .label("changes state")
+            .note("contracts are checked at run time and must not change what the program does, so they may not assign or call with `inout` (9.3)");
+        self.err(d);
     }
 
     /// Records that the code at `span` performs `need`, as part of calling

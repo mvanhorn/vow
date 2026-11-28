@@ -2,7 +2,7 @@
 fn main() uses io {
     let p = (1, 2)
     match p {
-        (x, 0) | (0, y) => print("axis"), // error: E0503
+        (x, 0) | (0, y) => print("axis"), // error: E0503 @9-24
         _ => print("other"),
     }
 }

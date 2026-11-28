@@ -1,0 +1,14 @@
+// spec: 5.5, 5.9
+// `[false, true]` matches no arm: it does not start with `true` or end
+// with `false`.
+fn kind(xs: [Bool]) -> Int {
+    match xs { // error: E0506 @5-10
+        [] => 0,
+        [true, ..] => 1,
+        [.., false] => 2,
+    }
+}
+
+fn main() uses io {
+    print(kind([false, true]))
+}

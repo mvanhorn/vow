@@ -1,0 +1,9 @@
+// spec: 7.10
+interface Same {
+    fn same(self, other: Self) -> Bool
+}
+
+fn main() uses io {
+    let xs: [any Same] = [] // error: E0233 @18-22
+    print(xs.len())
+}

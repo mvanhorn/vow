@@ -1,0 +1,33 @@
+// spec: 3.5
+// mode: check
+// A `let` or closure parameter that shadows the name passed `inout` is a
+// different place, so reading it in another argument is allowed.
+fn set(inout x: Int, v: Int) {
+    x = v
+}
+
+fn update(inout x: Int, f: fn() -> Int) {
+    x = f()
+}
+
+fn apply(inout x: Int, f: fn(Int) -> Int) {
+    x = f(x)
+}
+
+fn main() {
+    var x = 1
+    let flag = true
+    set(inout x, if flag {
+        let x = 0
+        x + 1
+    } else {
+        2
+    })
+    update(inout x, if flag {
+        let x = 0
+        fn() => x
+    } else {
+        fn() => 2
+    })
+    apply(inout x, fn(x: Int) => x + 1)
+}

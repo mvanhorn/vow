@@ -1,0 +1,16 @@
+// spec: 6.5
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+
+    fn get(self) -> Int { // error: E0216 @8-11
+        0
+    }
+}
+
+fn main() {}

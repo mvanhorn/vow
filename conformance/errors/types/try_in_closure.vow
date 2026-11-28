@@ -1,0 +1,12 @@
+// spec: 10.3
+// `?` inside a closure applies to the closure, which returns Int here.
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn total(xs: [Str]) -> Result[Int, Str] {
+    let ns = xs.map(fn(s) => parse(s)? + 1) // error: E0309 @38-39
+    Ok(ns.len())
+}
+
+fn main() {}

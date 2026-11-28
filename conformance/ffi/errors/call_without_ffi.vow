@@ -4,5 +4,5 @@ extern {
 }
 
 fn main() uses io {
-    print(abs(-1)) // error: E0404
+    print(abs(-1)) // error: E0404 @11-18
 }

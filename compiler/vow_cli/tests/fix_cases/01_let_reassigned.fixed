@@ -1,0 +1,7 @@
+fn main() uses io {
+    var total = 0
+    for i in 0..3 {
+        total += i
+    }
+    print(total)
+}

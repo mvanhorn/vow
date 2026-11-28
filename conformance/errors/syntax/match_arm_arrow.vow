@@ -1,7 +1,7 @@
 // spec: 4.10
 fn main() uses io {
     match 1 {
-        1 -> print("one"), // error: E0125
+        1 -> print("one"), // error: E0125 @11-13
         _ => print("other"),
     }
 }

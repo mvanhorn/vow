@@ -1,0 +1,9 @@
+// spec: 7.10
+interface Sink {
+    fn put[T: Show](self, x: T) -> Str
+}
+
+fn main() uses io {
+    let xs: [any Sink] = [] // error: E0233 @18-22
+    print(xs.len())
+}

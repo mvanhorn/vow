@@ -1,0 +1,16 @@
+// spec: 5.6
+// mode: check
+// The twin of errors/patterns/alternatives_*: both alternatives bind `v`
+// with the same type.
+enum Val {
+    A(Int),
+    B(Int),
+    S(Str),
+}
+
+fn main() uses io {
+    match Val.A(1) {
+        A(v) | B(v) => print(v),
+        S(s) => print(s),
+    }
+}

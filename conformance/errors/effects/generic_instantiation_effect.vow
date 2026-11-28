@@ -1,0 +1,30 @@
+// spec: 8.5, 8.6
+// `count` forwards the effects of `next`; instantiated with `Ticks`, the call
+// uses io.
+struct Ticks {
+    n: Int,
+}
+
+impl Iterator for Ticks {
+    type Item = Int
+    fn next(inout self) -> Int? uses io {
+        print("tick")
+        None
+    }
+}
+
+fn count[I: Iterator](it: I) -> Int {
+    var n = 0
+    for _ in it {
+        n += 1
+    }
+    n
+}
+
+fn quiet() -> Int {
+    count(Ticks { n: 1 }) // error: E0404 @5-26
+}
+
+fn main() uses io {
+    print(quiet())
+}

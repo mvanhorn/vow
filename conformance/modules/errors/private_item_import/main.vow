@@ -1,0 +1,7 @@
+// spec: 11.4
+// Importing a private item by name is a use of it from another module.
+import helpers.{secret} // error: E0807 @17-23
+
+fn main() uses io {
+    print(secret())
+}

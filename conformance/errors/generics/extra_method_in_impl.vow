@@ -1,0 +1,19 @@
+// spec: 7.4
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+    fn perimeter(self) -> Float { // error: E0219 @8-17
+        4.0 * self.side
+    }
+}
+
+fn main() {}

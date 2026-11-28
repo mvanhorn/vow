@@ -1,0 +1,4 @@
+fn main() uses io {
+    let greeting = "hello"
+    print(greeting)
+}

@@ -1,0 +1,31 @@
+// spec: 4.8, 7.4
+// mode: check
+// `B` is implemented for `Boxed[T]` only when `T: Tag`, so for `Boxed[Job]`
+// only `A` provides `m` and the call is not ambiguous.
+interface Tag {
+    fn tag(self) -> Int
+}
+interface A {
+    fn m(self) -> Int
+}
+interface B {
+    fn m(self) -> Int
+}
+struct Boxed[T] {
+    value: T,
+}
+impl[T] A for Boxed[T] {
+    fn m(self) -> Int {
+        1
+    }
+}
+impl[T: Tag] B for Boxed[T] {
+    fn m(self) -> Int {
+        self.value.tag()
+    }
+}
+struct Job {}
+fn main() uses io {
+    let b = Boxed { value: Job {} }
+    print(b.m())
+}

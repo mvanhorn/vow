@@ -2,7 +2,7 @@
 fn largest[T](xs: [T]) -> T? {
     var best: T? = None
     for x in xs {
-        if best.is_none() || x > best.unwrap() { // error: E0307
+        if best.is_none() || x > best.unwrap() { // error: E0307 @30-47
             best = Some(x)
         }
     }

@@ -1,0 +1,30 @@
+// spec: 9.5
+// mode: check
+interface Sized {
+    fn size(self, scale: Int) -> Int
+        requires scale > 0
+}
+
+struct Box {}
+
+impl Sized for Box {
+    fn size(self, scale: Int) -> Int
+        ensures result == scale
+    {
+        scale
+    }
+}
+
+fn push_twice(inout xs: [Int], x: Int)
+    ensures xs.len() == old(xs.len()) + 2
+{
+    xs.push(x)
+    xs.push(x)
+}
+
+fn main() {
+    var xs = [1]
+    push_twice(inout xs, 2)
+    let b = Box {}
+    let _ = b.size(3)
+}

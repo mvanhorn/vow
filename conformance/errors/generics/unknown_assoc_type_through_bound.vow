@@ -1,0 +1,6 @@
+// spec: 7.6
+fn first_of[I: Iterator](it: I) -> I.Elem? { // error: E0235 @38-42
+    None
+}
+
+fn main() {}

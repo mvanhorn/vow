@@ -1,5 +1,5 @@
 // spec: 1.10, 6.6
 fn main() uses io {
-    let xs = [1, 2].map(|x| x + 1) // error: E0126
+    let xs = [1, 2].map(|x| x + 1) // error: E0126 @25-28
     print(xs)
 }

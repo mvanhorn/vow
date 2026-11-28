@@ -1,6 +1,9 @@
 //! Patterns (chapter 5): checking them against a type, the names they
 //! bind, and exhaustiveness of `match`.
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+
 use vow_diag::{Diagnostic, Safety, Span};
 use vow_hir::items::ItemKind;
 use vow_hir::ItemId;
@@ -158,10 +161,32 @@ impl Infer<'_> {
             OR_PAT => {
                 let alts = sub_patterns(p);
                 let mut first: Option<Vec<String>> = None;
+                let mut first_types: Vec<(String, Ty)> = Vec::new();
                 for a in &alts {
                     self.check_pattern(a, t);
                     let mut names = Vec::new();
-                    self.pattern_bindings(a, &Ty::Error, &mut names);
+                    self.pattern_bindings(a, t, &mut names);
+                    // The same name must have the same type in every
+                    // alternative (5.6).
+                    if first_types.is_empty() {
+                        first_types = names.iter().map(|b| (b.0.clone(), b.1.clone())).collect();
+                    } else if let Some((name, ft, at, span)) = names.iter().find_map(|b| {
+                        let (_, ft) = first_types.iter().find(|(n, _)| *n == b.0)?;
+                        let (ft, at) = (self.resolve(ft), self.resolve(&b.1));
+                        (!ft.has_unknowns()
+                            && !at.has_unknowns()
+                            && !matches!(ft, Ty::Error)
+                            && !matches!(at, Ty::Error)
+                            && ft != at)
+                            .then(|| (b.0.clone(), ft, at, b.2))
+                    }) {
+                        let (fs, as_) = (self.show(&ft), self.show(&at));
+                        let d = Diagnostic::error("E0503", self.loc(span), format!("`{name}` has type `{fs}` in one alternative and `{as_}` in another"))
+                            .label(format!("`{as_}` here"))
+                            .note("each alternative of `|` must bind the same names with the same types, so the arm's body can use them whichever matched (5.6)");
+                        self.err(d);
+                        break;
+                    }
                     let mut ns: Vec<String> = names.into_iter().map(|b| b.0).collect();
                     ns.sort();
                     match &first {
@@ -201,8 +226,26 @@ impl Infer<'_> {
                 }
             }
             RANGE_PAT => {
-                for s in sub_patterns(p) {
-                    self.check_pattern(&s, t);
+                let subs = sub_patterns(p);
+                for s in &subs {
+                    self.check_pattern(s, t);
+                }
+                let bound = |i: usize| {
+                    subs.get(i).and_then(|b| {
+                        let text: String =
+                            b.text().chars().filter(|c| !c.is_whitespace()).collect();
+                        parse_int(&text)
+                    })
+                };
+                let inclusive = p.token(DOT2EQ).is_some();
+                if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
+                    if hi < lo || (!inclusive && hi == lo) {
+                        let op = if inclusive { "..=" } else { ".." };
+                        let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{lo}{op}{hi}` matches no value"))
+                            .label("empty range")
+                            .note("a range pattern must match at least one value (5.2); `a..b` excludes `b` and `a..=b` includes it");
+                        self.err(d);
+                    }
                 }
             }
             UNIT_PAT => {
@@ -336,10 +379,15 @@ impl Infer<'_> {
                         }
                         self.positional(&subs, &fields);
                     }
-                    PatPath::Const(ct, _) => {
+                    PatPath::Const(ct, id) => {
                         if !unknown && !self.unify(&ct, t) {
                             let s = self.show(&ct);
                             self.pattern_mismatch(p, &format!("`{s}`"), &rt);
+                        } else if crate::consts::const_is_nan(self.db, id) {
+                            let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), "this constant is NaN, which cannot be a pattern")
+                                .label("NaN")
+                                .note("float patterns compare with the total order, where NaN equals nothing a program can rely on (5.2); test it with `x.is_nan()` in a guard");
+                            self.err(d);
                         }
                     }
                     PatPath::Struct(s) => {
@@ -634,6 +682,17 @@ impl Infer<'_> {
         }
     }
 
+    /// The constant a pattern path names, without reporting anything.
+    fn pat_const_quiet(&mut self, path: &SyntaxNode, t: &Ty) -> Option<ItemId> {
+        let n = self.diags.len();
+        let r = match self.pat_path(path, t) {
+            PatPath::Const(_, id) => Some(id),
+            _ => None,
+        };
+        self.diags.truncate(n);
+        r
+    }
+
     /// Resolves a variant path without reporting.
     fn pat_path_quiet(&mut self, path: &SyntaxNode, t: &Ty) -> Option<(ItemId, u32)> {
         let n = self.diags.len();
@@ -652,11 +711,26 @@ impl Infer<'_> {
             return;
         }
         let rows = vec![vec![self.lower_pat(p, &rt)]];
-        if let Some(w) = self.useful_witness(&rows, std::slice::from_ref(&rt)) {
+        let w = match self.useful_witness(&rows, std::slice::from_ref(&rt)) {
+            Ok(w) => w,
+            Err(TooComplex) => {
+                let text = p.text().trim().to_string();
+                let d = Diagnostic::error("E0501", self.loc(p.trimmed_span()), format!("the pattern `{text}` in {where_} is too complex to show that it matches every value"))
+                    .label("too complex to check")
+                    .note("the pattern must be shown to match every value (5.8), and this one has too many cases to check; split it, or `match` on the value");
+                self.err(d);
+                return;
+            }
+        };
+        if let Some(w) = w {
             let text = p.text().trim().to_string();
             let mut d = Diagnostic::error("E0501", self.loc(p.trimmed_span()), format!("the pattern `{text}` in {where_} might not match: `{}` is not covered", w.join(", ")))
                 .label("refutable pattern")
-                .note("a `let` pattern must match every value; use `let ... else { ... }` or `match` for patterns that can fail (5.6)");
+                .note(if where_ == "a `let`" {
+                    "a `let` pattern must match every value; use `let ... else { ... }` or `match` for patterns that can fail (5.8)".to_string()
+                } else {
+                    format!("the pattern in {where_} must match every value (5.8); take the value whole and `match` on it inside")
+                });
             if where_ == "a `let`" {
                 if let Some(stmt) = self.body_root.clone().and_then(|r| {
                     r.descendants()
@@ -692,8 +766,7 @@ impl Infer<'_> {
             };
             let row = vec![self.lower_pat(&p, &rt)];
             // W0004: an arm whose values earlier arms already match (5.9).
-            let expanded: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand_or(r)).collect();
-            if !self.useful(&expanded, &row, std::slice::from_ref(&rt), 0) {
+            if !self.is_useful(&rows, &row, std::slice::from_ref(&rt)) {
                 let d = Diagnostic::error("W0004", self.loc(p.trimmed_span()), "this arm can never match")
                     .label("unreachable arm")
                     .note("arms are tried in order, and the arms before this one already match every value it matches (5.9); move it before the more general arm, or remove it");
@@ -703,7 +776,17 @@ impl Infer<'_> {
                 rows.push(row);
             }
         }
-        if let Some(w) = self.useful_witness(&rows, std::slice::from_ref(&rt)) {
+        let w = match self.useful_witness(&rows, std::slice::from_ref(&rt)) {
+            Ok(w) => w,
+            Err(TooComplex) => {
+                let d = Diagnostic::error("E0506", self.loc(n.first_token().map(|t| t.span()).unwrap_or(n.trimmed_span())), "this `match` is too complex to show that it covers every value")
+                    .label("too complex to check")
+                    .note("a `match` must be shown to handle every possible value (5.9), and this one has too many cases to check; add `_ =>` for the rest, or match in steps");
+                self.err(d);
+                return;
+            }
+        };
+        if let Some(w) = w {
             let missing = w.join(", ");
             let mut d = Diagnostic::error("E0506", self.loc(n.first_token().map(|t| t.span()).unwrap_or(n.trimmed_span())), format!("this `match` does not cover `{missing}`"))
                 .label("not exhaustive")
@@ -733,7 +816,7 @@ impl Infer<'_> {
 
 // ----- Exhaustiveness by usefulness (Maranget) -----
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Pat {
     Wild,
     /// A constructor with sub-patterns.
@@ -741,7 +824,7 @@ pub enum Pat {
     Or(Vec<Pat>),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ctor {
     Variant(u32),
     Bool(bool),
@@ -749,8 +832,14 @@ pub enum Ctor {
     Struct,
     /// An integer interval, inclusive.
     Int(i128, i128),
-    /// A list of exactly n elements, or at least n with a rest.
-    List(usize, bool),
+    /// A list of exactly n elements.
+    List(usize),
+    /// Lists of at least `pre + suf` elements, with columns for the first
+    /// `pre` and the last `suf`. Constructors of the type only.
+    VarList(usize, usize),
+    /// A list pattern with a rest: `[a, .., z]` is `ListRest(1, 1)` and
+    /// `[a, ..]` is `ListRest(1, 0)`. Patterns only.
+    ListRest(usize, usize),
     /// A literal of a type with infinitely many values.
     Other(String),
 }
@@ -824,7 +913,21 @@ impl Infer<'_> {
                         }
                         Pat::Ctor(Ctor::Variant(i), ps)
                     }
-                    None => Pat::Ctor(Ctor::Other(p.text()), Vec::new()),
+                    None => {
+                        // A constant stands for its value (5.2).
+                        let v = self
+                            .pat_const_quiet(&path, &rt)
+                            .and_then(|id| crate::consts::const_value(self.db, id));
+                        match v {
+                            Some(crate::consts::ConstValue::Bool(b)) => {
+                                Pat::Ctor(Ctor::Bool(b), Vec::new())
+                            }
+                            Some(crate::consts::ConstValue::Int(i)) => {
+                                Pat::Ctor(Ctor::Int(i, i), Vec::new())
+                            }
+                            None => Pat::Ctor(Ctor::Other(p.text()), Vec::new()),
+                        }
+                    }
                 }
             }
             STRUCT_PAT => {
@@ -863,16 +966,12 @@ impl Infer<'_> {
                     .map(|s| self.lower_pat(s, &elem))
                     .collect();
                 if has_rest {
-                    // Elements after the rest are matched from the end; for
-                    // coverage, treat the pattern as "at least n".
+                    // Elements after the rest are matched from the end.
                     let n = fixed.len();
                     let before = subs.iter().position(|s| s.kind() == REST_PAT).unwrap_or(0);
-                    if before == n {
-                        return Pat::Ctor(Ctor::List(n, true), fixed);
-                    }
-                    return Pat::Ctor(Ctor::List(n, true), vec![Pat::Wild; n]);
+                    return Pat::Ctor(Ctor::ListRest(before, n - before), fixed);
                 }
-                Pat::Ctor(Ctor::List(fixed.len(), false), fixed)
+                Pat::Ctor(Ctor::List(fixed.len()), fixed)
             }
             _ => Pat::Wild,
         }
@@ -898,6 +997,9 @@ impl Infer<'_> {
     }
 
     /// The constructors of a type, or `None` when it has too many to list.
+    /// `column` is the first column of the rows, which decides how integer
+    /// ranges are split and how long a list must be to stand for all longer
+    /// ones.
     fn ctors(&self, t: &Ty, column: &[&Pat]) -> Option<Vec<(Ctor, Vec<Ty>)>> {
         let b = &self.b;
         match t {
@@ -926,14 +1028,19 @@ impl Infer<'_> {
                 }
                 if Some(*h) == b.list {
                     let elem = args.first().cloned().unwrap_or(Ty::Error);
-                    let mut max = 0;
+                    // Lists shorter than `len` by their exact length; all
+                    // longer ones by one constructor whose first `pre` and
+                    // last `suf` elements are columns. `len` is long enough
+                    // that no pattern's prefix and suffix meet (5.9).
+                    let (mut exact, mut pre, mut suf) = (None::<usize>, 0, 0);
                     for p in column {
-                        list_len(p, &mut max);
+                        list_shape(p, &mut exact, &mut pre, &mut suf);
                     }
-                    let mut out: Vec<(Ctor, Vec<Ty>)> = (0..=max)
-                        .map(|n| (Ctor::List(n, false), vec![elem.clone(); n]))
+                    let len = exact.map_or(0, |n| n + 1).max(pre + suf);
+                    let mut out: Vec<(Ctor, Vec<Ty>)> = (0..len)
+                        .map(|n| (Ctor::List(n), vec![elem.clone(); n]))
                         .collect();
-                    out.push((Ctor::List(max + 1, true), vec![elem.clone(); max + 1]));
+                    out.push((Ctor::VarList(len - suf, suf), vec![elem.clone(); len]));
                     return Some(out);
                 }
                 match info(self.db, *h).map(|i| i.kind) {
@@ -988,167 +1095,31 @@ impl Infer<'_> {
         }
     }
 
-    /// A value not matched by any row, as text per column, or `None` if the
-    /// rows cover everything.
-    pub fn useful_witness(&self, rows: &[Vec<Pat>], tys: &[Ty]) -> Option<Vec<String>> {
-        let rows: Vec<Vec<Pat>> = rows.iter().flat_map(|r| expand_or(r)).collect();
-        self.witness(&rows, tys, 0)
-    }
-
-    fn witness(&self, rows: &[Vec<Pat>], tys: &[Ty], depth: u32) -> Option<Vec<String>> {
-        if tys.is_empty() {
-            return if rows.is_empty() {
-                Some(Vec::new())
-            } else {
-                None
-            };
+    /// A value not matched by any row, as text per column; `None` if the
+    /// rows cover everything. `Err` when the match is too complex to decide
+    /// within the step budget: the caller must not treat that as covered.
+    pub fn useful_witness(
+        &self,
+        rows: &[Vec<Pat>],
+        tys: &[Ty],
+    ) -> Result<Option<Vec<String>>, TooComplex> {
+        let u = Usefulness::new(self);
+        let rows = normalize(rows);
+        let w = u.witness(&rows, tys);
+        if u.over.get() {
+            return Err(TooComplex);
         }
-        if depth > 40 {
-            return None;
-        }
-        let t = &tys[0];
-        let column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
-        let any_ctor = column.iter().any(|p| matches!(p, Pat::Ctor(..)));
-        let all = if any_ctor {
-            self.ctors(t, &column)
-        } else {
-            None
-        };
-        match all {
-            Some(ctors) => {
-                // Constructors no row names explicitly.
-                let missing: Vec<&(Ctor, Vec<Ty>)> = ctors
-                    .iter()
-                    .filter(|(c, ftys)| {
-                        !rows.iter().any(|r| {
-                            matches!(r[0], Pat::Ctor(..)) && specialize(r, c, ftys.len()).is_some()
-                        })
-                    })
-                    .collect();
-                if let Some((mc, mtys)) = missing.first() {
-                    // Incomplete: only rows starting with a wildcard can
-                    // cover the missing constructor.
-                    let defaults: Vec<Vec<Pat>> = rows
-                        .iter()
-                        .filter(|r| matches!(r[0], Pat::Wild))
-                        .map(|r| r[1..].to_vec())
-                        .collect();
-                    let w = self.witness(&defaults, &tys[1..], depth + 1)?;
-                    let args = vec!["_".to_string(); mtys.len()];
-                    let mut out = vec![self.show_ctor(t, mc, &args)];
-                    out.extend(w);
-                    return Some(out);
-                }
-                for (c, ftys) in ctors {
-                    let spec: Vec<Vec<Pat>> = rows
-                        .iter()
-                        .filter_map(|r| specialize(r, &c, ftys.len()))
-                        .collect();
-                    let mut sub_tys = ftys.clone();
-                    sub_tys.extend_from_slice(&tys[1..]);
-                    if let Some(w) = self.witness(&spec, &sub_tys, depth + 1) {
-                        let (args, rest) = w.split_at(ftys.len().min(w.len()));
-                        let mut out = vec![self.show_ctor(t, &c, args)];
-                        out.extend_from_slice(rest);
-                        return Some(out);
-                    }
-                }
-                None
-            }
-            None => {
-                // No constructor here, or too many to list: only wildcard
-                // rows cover the column.
-                let defaults: Vec<Vec<Pat>> = rows
-                    .iter()
-                    .filter(|r| matches!(r[0], Pat::Wild))
-                    .map(|r| r[1..].to_vec())
-                    .collect();
-                let w = self.witness(&defaults, &tys[1..], depth + 1)?;
-                let mut out = vec!["_".to_string()];
-                out.extend(w);
-                Some(out)
-            }
-        }
+        Ok(w)
     }
 
     /// Whether some value matches `q` and no row (usefulness, Maranget).
-    fn useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty], depth: u32) -> bool {
-        if q.is_empty() || rows.is_empty() {
-            return rows.is_empty();
-        }
-        if depth > 40 || tys.is_empty() {
-            return true;
-        }
-        let t = &tys[0];
-        match &q[0] {
-            Pat::Or(alts) => alts.iter().any(|a| {
-                let mut r = vec![a.clone()];
-                r.extend_from_slice(&q[1..]);
-                self.useful(rows, &r, tys, depth + 1)
-            }),
-            Pat::Ctor(c, args) => {
-                let mut column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
-                column.push(&q[0]);
-                let mut split: Vec<(Ctor, Vec<Ty>)> = match self.ctors(t, &column) {
-                    Some(all) => all
-                        .into_iter()
-                        .filter(|(k, f)| specialize(q, k, f.len()).is_some())
-                        .collect(),
-                    None => Vec::new(),
-                };
-                if split.is_empty() {
-                    split.push((c.clone(), vec![Ty::Error; args.len()]));
-                }
-                split.iter().any(|(k, ftys)| {
-                    let spec: Vec<Vec<Pat>> = rows
-                        .iter()
-                        .filter_map(|r| specialize(r, k, ftys.len()))
-                        .collect();
-                    let Some(sq) = specialize(q, k, ftys.len()) else {
-                        return false;
-                    };
-                    let mut sub = ftys.clone();
-                    sub.extend_from_slice(&tys[1..]);
-                    self.useful(&spec, &sq, &sub, depth + 1)
-                })
-            }
-            Pat::Wild => {
-                let column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
-                let any_ctor = column.iter().any(|p| matches!(p, Pat::Ctor(..)));
-                let all = if any_ctor {
-                    self.ctors(t, &column)
-                } else {
-                    None
-                };
-                if let Some(ctors) = all {
-                    let complete = ctors.iter().all(|(c, f)| {
-                        rows.iter().any(|r| {
-                            matches!(r[0], Pat::Ctor(..)) && specialize(r, c, f.len()).is_some()
-                        })
-                    });
-                    if complete {
-                        return ctors.iter().any(|(c, ftys)| {
-                            let spec: Vec<Vec<Pat>> = rows
-                                .iter()
-                                .filter_map(|r| specialize(r, c, ftys.len()))
-                                .collect();
-                            let Some(sq) = specialize(q, c, ftys.len()) else {
-                                return false;
-                            };
-                            let mut sub = ftys.clone();
-                            sub.extend_from_slice(&tys[1..]);
-                            self.useful(&spec, &sq, &sub, depth + 1)
-                        });
-                    }
-                }
-                let defaults: Vec<Vec<Pat>> = rows
-                    .iter()
-                    .filter(|r| matches!(r[0], Pat::Wild))
-                    .map(|r| r[1..].to_vec())
-                    .collect();
-                self.useful(&defaults, &q[1..], &tys[1..], depth + 1)
-            }
-        }
+    /// Too complex to decide counts as useful, so nothing is reported
+    /// unreachable that might not be.
+    pub fn is_useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> bool {
+        let u = Usefulness::new(self);
+        let rows = normalize(rows);
+        let r = u.useful(&rows, q, tys);
+        r || u.over.get()
     }
 
     fn show_ctor(&self, t: &Ty, c: &Ctor, args: &[String]) -> String {
@@ -1195,16 +1166,267 @@ impl Infer<'_> {
                 }
                 _ => "_".into(),
             },
-            Ctor::List(n, rest) => {
-                let mut items: Vec<String> = args.iter().take(*n).cloned().collect();
-                if *rest {
-                    items.push("..".into());
-                }
+            Ctor::List(_) => format!("[{}]", args.join(", ")),
+            Ctor::VarList(pre, _) => {
+                let mut items: Vec<String> = args.iter().take(*pre).cloned().collect();
+                items.push("..".into());
+                items.extend(args.iter().skip(*pre).cloned());
                 format!("[{}]", items.join(", "))
             }
+            Ctor::ListRest(..) => "[..]".into(),
             Ctor::Other(s) => s.clone(),
         }
     }
+}
+
+/// The match was too large to decide within the step budget (5.9).
+#[derive(Debug)]
+pub struct TooComplex;
+
+/// How many matrix steps a single `match` may take. Real matches take a
+/// few hundred; the budget only stops pathological ones, which are then
+/// rejected rather than accepted.
+const STEP_BUDGET: u64 = 200_000;
+
+type WitnessKey = (Vec<Vec<Pat>>, Vec<Ty>);
+type UsefulKey = (Vec<Vec<Pat>>, Vec<Pat>, Vec<Ty>);
+
+/// One exhaustiveness or reachability question, with its memo tables and
+/// step count. Rows never start with an or-pattern: `normalize` expands
+/// them, so every alternative is kept (5.6, 5.9).
+struct Usefulness<'a, 'db> {
+    cx: &'a Infer<'db>,
+    witness_memo: RefCell<HashMap<WitnessKey, Option<Vec<String>>>>,
+    useful_memo: RefCell<HashMap<UsefulKey, bool>>,
+    steps: Cell<u64>,
+    over: Cell<bool>,
+}
+
+impl<'a, 'db> Usefulness<'a, 'db> {
+    fn new(cx: &'a Infer<'db>) -> Self {
+        Usefulness {
+            cx,
+            witness_memo: RefCell::new(HashMap::new()),
+            useful_memo: RefCell::new(HashMap::new()),
+            steps: Cell::new(0),
+            over: Cell::new(false),
+        }
+    }
+
+    /// Counts a step; false once the budget is spent.
+    fn tick(&self) -> bool {
+        let n = self.steps.get() + 1;
+        self.steps.set(n);
+        if n > STEP_BUDGET {
+            self.over.set(true);
+        }
+        !self.over.get()
+    }
+
+    /// Charges the rows a step added, so or-patterns that multiply rows
+    /// spend the budget too. False once the budget is spent.
+    fn grow(&self, before: usize, after: &[Vec<Pat>]) -> bool {
+        if after.len() > before {
+            let n = self.steps.get() + (after.len() - before) as u64;
+            self.steps.set(n);
+            if n > STEP_BUDGET {
+                self.over.set(true);
+            }
+        }
+        !self.over.get()
+    }
+
+    /// The constructors to split the first column on, when any row names
+    /// one there.
+    fn split(&self, t: &Ty, column: &[&Pat]) -> Option<Vec<(Ctor, Vec<Ty>)>> {
+        if column.iter().any(|p| matches!(p, Pat::Ctor(..))) {
+            self.cx.ctors(t, column)
+        } else {
+            None
+        }
+    }
+
+    fn witness(&self, rows: &[Vec<Pat>], tys: &[Ty]) -> Option<Vec<String>> {
+        if tys.is_empty() {
+            return rows.is_empty().then(Vec::new);
+        }
+        // A row of wildcards matches everything that is left.
+        if rows
+            .iter()
+            .any(|r| r.iter().all(|p| matches!(p, Pat::Wild)))
+        {
+            return None;
+        }
+        if !self.tick() {
+            return None;
+        }
+        let key = (rows.to_vec(), tys.to_vec());
+        if let Some(w) = self.witness_memo.borrow().get(&key) {
+            return w.clone();
+        }
+        let w = self.witness_inner(rows, tys);
+        self.witness_memo.borrow_mut().insert(key, w.clone());
+        w
+    }
+
+    fn witness_inner(&self, rows: &[Vec<Pat>], tys: &[Ty]) -> Option<Vec<String>> {
+        let t = &tys[0];
+        let column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
+        let Some(ctors) = self.split(t, &column) else {
+            // No constructor here, or too many to list: only wildcard rows
+            // cover the column.
+            let d = defaults(rows);
+            if !self.grow(rows.len(), &d) {
+                return None;
+            }
+            let w = self.witness(&d, &tys[1..])?;
+            let mut out = vec!["_".to_string()];
+            out.extend(w);
+            return Some(out);
+        };
+        // A constructor no row names: only wildcard rows can cover it.
+        let missing = ctors.iter().find(|(c, ftys)| {
+            !rows
+                .iter()
+                .any(|r| matches!(r[0], Pat::Ctor(..)) && !specialize(r, c, ftys.len()).is_empty())
+        });
+        if let Some((mc, mtys)) = missing {
+            let d = defaults(rows);
+            if !self.grow(rows.len(), &d) {
+                return None;
+            }
+            let w = self.witness(&d, &tys[1..])?;
+            let args = vec!["_".to_string(); mtys.len()];
+            let mut out = vec![self.cx.show_ctor(t, mc, &args)];
+            out.extend(w);
+            return Some(out);
+        }
+        for (c, ftys) in &ctors {
+            let spec = specialize_all(rows, c, ftys.len());
+            if !self.grow(rows.len(), &spec) {
+                return None;
+            }
+            let mut sub = ftys.clone();
+            sub.extend_from_slice(&tys[1..]);
+            if let Some(w) = self.witness(&spec, &sub) {
+                let (args, rest) = w.split_at(ftys.len().min(w.len()));
+                let mut out = vec![self.cx.show_ctor(t, c, args)];
+                out.extend_from_slice(rest);
+                return Some(out);
+            }
+            if self.over.get() {
+                return None;
+            }
+        }
+        None
+    }
+
+    fn useful(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> bool {
+        if tys.is_empty() || q.is_empty() {
+            return rows.is_empty();
+        }
+        if rows.is_empty() {
+            return true;
+        }
+        if rows
+            .iter()
+            .any(|r| r.iter().all(|p| matches!(p, Pat::Wild)))
+        {
+            return false;
+        }
+        if !self.tick() {
+            return true;
+        }
+        let key = (rows.to_vec(), q.to_vec(), tys.to_vec());
+        if let Some(r) = self.useful_memo.borrow().get(&key) {
+            return *r;
+        }
+        let r = self.useful_inner(rows, q, tys);
+        self.useful_memo.borrow_mut().insert(key, r);
+        r
+    }
+
+    fn useful_inner(&self, rows: &[Vec<Pat>], q: &[Pat], tys: &[Ty]) -> bool {
+        let t = &tys[0];
+        if let Pat::Or(_) = &q[0] {
+            return dedup(expand_or(q))
+                .iter()
+                .any(|a| self.useful(rows, a, tys));
+        }
+        let mut column: Vec<&Pat> = rows.iter().map(|r| &r[0]).collect();
+        column.push(&q[0]);
+        let into = |c: &Ctor, ftys: &[Ty]| -> bool {
+            let spec = specialize_all(rows, c, ftys.len());
+            if !self.grow(rows.len(), &spec) {
+                return true;
+            }
+            let mut sub = ftys.to_vec();
+            sub.extend_from_slice(&tys[1..]);
+            dedup(specialize(q, c, ftys.len()))
+                .iter()
+                .any(|sq| self.useful(&spec, sq, &sub))
+        };
+        match &q[0] {
+            Pat::Ctor(c, args) => match self.split(t, &column) {
+                Some(all) => all
+                    .iter()
+                    .filter(|(k, f)| !specialize(q, k, f.len()).is_empty())
+                    .any(|(k, f)| into(k, f)),
+                None => into(c, &vec![Ty::Error; args.len()]),
+            },
+            _ => {
+                if let Some(ctors) = self.split(t, &column) {
+                    let complete = ctors.iter().all(|(c, f)| {
+                        rows.iter().any(|r| {
+                            matches!(r[0], Pat::Ctor(..)) && !specialize(r, c, f.len()).is_empty()
+                        })
+                    });
+                    if complete {
+                        return ctors.iter().any(|(c, f)| into(c, f));
+                    }
+                }
+                let d = defaults(rows);
+                if !self.grow(rows.len(), &d) {
+                    return true;
+                }
+                self.useful(&d, &q[1..], &tys[1..])
+            }
+        }
+    }
+}
+
+/// The rows whose first column is a wildcard, without that column.
+fn defaults(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
+    normalize(
+        &rows
+            .iter()
+            .filter(|r| matches!(r[0], Pat::Wild))
+            .map(|r| r[1..].to_vec())
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn specialize_all(rows: &[Vec<Pat>], c: &Ctor, n: usize) -> Vec<Vec<Pat>> {
+    dedup(rows.iter().flat_map(|r| specialize(r, c, n)).collect())
+}
+
+/// Every row with any or-pattern in its first column expanded into one row
+/// per alternative.
+fn normalize(rows: &[Vec<Pat>]) -> Vec<Vec<Pat>> {
+    dedup(rows.iter().flat_map(|r| expand_or(r)).collect())
+}
+
+/// The rows without repeats, in order. Overlapping alternatives such as
+/// `true | _` leave identical rows once specialized; a repeat changes no
+/// answer but would double the work at every column.
+fn dedup(rows: Vec<Vec<Pat>>) -> Vec<Vec<Pat>> {
+    if rows.len() < 2 {
+        return rows;
+    }
+    let mut seen = std::collections::HashSet::new();
+    rows.into_iter()
+        .filter(|r| seen.insert(r.clone()))
+        .collect()
 }
 
 fn expand_or(row: &[Pat]) -> Vec<Vec<Pat>> {
@@ -1222,33 +1444,46 @@ fn expand_or(row: &[Pat]) -> Vec<Vec<Pat>> {
 }
 
 /// The row with its first column specialized to constructor `c` of arity
-/// `n`, or `None` if the row does not match `c`.
-fn specialize(row: &[Pat], c: &Ctor, n: usize) -> Option<Vec<Pat>> {
+/// `n`: one row per alternative the result starts with, or none if the row
+/// does not match `c`.
+fn specialize(row: &[Pat], c: &Ctor, n: usize) -> Vec<Vec<Pat>> {
     let mut out: Vec<Pat> = match &row[0] {
         Pat::Wild => vec![Pat::Wild; n],
-        Pat::Or(_) => return None,
+        Pat::Or(_) => {
+            return expand_or(row)
+                .iter()
+                .flat_map(|r| specialize(r, c, n))
+                .collect()
+        }
         Pat::Ctor(pc, args) => {
             let covers = match (pc, c) {
                 (Ctor::Int(a, b), Ctor::Int(x, y)) => a <= x && y <= b,
-                (Ctor::List(pn, prest), Ctor::List(cn, crest)) => {
-                    if *prest {
-                        cn >= pn
-                    } else {
-                        !crest && pn == cn
-                    }
-                }
+                (Ctor::ListRest(p, sfx), Ctor::List(cn)) => *cn >= p + sfx,
+                (Ctor::ListRest(p, sfx), Ctor::VarList(cp, cs)) => p <= cp && sfx <= cs,
                 _ => pc == c,
             };
             if !covers {
-                return None;
+                return Vec::new();
             }
-            let mut a: Vec<Pat> = args.clone();
-            a.resize(n, Pat::Wild);
-            a
+            match pc {
+                // The elements after the rest line up with the end (5.5).
+                Ctor::ListRest(p, sfx) => {
+                    let mut a: Vec<Pat> = args[..*p].to_vec();
+                    a.resize(n.saturating_sub(*sfx), Pat::Wild);
+                    a.extend_from_slice(&args[*p..]);
+                    a.resize(n, Pat::Wild);
+                    a
+                }
+                _ => {
+                    let mut a: Vec<Pat> = args.clone();
+                    a.resize(n, Pat::Wild);
+                    a
+                }
+            }
         }
     };
     out.extend_from_slice(&row[1..]);
-    Some(expand_or(&out).into_iter().next().unwrap_or_default())
+    expand_or(&out)
 }
 
 fn collect_cuts(p: &Pat, cuts: &mut Vec<i128>) {
@@ -1262,10 +1497,16 @@ fn collect_cuts(p: &Pat, cuts: &mut Vec<i128>) {
     }
 }
 
-fn list_len(p: &Pat, max: &mut usize) {
+/// The longest exact list length, and the longest prefix and suffix of a
+/// list pattern with a rest, in `p`.
+fn list_shape(p: &Pat, exact: &mut Option<usize>, pre: &mut usize, suf: &mut usize) {
     match p {
-        Pat::Ctor(Ctor::List(n, _), _) => *max = (*max).max(*n),
-        Pat::Or(alts) => alts.iter().for_each(|a| list_len(a, max)),
+        Pat::Ctor(Ctor::List(n), _) => *exact = Some(exact.map_or(*n, |e| e.max(*n))),
+        Pat::Ctor(Ctor::ListRest(p, s), _) => {
+            *pre = (*pre).max(*p);
+            *suf = (*suf).max(*s);
+        }
+        Pat::Or(alts) => alts.iter().for_each(|a| list_shape(a, exact, pre, suf)),
         _ => {}
     }
 }

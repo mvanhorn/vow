@@ -1,0 +1,30 @@
+// spec: 5.5, 5.8, 5.9
+// mode: check
+// The twins of errors/patterns/list_*: every list matches one of these arms.
+fn kind(xs: [Bool]) -> Int {
+    match xs {
+        [] => 0,
+        [true, ..] => 1,
+        [.., false] => 2,
+        [false, .., true] => 3,
+    }
+}
+
+fn last(xs: [Bool]) -> Int {
+    match xs {
+        [] => 0,
+        [.., true] => 1,
+        [.., false] => 2,
+    }
+}
+
+fn ends(xs: [Int]) -> Int {
+    let [first, .., last] = xs else {
+        return 0
+    }
+    first + last
+}
+
+fn main() uses io {
+    print(kind([false, true]) + last([true]) + ends([1, 2, 3]))
+}

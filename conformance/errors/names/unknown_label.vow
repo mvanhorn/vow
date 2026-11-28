@@ -2,7 +2,7 @@
 fn main() uses io {
     for i in 0..3 {
         if i == 1 {
-            break outer // error: E0237
+            break outer // error: E0237 @19-24
         }
         print(i)
     }

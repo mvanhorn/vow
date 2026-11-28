@@ -1,0 +1,25 @@
+// spec: 6.7
+// mode: check
+// The twin of errors/effects/effect_in_constant: constants built from
+// literals, operators, other constants, constructors and pure calls.
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn double(n: Int) -> Int {
+    n * 2
+}
+
+const BASE: Int = 5
+const LIMIT: Int = double(BASE) + 1
+const ORIGIN: P = P { x: 0, y: 0 }
+const NAMES: [Str] = ["a", "b"]
+const PAIR: (Int, Str) = (1, "x")
+
+fn main() uses io {
+    print(LIMIT)
+    print(ORIGIN.x)
+    print(NAMES)
+    print(PAIR)
+}

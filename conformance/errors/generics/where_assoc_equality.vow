@@ -1,0 +1,24 @@
+// spec: 7.6
+interface Container {
+    type Item
+    fn items(self) -> [Self.Item]
+}
+
+struct Names {
+    all: [Str],
+}
+
+impl Container for Names {
+    type Item = Str
+    fn items(self) -> [Str] {
+        self.all
+    }
+}
+
+fn sum[C: Container](c: C) -> Int where C.Item == Int {
+    c.items().len()
+}
+
+fn main() uses io {
+    print(sum(Names { all: ["a"] })) // error: E0301 @11-36
+}

@@ -1,0 +1,22 @@
+// spec: 7.4
+interface Shape {
+    fn area(self) -> Float
+}
+
+struct Boxed[T] {
+    value: T,
+}
+
+impl[T] Shape for Boxed[T] {
+    fn area(self) -> Float {
+        1.0
+    }
+}
+
+impl Shape for Boxed[Int] { // error: E0232 @1-26
+    fn area(self) -> Float {
+        2.0
+    }
+}
+
+fn main() {}

@@ -1,6 +1,6 @@
 // spec: 7.9
 fn main() uses io {
-    for x in 42 { // error: E0313
+    for x in 42 { // error: E0313 @14-16
         print(x)
     }
 }

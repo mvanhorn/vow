@@ -5,5 +5,5 @@ enum Color {
 }
 
 fn main() uses io {
-    print(Color.Blue) // error: E0223
+    print(Color.Blue) // error: E0223 @17-21
 }

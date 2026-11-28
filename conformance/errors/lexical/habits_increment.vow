@@ -1,6 +1,6 @@
 // spec: 1.10
 fn main() uses io {
     var i = 0
-    i++ // error: E0120
+    i++ // error: E0120 @5-8
     print(i)
 }

@@ -320,7 +320,18 @@ impl<'a> Lower<'a> {
                         assoc.push((Arc::from(name.as_str()), ty));
                     }
                 }
-                if let Some(why) = not_object_safe(self.db, id) {
+                // Every associated type must be fixed: `any Source[Item = Int]`.
+                let unfixed = with_supers(self.db, id).into_iter().find_map(|i| {
+                    interface_assoc_names(self.db, i)
+                        .into_iter()
+                        .find(|a| !assoc.iter().any(|(n, _)| &**n == a.as_str()))
+                });
+                let why = not_object_safe(self.db, id).or_else(|| {
+                    unfixed.map(|a| {
+                        format!("its associated type `{a}` is not fixed; write `[{a} = ...]`")
+                    })
+                });
+                if let Some(why) = why {
                     let name = info(self.db, id).map(|i| i.name).unwrap_or_default();
                     let d = Diagnostic::error("E0233", self.loc(span), format!("`{name}` cannot be used with `any`: {why}"))
                         .label("not usable as `any`")
@@ -498,13 +509,15 @@ impl<'a> Lower<'a> {
             if segs.len() == 1 {
                 return Some(Resolved::Ty(st));
             }
-            return Some(self.assoc_of(st, &segs[1].0, segs[1].1, true));
+            let r = self.assoc_of(st, &segs[1].0, segs[1].1, true);
+            return Some(self.assoc_chain(r, &segs[2..]));
         }
         if let Some(p) = self.param(first).cloned() {
             if segs.len() == 1 {
                 return Some(Resolved::Ty(p.ty));
             }
-            return Some(self.assoc_of(p.ty, &segs[1].0, segs[1].1, false));
+            let r = self.assoc_of(p.ty, &segs[1].0, segs[1].1, false);
+            return Some(self.assoc_chain(r, &segs[2..]));
         }
         let names = self.names.clone();
         let def = if segs.len() == 1 {
@@ -619,6 +632,70 @@ impl<'a> Lower<'a> {
             );
         }
         self.err(d);
+    }
+
+    /// `Self.Iter.Item`: associated types of an associated type, through
+    /// the bounds the interface declares on it (7.6).
+    fn assoc_chain(&mut self, mut r: Resolved, rest: &[(String, Span)]) -> Resolved {
+        for (name, span) in rest {
+            let Resolved::Ty(base) = r else {
+                return r;
+            };
+            let mut found = None;
+            match &base {
+                Ty::Assoc(_, iface, an) => {
+                    'outer: for bi in assoc_bound_ifaces(self.db, *iface, an.clone()).clone() {
+                        for i in with_supers(self.db, bi) {
+                            if interface_assoc_names(self.db, i).iter().any(|n| n == name) {
+                                found = Some(Ty::Assoc(
+                                    Arc::new(base.clone()),
+                                    i,
+                                    Arc::from(name.as_str()),
+                                ));
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+                Ty::Named(..) => {
+                    let env = crate::interfaces::Env {
+                        db: self.db,
+                        b: &self.b,
+                        params: &self.params,
+                        preds: &[],
+                    };
+                    let idx =
+                        crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
+                    if let Ty::Named(h, _) = &base {
+                        for &imp in idx.for_head(*h) {
+                            if let Some((i, _)) = &impl_def(self.db, imp).iface {
+                                if let Some(t) = env.assoc(&base, *i, name) {
+                                    found = Some(t);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+                Ty::Error => return Resolved::Error,
+                _ => {}
+            }
+            match found {
+                Some(t) => r = Resolved::Ty(t),
+                None => {
+                    let d = Diagnostic::error(
+                        "E0235",
+                        self.loc(*span),
+                        format!("this type has no associated type `{name}`"),
+                    )
+                    .label("unknown associated type")
+                    .note("associated types come from the interfaces in a type's bounds (7.6)");
+                    self.err(d);
+                    return Resolved::Error;
+                }
+            }
+        }
+        r
     }
 
     /// `T.Item` or `Self.Item`.
@@ -870,6 +947,84 @@ pub fn interface_assoc_names(db: &dyn Db, iface: ItemId) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The interfaces an interface's associated type `name` is bounded by:
+/// `Iterator` for `type Iter: Iterator`.
+#[salsa::tracked]
+pub fn assoc_bound_ifaces(db: &dyn Db, iface: ItemId, name: Arc<str>) -> Vec<ItemId> {
+    let mut out = Vec::new();
+    let Some(n) = syntax(db, iface) else {
+        return out;
+    };
+    let mut cx = Lower::new(db, iface);
+    cx.report = false;
+    if let Some(l) = n.child(ITEM_LIST) {
+        for a in l.children_of(ASSOC_TYPE) {
+            if a.child_tokens()
+                .find(|t| t.kind() == IDENT)
+                .map(|t| t.text().to_string())
+                .as_deref()
+                != Some(&*name)
+            {
+                continue;
+            }
+            if let Some(bs) = a.child(BOUNDS) {
+                for c in bs.children() {
+                    if let Some(Bound::Iface { iface, .. }) = cx.bound(&c) {
+                        out.push(iface);
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What an interface requires of one of its associated types (7.6):
+/// `type Iter: Iterator where Self.Iter.Item == Self.Item`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+pub struct AssocDecl {
+    pub name: String,
+    pub bounds: Vec<Bound>,
+    pub eqs: Vec<(Ty, Ty)>,
+    pub preds: Vec<(Ty, Bound)>,
+}
+
+#[salsa::tracked]
+pub fn interface_assoc_decls(db: &dyn Db, iface: ItemId) -> Arc<Vec<AssocDecl>> {
+    let mut out = Vec::new();
+    let Some(n) = syntax(db, iface) else {
+        return Arc::new(out);
+    };
+    let mut cx = Lower::new(db, iface);
+    cx.report = false;
+    owner_context(db, iface, &mut cx);
+    cx.self_ty = Some(self_param(iface));
+    cx.self_iface = Some(iface);
+    if let Some(l) = n.child(ITEM_LIST) {
+        for a in l.children_of(ASSOC_TYPE) {
+            let Some(name) = a.child_tokens().find(|t| t.kind() == IDENT) else {
+                continue;
+            };
+            let mut d = AssocDecl {
+                name: name.text().to_string(),
+                ..AssocDecl::default()
+            };
+            if let Some(bs) = a.child(BOUNDS) {
+                d.bounds = bs.children().filter_map(|c| cx.bound(&c)).collect();
+            }
+            if let Some(w) = a.child(WHERE_CLAUSE) {
+                let mut g = Generics::default();
+                let start = cx.params.len();
+                cx.where_clause(&w, start, &mut g);
+                d.eqs = g.eqs;
+                d.preds = g.preds;
+            }
+            out.push(d);
+        }
+    }
+    Arc::new(out)
+}
+
 /// The interface and every interface it requires, transitively.
 pub fn with_supers(db: &dyn Db, iface: ItemId) -> Vec<ItemId> {
     let mut out = vec![iface];
@@ -974,6 +1129,111 @@ impl FnSig {
             })
             .map(|(i, _)| i)
             .collect()
+    }
+}
+
+/// The type parameters of `id` with function bounds whose values the body
+/// can run: those whose type appears in the type of a parameter binding the
+/// body mentions (8.5). A call performs the effects of what these are
+/// instantiated with, and no others. Found from the syntax, so it needs no
+/// other body's types; a function without a body runs all of them.
+#[salsa::tracked]
+pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
+    let sig = fn_sig(db, id).sig.clone();
+    let bounded: Vec<u32> = sig
+        .generics
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.bounds.iter().any(|b| matches!(b, Bound::Fn(_))))
+        .map(|(k, _)| k as u32)
+        .collect();
+    if bounded.is_empty() {
+        return Arc::new(Vec::new());
+    }
+    let Some(n) = syntax(db, id).filter(|_| sig.has_body) else {
+        return Arc::new(bounded);
+    };
+    let mentions = |t: &Ty| -> Vec<u32> {
+        let mut out = Vec::new();
+        t.walk(&mut |x| {
+            if let Ty::Param(o, k, _) = x {
+                if *o == id && bounded.contains(k) && !out.contains(k) {
+                    out.push(*k);
+                }
+            }
+        });
+        out
+    };
+    // Each name a parameter binds, with its type.
+    let mut binds: Vec<(String, Ty)> = Vec::new();
+    let pnodes: Vec<SyntaxNode> = n
+        .child(PARAM_LIST)
+        .map(|l| l.children_of(PARAM).collect())
+        .unwrap_or_default();
+    for (i, p) in sig.params.iter().enumerate() {
+        if !p.pattern {
+            binds.push((p.name.clone(), p.ty.clone()));
+            continue;
+        }
+        if let Some(pat) = pnodes
+            .get(i)
+            .and_then(|pn| pn.children().find(|c| crate::pats::is_pattern(c.kind())))
+        {
+            pattern_binds(&pat, &p.ty, &mut binds);
+        }
+    }
+    let used: std::collections::HashSet<String> = n
+        .descendants()
+        .filter(|d| d.kind() == PATH_EXPR)
+        .map(|d| d.text().trim().to_string())
+        .collect();
+    let mut out = Vec::new();
+    for (name, t) in &binds {
+        if used.contains(name) {
+            for k in mentions(t) {
+                if !out.contains(&k) {
+                    out.push(k);
+                }
+            }
+        }
+    }
+    out.sort();
+    Arc::new(out)
+}
+
+/// The names a parameter pattern binds, each with the part of `t` it holds.
+/// Where the pattern and type do not line up, a name gets all of `t`.
+fn pattern_binds(p: &SyntaxNode, t: &Ty, out: &mut Vec<(String, Ty)>) {
+    match (p.kind(), t) {
+        (BIND_PAT, _) => {
+            if let Some(name) = p.child_tokens().find(|t| t.kind() == IDENT) {
+                out.push((name.text().to_string(), t.clone()));
+            }
+            for c in p.children().filter(|c| crate::pats::is_pattern(c.kind())) {
+                pattern_binds(&c, t, out);
+            }
+        }
+        (TUPLE_PAT, Ty::Tuple(xs)) => {
+            let subs: Vec<SyntaxNode> = p
+                .children()
+                .filter(|c| crate::pats::is_pattern(c.kind()))
+                .collect();
+            if subs.len() == xs.len() && !subs.iter().any(|s| s.kind() == REST_PAT) {
+                for (s, x) in subs.iter().zip(xs.iter()) {
+                    pattern_binds(s, x, out);
+                }
+            } else {
+                for s in &subs {
+                    pattern_binds(s, t, out);
+                }
+            }
+        }
+        _ => {
+            for c in p.children() {
+                pattern_binds(&c, t, out);
+            }
+        }
     }
 }
 
@@ -1380,35 +1640,64 @@ pub fn const_ty(db: &dyn Db, id: ItemId) -> Ty {
 }
 
 /// Why an interface cannot be used as `any I` (7.10), naming the method.
+/// Read from the methods' syntax, not their lowered signatures: a method
+/// may mention `any I` of its own interface, and lowering that signature
+/// asks this question.
 pub fn not_object_safe(db: &dyn Db, iface: ItemId) -> Option<String> {
     for i in with_supers(db, iface) {
-        for (name, m) in interface_def(db, i).methods.iter() {
-            let sig = &fn_sig(db, *m).sig;
-            if sig.default {
+        for c in item_children(db, i).iter() {
+            let Some(it) = info(db, *c) else { continue };
+            if it.kind != ItemKind::Method {
                 continue;
             }
-            let mentions_self = |t: &Ty| {
-                let mut found = false;
-                t.walk(&mut |x| {
-                    if matches!(x, Ty::Param(_, u32::MAX, _)) {
-                        found = true;
-                    }
-                });
-                found
-            };
-            if sig.star || !sig.star_params().is_empty() {
-                return Some(format!("its method `{name}` declares `uses *`"));
-            }
-            if sig.self_param.is_none() {
-                return Some(format!("its method `{name}` does not take `self`"));
-            }
-            if !sig.generics.params.is_empty() {
-                return Some(format!("its method `{name}` has type parameters"));
-            }
-            if sig.params.iter().any(|p| mentions_self(&p.ty)) || mentions_self(&sig.ret) {
-                return Some(format!("its method `{name}` mentions `Self`"));
+            let Some(m) = syntax(db, *c) else { continue };
+            if let Some(why) = method_not_object_safe(&m) {
+                return Some(format!("its method `{}` {why}", it.name));
             }
         }
+    }
+    None
+}
+
+fn method_not_object_safe(m: &SyntaxNode) -> Option<&'static str> {
+    // A default method is not part of what an implementation provides.
+    if m.child(BLOCK).is_some() {
+        return None;
+    }
+    let star = |n: &SyntaxNode| {
+        n.descendants()
+            .filter(|d| d.kind() == EFFECTS)
+            .any(|e| e.token(STAR).is_some())
+    };
+    let params = m.child(PARAM_LIST);
+    let ret = m.child(RET_TYPE);
+    if m.child(EFFECTS).is_some_and(|e| e.token(STAR).is_some())
+        || params.as_ref().is_some_and(star)
+    {
+        return Some("declares `uses *`");
+    }
+    if params.as_ref().and_then(|p| p.child(SELF_PARAM)).is_none() {
+        return Some("does not take `self`");
+    }
+    if m.child(GENERIC_PARAMS)
+        .is_some_and(|g| g.children_of(GENERIC_PARAM).next().is_some())
+    {
+        return Some("has type parameters");
+    }
+    // `Self` other than `Self.Item`, whose associated type `any` fixes.
+    let mentions_self = |n: &SyntaxNode| {
+        let toks: Vec<_> = n.tokens().filter(|t| !t.kind().is_trivia()).collect();
+        toks.iter().enumerate().any(|(k, t)| {
+            t.kind() == SELF_TYPE_KW && toks.get(k + 1).is_none_or(|nx| nx.kind() != DOT)
+        })
+    };
+    let in_params = params.as_ref().is_some_and(|p| {
+        p.children()
+            .filter(|c| c.kind() != SELF_PARAM)
+            .any(|c| mentions_self(&c))
+    });
+    if in_params || ret.as_ref().is_some_and(mentions_self) {
+        return Some("mentions `Self`");
     }
     None
 }

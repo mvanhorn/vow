@@ -1,0 +1,10 @@
+// spec: 4.3, 7.7
+struct Money {
+    cents: Int,
+}
+
+fn main() uses io {
+    let a = Money { cents: 1 }
+    let b = Money { cents: 2 }
+    print(a + b) // error: E0307 @11-16
+}

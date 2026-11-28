@@ -1,5 +1,5 @@
 // spec: 4.5
 fn main() uses io {
     let f = fn(x: Int) => x
-    print(f == f) // error: E0304
+    print(f == f) // error: E0304 @11-17
 }

@@ -131,6 +131,21 @@ fn resolve_import(
     let std_names = std_module_names(db);
     let is_std_name = std_names.contains(&first);
     let pkg = &pkgs[me.package as usize];
+    // Module names are lowercase identifiers (11.1).
+    if let Some((seg, sspan)) = imp.path.iter().find(|(s, _)| {
+        !s.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+            || !s
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    }) {
+        return Err(Diagnostic::error(
+            "E0803",
+            Loc::abs(file, *sspan),
+            format!("`{seg}` is not a valid module name"),
+        )
+        .label("not a module name")
+        .note("module names are lowercase identifiers, so a file whose name is not one cannot be imported (11.1); rename the file in snake_case"));
+    }
     // 1. A module of this package.
     if let Some(&m) = ix.by_name.get(&(me.package, path.clone())) {
         if m == from {

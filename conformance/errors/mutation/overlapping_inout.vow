@@ -7,6 +7,6 @@ fn swap(inout a: Int, inout b: Int) {
 
 fn main() uses io {
     var xs = [1, 2]
-    swap(inout xs[0], inout xs[0]) // error: E0605
+    swap(inout xs[0], inout xs[0]) // error: E0605 @29-34
     print(xs)
 }

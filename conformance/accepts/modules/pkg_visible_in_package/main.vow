@@ -1,0 +1,8 @@
+// spec: 11.4
+// mode: check
+// pub(pkg) items are visible to every module of the same package.
+import helpers.{shared}
+
+fn main() uses io {
+    print(shared())
+}

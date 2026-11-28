@@ -1,0 +1,9 @@
+// spec: 4.11
+fn main() uses io {
+    var i = 0
+    while i < 3 {
+        i += 1
+        break i // error: E0301 @15-16
+    }
+    print(i)
+}

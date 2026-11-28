@@ -1,0 +1,15 @@
+// spec: 6.5
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn new() -> Counter {
+        Counter { count: 0 }
+    }
+}
+
+fn main() uses io {
+    let c = Counter.new()
+    print(c.new()) // error: E0231 @13-16
+}

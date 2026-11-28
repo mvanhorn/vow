@@ -8,7 +8,7 @@ struct Sq {
     side: Float,
 }
 
-impl Shape for Sq { // error: E0217
+impl Shape for Sq { // error: E0217 @1-18
     fn area(self) -> Float {
         self.side * self.side
     }

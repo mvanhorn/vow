@@ -1,0 +1,6 @@
+// spec: 4.5
+fn main() uses io {
+    let f = fn(x: Int) => x
+    let g = fn(x: Int) => x + 1
+    print(f < g) // error: E0304 @11-16
+}

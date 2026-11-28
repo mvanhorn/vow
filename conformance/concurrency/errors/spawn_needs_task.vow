@@ -2,7 +2,7 @@
 import task
 
 fn work() -> Int {
-    task.scope(fn(s) { // error: E0404
+    task.scope(fn(s) { // error: E0404 @5-7:7
         s.spawn(fn() => 1).join()
     })
 }

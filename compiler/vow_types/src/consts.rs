@@ -78,6 +78,53 @@ pub fn const_checks(db: &dyn Db, id: ItemId, _refs: &[(ItemId, Span)]) -> Vec<Di
     out
 }
 
+/// The value of a `Bool` or integer constant, for exhaustiveness (5.9).
+pub enum ConstValue {
+    Bool(bool),
+    Int(i128),
+}
+
+/// The value of constant `id` when it is a `Bool` or an integer.
+pub fn const_value(db: &dyn Db, id: ItemId) -> Option<ConstValue> {
+    if find_cycle(db, id).is_some() {
+        return None;
+    }
+    let n = syntax(db, id)?;
+    let e = exprs(&n).next()?;
+    let mut ev = Eval {
+        db,
+        names: Names::new(db, id.file(db)),
+        depth: 0,
+        panic: None,
+    };
+    match ev.eval(&e)? {
+        Val::Bool(b) => Some(ConstValue::Bool(b)),
+        Val::Int(i) => Some(ConstValue::Int(i)),
+        _ => None,
+    }
+}
+
+/// Whether constant `id` is a `Float` whose value is NaN, which cannot be a
+/// pattern (5.2).
+pub fn const_is_nan(db: &dyn Db, id: ItemId) -> bool {
+    if find_cycle(db, id).is_some() {
+        return false;
+    }
+    let Some(n) = syntax(db, id) else {
+        return false;
+    };
+    let Some(e) = exprs(&n).next() else {
+        return false;
+    };
+    let mut ev = Eval {
+        db,
+        names: Names::new(db, id.file(db)),
+        depth: 0,
+        panic: None,
+    };
+    matches!(ev.eval(&e), Some(Val::Float(f)) if f.is_nan())
+}
+
 fn find_cycle(db: &dyn Db, start: ItemId) -> Option<Vec<ItemId>> {
     let mut path = vec![start];
     fn dfs(db: &dyn Db, start: ItemId, path: &mut Vec<ItemId>, depth: u32) -> bool {
@@ -110,6 +157,7 @@ fn find_cycle(db: &dyn Db, start: ItemId) -> Option<Vec<ItemId>> {
 #[derive(Clone, Debug)]
 enum Val {
     Int(i128),
+    Float(f64),
     Bool(bool),
     Str(String),
     List(Vec<Val>),
@@ -132,6 +180,7 @@ impl Eval<'_> {
                 let t = e.first_token()?;
                 match t.kind() {
                     INT => crate::pats::parse_int(t.text()).map(Val::Int),
+                    FLOAT => t.text().replace('_', "").parse().ok().map(Val::Float),
                     TRUE_KW => Some(Val::Bool(true)),
                     FALSE_KW => Some(Val::Bool(false)),
                     _ => None,
@@ -180,7 +229,8 @@ impl Eval<'_> {
                 let op = e.first_token()?;
                 let v = self.eval(&exprs(e).next()?)?;
                 match (op.kind(), v) {
-                    (MINUS, Val::Int(i)) => Some(Val::Int(-i)),
+                    (MINUS, Val::Int(i)) => i.checked_neg().map(Val::Int),
+                    (MINUS, Val::Float(f)) => Some(Val::Float(-f)),
                     (BANG, Val::Bool(b)) => Some(Val::Bool(!b)),
                     _ => None,
                 }
@@ -216,8 +266,8 @@ impl Eval<'_> {
                 let b = self.eval(es.get(1)?)?;
                 match (a, b) {
                     (Val::Int(x), Val::Int(y)) => match op.kind() {
-                        PLUS => Some(Val::Int(x + y)),
-                        MINUS => Some(Val::Int(x - y)),
+                        PLUS => Some(Val::Int(x.checked_add(y)?)),
+                        MINUS => Some(Val::Int(x.checked_sub(y)?)),
                         STAR => Some(Val::Int(x.checked_mul(y)?)),
                         SLASH | PERCENT => {
                             if y == 0 {
@@ -232,6 +282,13 @@ impl Eval<'_> {
                         GT => Some(Val::Bool(x > y)),
                         LTEQ => Some(Val::Bool(x <= y)),
                         GTEQ => Some(Val::Bool(x >= y)),
+                        _ => None,
+                    },
+                    (Val::Float(x), Val::Float(y)) => match op.kind() {
+                        PLUS => Some(Val::Float(x + y)),
+                        MINUS => Some(Val::Float(x - y)),
+                        STAR => Some(Val::Float(x * y)),
+                        SLASH => Some(Val::Float(x / y)),
                         _ => None,
                     },
                     (Val::Str(x), Val::Str(y)) if op.kind() == PLUS => Some(Val::Str(x + &y)),

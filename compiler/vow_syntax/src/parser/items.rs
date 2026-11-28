@@ -13,12 +13,24 @@ const FN_HABITS: &[&str] = &["def", "func", "function", "fun"];
 
 pub(crate) fn source_file(p: &mut Parser) {
     p.start_root();
+    let mut after_item = false;
     loop {
         p.eat_separators();
         if p.at(EOF) {
             break;
         }
         p.begin_statement();
+        // Imports come first (11.3).
+        if p.at(IMPORT_KW) {
+            if after_item {
+                let span = p.current_span();
+                p.error("E0110", span, "imports come before other items")
+                    .label("import after an item")
+                    .note("a file starts with its imports, then its other items (11.3); move this import to the top");
+            }
+        } else if item_start(p) {
+            after_item = true;
+        }
         if !item(p) {
             // Not an item: report once and skip to the next line that could
             // start one.
@@ -558,6 +570,7 @@ fn variant(p: &mut Parser) {
     } else if p.at(L_BRACE) {
         // Named fields are not part of Vow (E0115).
         let open = p.current_span();
+        let name_end = p.prev_end();
         let body_start = p.current_span().start;
         p.start(FIELD_LIST);
         p.bump();
@@ -574,8 +587,7 @@ fn variant(p: &mut Parser) {
             if p.eat(COLON) {
                 let t0 = p.current_span().start;
                 ty(p);
-                let t1 = p.prev_end();
-                types.push(p.text_of(vow_diag::Span::new(t0, t1)).to_string());
+                types.push(p.text_of(p.since(t0)).to_string());
             }
             p.finish();
             if !p.eat(COMMA) {
@@ -585,7 +597,7 @@ fn variant(p: &mut Parser) {
         p.eat_newlines();
         let closed = p.eat(R_BRACE);
         p.finish();
-        let span = vow_diag::Span::new(body_start, p.prev_end());
+        let span = p.since(body_start);
         let d = p
             .error(
                 "E0115",
@@ -598,7 +610,9 @@ fn variant(p: &mut Parser) {
             );
         if closed {
             let fixed = format!("({})", types.join(", "));
-            d.fix_edit(Safety::Safe, format!("write `{fixed}`"), span, fixed);
+            // `Circle { r: Float }` becomes `Circle(Float)`.
+            let at = vow_diag::Span::new(name_end.min(span.start), span.end);
+            d.fix_edit(Safety::Safe, format!("write `{fixed}`"), at, fixed);
         }
         let _ = open;
     }

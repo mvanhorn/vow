@@ -1,0 +1,7 @@
+fn first<T>(xs: [T]) -> T? {
+    xs.first()
+}
+
+fn main() uses io {
+    print(first([1]))
+}

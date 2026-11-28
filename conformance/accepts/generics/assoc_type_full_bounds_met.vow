@@ -1,0 +1,22 @@
+// spec: 7.6
+// mode: check
+// Choices that meet a function bound and a bound with interface arguments.
+interface Conv[T] {
+    fn conv(self) -> T
+}
+interface Source {
+    type Item: Conv[Int]
+    type Run: fn() -> Int
+}
+struct Meters {}
+impl Conv[Int] for Meters {
+    fn conv(self) -> Int {
+        1
+    }
+}
+struct Box {}
+impl Source for Box {
+    type Item = Meters
+    type Run = fn() -> Int
+}
+fn main() {}

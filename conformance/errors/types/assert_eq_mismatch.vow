@@ -1,0 +1,5 @@
+// spec: 10.6
+// assert_eq needs both arguments to have the same type.
+fn main() {
+    assert_eq(1, "1") // error: E0301 @18-21
+}

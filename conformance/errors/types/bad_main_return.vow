@@ -1,4 +1,4 @@
 // spec: 6.9
-fn main() -> Int { // error: E0324
+fn main() -> Int { // error: E0324 @11-17
     0
 }

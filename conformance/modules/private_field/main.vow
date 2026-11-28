@@ -2,6 +2,6 @@
 import account
 
 fn main() uses io {
-    let a = account.Account { id: 1, balance: 5 } // error: E0203
+    let a = account.Account { id: 1, balance: 5 } // error: E0203 @38-45
     print(a)
 }

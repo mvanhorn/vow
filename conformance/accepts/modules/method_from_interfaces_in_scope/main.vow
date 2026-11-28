@@ -1,0 +1,11 @@
+// spec: 4.8, 11.3
+// mode: check
+// `other` also implements an interface with a method `m` for `P`, but this
+// module never imports it, so `p.m()` names `B.m` alone. The import of `B`
+// is used by the call.
+import shapes.{P, B}
+
+fn main() uses io {
+    let p = P { x: 1 }
+    print(p.m())
+}

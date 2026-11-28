@@ -2,7 +2,7 @@
 import fs
 
 fn load(path: Str) -> Result[Str, fs.FsError] {
-    fs.read(path) // error: E0404
+    fs.read(path) // error: E0404 @5-18
 }
 
 fn main() uses io {

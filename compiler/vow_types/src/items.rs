@@ -1,6 +1,7 @@
 //! Rules about items as a whole: names, duplicates, `main`, impls against
 //! their interfaces, attributes and foreign declarations.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use vow_db::Db;
@@ -12,7 +13,7 @@ use vow_syntax::{SyntaxKind::*, SyntaxNode};
 
 use crate::infer::show;
 use crate::lower::{
-    adt_def, attributes, b, fn_sig, impl_def, info, interface_def, syntax, with_supers,
+    adt_def, attributes, b, fn_sig, impl_def, info, interface_def, syntax, with_supers, ImplDef,
 };
 use crate::ty::{Effects, Ty};
 
@@ -170,6 +171,17 @@ impl Rules<'_> {
                 };
                 self.out.push(d);
             }
+            ItemKind::Const if !is_upper_snake(&it.name) => {
+                let fixed = upper_snake(&it.name);
+                let d = Diagnostic::error(
+                    "E0201",
+                    self.loc(it.name_span),
+                    format!("constant `{}` must be written in upper snake case", it.name),
+                )
+                .label(format!("write `{fixed}`"))
+                .note("constants are written in UPPER_SNAKE_CASE (6.7)");
+                self.out.push(d);
+            }
             _ => {}
         }
         match it.kind {
@@ -181,6 +193,9 @@ impl Rules<'_> {
             ItemKind::Impl => {
                 let methods = impl_def(self.db, self.id).methods.clone();
                 self.duplicate_methods(&methods);
+                if impl_def(self.db, self.id).iface.is_none() {
+                    self.earlier_impls();
+                }
                 self.implementation(&n)
             }
             ItemKind::Interface => {
@@ -610,6 +625,133 @@ impl Rules<'_> {
         }
     }
 
+    /// Checks this impl against the impls before it for the same type: an
+    /// inherent method defined twice (E0216, 6.5) and two implementations of
+    /// one interface that can apply to the same type (E0232, 7.4).
+    fn earlier_impls(&mut self) {
+        let d = impl_def(self.db, self.id);
+        let idx = crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
+        let bi = b(self.db);
+        // Impls that could apply to the same types: those with the same head
+        // item, and those whose self type has none (a tuple, a function or a
+        // type parameter), in program order before this one.
+        let Some(&me) = idx.pos.get(&salsa::plumbing::AsId::as_id(&self.id)) else {
+            return;
+        };
+        let rank = |x: &ItemId| {
+            idx.pos
+                .get(&salsa::plumbing::AsId::as_id(x))
+                .copied()
+                .unwrap_or(usize::MAX)
+        };
+        let mut candidates: Vec<ItemId> = match &d.self_ty {
+            Ty::Named(head, _) => idx
+                .for_head(*head)
+                .iter()
+                .chain(idx.other.iter())
+                .copied()
+                .filter(|x| rank(x) < me)
+                .collect(),
+            Ty::Param(..) => idx.seq[..me].to_vec(),
+            _ => idx.other.iter().copied().filter(|x| rank(x) < me).collect(),
+        };
+        // Only impls of the same interface, or two inherent impls, can
+        // conflict.
+        let my_iface = d.iface.as_ref().map(|i| i.0);
+        candidates.retain(|x| impl_def(self.db, *x).iface.as_ref().map(|i| i.0) == my_iface);
+        candidates.sort_by_key(rank);
+        for other in candidates {
+            let o = impl_def(self.db, other);
+            // The self type and the interface's arguments must all be equal
+            // under one choice of both impls' type arguments.
+            let whole = |t: &ImplDef| {
+                let mut xs = vec![t.self_ty.clone()];
+                if let Some((_, args)) = &t.iface {
+                    xs.extend(args.iter().cloned());
+                }
+                Ty::Tuple(xs.into())
+            };
+            let same_iface_shape = match (&d.iface, &o.iface) {
+                (Some((a, aa)), Some((b_, ba))) => a == b_ && aa.len() == ba.len(),
+                _ => false,
+            };
+            let unified = if same_iface_shape {
+                overlap(&whole(o.as_ref()), other, &whole(d.as_ref()), self.id)
+            } else {
+                overlap(&o.self_ty, other, &d.self_ty, self.id)
+            };
+            let Some(s) = unified else {
+                continue;
+            };
+            // Bounds a concrete type cannot meet leave the impls disjoint.
+            if !self.bounds_satisfiable(&[(other, o.as_ref()), (self.id, d.as_ref())], &s) {
+                continue;
+            }
+            let header = Span::new(0, d.self_span.end);
+            let other_header = Span::new(0, o.self_span.end);
+            match (&d.iface, &o.iface) {
+                (None, None) => {
+                    for (name, m) in &d.methods {
+                        let Some((_, first)) = o.methods.iter().find(|(n, _)| n == name) else {
+                            continue;
+                        };
+                        let span = info(self.db, *m)
+                            .map(|i| i.name_span)
+                            .unwrap_or(Span::at(0));
+                        let fspan = info(self.db, *first)
+                            .map(|i| i.name_span)
+                            .unwrap_or(Span::at(0));
+                        let e = Diagnostic::error("E0216", self.loc_of(*m, span), format!("method `{name}` is defined twice"))
+                            .label("second definition")
+                            .secondary(self.loc_of(*first, fspan), "first definition, in another `impl` block")
+                            .note("a type's methods share one namespace across all its `impl` blocks, and Vow has no overloading (6.5); rename one of them");
+                        self.out.push(e);
+                    }
+                }
+                (Some((a, _)), Some(_)) if same_iface_shape => {
+                    let iname = bi.display_name(self.db, *a);
+                    let tname = show(self.db, &bi, &d.self_ty);
+                    let e = Diagnostic::error("E0232", self.loc(header), format!("`{iname}` is already implemented for `{tname}`"))
+                        .label("conflicting implementation")
+                        .secondary(self.loc_of(other, other_header), "an implementation that also applies")
+                        .note("at most one implementation of an interface may apply to any type (7.4); remove one, or make their types disjoint");
+                    self.out.push(e);
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether every interface bound of the impls in `defs` can hold under
+    /// the unifier `s`. A bound on a parameter that stays generic can; one
+    /// whose parameter became a concrete type holds only if that type
+    /// implements the interface (7.4).
+    fn bounds_satisfiable(&self, defs: &[(ItemId, &ImplDef)], s: &Bindings) -> bool {
+        let owners: Vec<ItemId> = defs.iter().map(|(id, _)| *id).collect();
+        let bi = b(self.db);
+        let env = crate::interfaces::Env {
+            db: self.db,
+            b: &bi,
+            params: &[],
+            preds: &[],
+        };
+        defs.iter().all(|(id, d)| {
+            d.generics.params.iter().enumerate().all(|(k, gp)| {
+                let t = apply(&Ty::Param(*id, k as u32, gp.name.clone()), &owners, s);
+                let mut generic = false;
+                t.walk(&mut |x| generic |= matches!(x, Ty::Param(..) | Ty::Var(_) | Ty::Error));
+                generic
+                    || gp.bounds.iter().all(|bd| match bd {
+                        crate::lower::Bound::Iface { iface, .. } => {
+                            env.missing(&t, *iface, 0).is_none()
+                        }
+                        crate::lower::Bound::Fn(_) => true,
+                    })
+            })
+        })
+    }
+
     fn implementation(&mut self, n: &SyntaxNode) {
         let d = impl_def(self.db, self.id);
         let Some((iface, _)) = d.iface.clone() else {
@@ -644,6 +786,23 @@ impl Rules<'_> {
             self.out.push(e);
             return;
         }
+        self.earlier_impls();
+        // Every super-interface must be implemented too (7.3).
+        let env = crate::interfaces::Env {
+            db: self.db,
+            b: &bi,
+            params: &d.generics.params,
+            preds: &d.generics.preds,
+        };
+        for s in with_supers(self.db, iface).into_iter().skip(1) {
+            if env.missing(&d.self_ty, s, 0).is_some() {
+                let sname = bi.display_name(self.db, s);
+                let e = Diagnostic::error("E0307", self.loc(header), format!("`{tname}` implements `{iname}`, which requires `{sname}`, but `{tname}` does not implement `{sname}`"))
+                    .label(format!("needs `impl {sname} for {tname}`"))
+                    .note(format!("`{iname}` extends `{sname}`, so every implementer of `{iname}` must implement `{sname}` as well (7.3)"));
+                self.out.push(e);
+            }
+        }
         let idef = interface_def(self.db, iface);
         // Associated types.
         for a in &idef.assoc {
@@ -664,6 +823,7 @@ impl Rules<'_> {
                 return;
             }
         }
+        self.assoc_rules(n, iface, &iname, d.as_ref());
         // Required methods.
         let mut missing = Vec::new();
         for (name, m) in &idef.methods {
@@ -735,6 +895,210 @@ impl Rules<'_> {
             };
             let iargs = d.iface.as_ref().map(|x| x.1.clone()).unwrap_or_default();
             self.compare_method(*m, im, &d.self_ty, &iargs, &iname, &d.assoc);
+        }
+    }
+
+    /// Associated types of an implementation against the interface (7.6):
+    /// each is declared by the interface, defined once, and meets the
+    /// bounds and `where` equalities the interface puts on it.
+    fn assoc_rules(
+        &mut self,
+        n: &SyntaxNode,
+        iface: ItemId,
+        iname: &str,
+        d: &crate::lower::ImplDef,
+    ) {
+        let bi = b(self.db);
+        let supers = with_supers(self.db, iface);
+        let declared: Vec<String> = supers
+            .iter()
+            .flat_map(|i| crate::lower::interface_assoc_names(self.db, *i))
+            .collect();
+        let mut spans: Vec<(String, Span)> = Vec::new();
+        if let Some(list) = n.child(ITEM_LIST) {
+            for a in list.children_of(ASSOC_TYPE) {
+                let Some(tok) = a.child_tokens().find(|t| t.kind() == IDENT) else {
+                    continue;
+                };
+                let name = tok.text().to_string();
+                let ty_span = a
+                    .children()
+                    .find(|c| crate::lower::is_type_node(c.kind()))
+                    .map(|c| c.trimmed_span())
+                    .unwrap_or(tok.span());
+                if let Some((_, first)) = spans.iter().find(|(x, _)| *x == name) {
+                    let e = Diagnostic::error(
+                        "E0202",
+                        self.loc(tok.span()),
+                        format!("`type {name}` is defined twice in this implementation"),
+                    )
+                    .label("second definition")
+                    .secondary(self.loc(*first), "first definition")
+                    .note("an implementation fixes each associated type once (7.6)");
+                    self.out.push(e);
+                    continue;
+                }
+                if !declared.contains(&name) {
+                    let mut e = Diagnostic::error(
+                        "E0235",
+                        self.loc(tok.span()),
+                        format!("`{iname}` has no associated type `{name}`"),
+                    )
+                    .label("not in the interface")
+                    .note(format!(
+                        "an implementation defines exactly the associated types its interface declares (7.6); `{iname}` declares {}",
+                        if declared.is_empty() {
+                            "none".to_string()
+                        } else {
+                            declared
+                                .iter()
+                                .map(|x| format!("`{x}`"))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        }
+                    ));
+                    if let Some(c) =
+                        vow_diag::close_matches(&name, declared.iter().map(String::as_str)).first()
+                    {
+                        e = e.fix_edit(
+                            Safety::Suggestion,
+                            format!("write `{c}`"),
+                            self.loc(tok.span()),
+                            c.clone(),
+                        );
+                    }
+                    self.out.push(e);
+                }
+                spans.push((name, ty_span));
+            }
+        }
+        let env = crate::interfaces::Env {
+            db: self.db,
+            b: &bi,
+            params: &d.generics.params,
+            preds: &d.generics.preds,
+        };
+        let iargs = d.iface.as_ref().map(|x| x.1.clone()).unwrap_or_default();
+        let norm = |t: &Ty| -> Ty {
+            let t = t.subst(&|o, i| {
+                if i == u32::MAX {
+                    Some(d.self_ty.clone())
+                } else if o == iface {
+                    iargs.get(i as usize).cloned()
+                } else {
+                    None
+                }
+            });
+            norm_assoc(&env, &t, &d.self_ty, &d.assoc)
+        };
+        for i in &supers {
+            for decl in crate::lower::interface_assoc_decls(self.db, *i).iter() {
+                let Some((_, t)) = d.assoc.iter().find(|(x, _)| **x == decl.name) else {
+                    continue;
+                };
+                if t.has_unknowns() {
+                    continue;
+                }
+                let at = spans
+                    .iter()
+                    .find(|(x, _)| *x == decl.name)
+                    .map(|(_, s)| *s)
+                    .unwrap_or(Span::new(0, d.self_span.end));
+                let shown = show(self.db, &bi, t);
+                let mut checks: Vec<(Ty, ItemId, Vec<Ty>)> = Vec::new();
+                for bd in &decl.bounds {
+                    match bd {
+                        crate::lower::Bound::Iface {
+                            iface: bif, args, ..
+                        } => {
+                            checks.push((t.clone(), *bif, args.iter().map(&norm).collect()));
+                        }
+                        crate::lower::Bound::Fn(f) => {
+                            // A function bound: the chosen type must be a
+                            // function of that shape, with effects it allows.
+                            let want = Ty::Fn(std::sync::Arc::new(crate::ty::FnTy {
+                                star: false,
+                                ..(**f).clone()
+                            }));
+                            let fits = match t {
+                                Ty::Fn(g) => {
+                                    g.params.len() == f.params.len()
+                                        && g.params
+                                            .iter()
+                                            .zip(f.params.iter())
+                                            .all(|(a, b)| a.ty == norm(&b.ty) && a.inout == b.inout)
+                                        && g.ret == norm(&f.ret)
+                                        && (f.star || g.effects.minus(f.effects).is_empty())
+                                }
+                                _ => false,
+                            };
+                            if !fits && !t.has_unknowns() {
+                                let ws = show(self.db, &bi, &want);
+                                let e = Diagnostic::error(
+                                    "E0307",
+                                    self.loc(at),
+                                    format!("`{shown}` is not a `{ws}`, which `{iname}` requires of `type {}`", decl.name),
+                                )
+                                .label(format!("`type {} = {shown}`", decl.name))
+                                .note(format!("`{iname}` bounds its associated type `{}` by a function type, and every implementation's choice must be such a function (7.6)", decl.name));
+                                self.out.push(e);
+                            }
+                        }
+                    }
+                }
+                for (pt, bd) in &decl.preds {
+                    if let crate::lower::Bound::Iface {
+                        iface: bif, args, ..
+                    } = bd
+                    {
+                        checks.push((norm(pt), *bif, args.iter().map(&norm).collect()));
+                    }
+                }
+                for (ct, bif, bargs) in checks {
+                    if ct.has_unknowns() || contains_assoc(&ct) {
+                        continue;
+                    }
+                    if !env.implements_with_args(&ct, bif, &bargs) {
+                        let bname = if bargs.is_empty() {
+                            bi.display_name(self.db, bif)
+                        } else {
+                            let a: Vec<String> =
+                                bargs.iter().map(|x| show(self.db, &bi, x)).collect();
+                            format!("{}[{}]", bi.display_name(self.db, bif), a.join(", "))
+                        };
+                        let cs = show(self.db, &bi, &ct);
+                        let e = Diagnostic::error(
+                            "E0307",
+                            self.loc(at),
+                            format!("`{cs}` does not implement `{bname}`, which `{iname}` requires of `type {}`", decl.name),
+                        )
+                        .label(format!("`type {} = {shown}`", decl.name))
+                        .note(format!("`{iname}` declares a bound on its associated type `{}`, and every implementation's choice must meet it (7.6)", decl.name));
+                        self.out.push(e);
+                    }
+                }
+                for (l, r) in &decl.eqs {
+                    let (l, r) = (norm(l), norm(r));
+                    if l.has_unknowns()
+                        || r.has_unknowns()
+                        || contains_assoc(&l)
+                        || contains_assoc(&r)
+                    {
+                        continue;
+                    }
+                    if l != r {
+                        let (ls, rs) = (show(self.db, &bi, &l), show(self.db, &bi, &r));
+                        let e = Diagnostic::error(
+                            "E0301",
+                            self.loc(at),
+                            format!("`{iname}` requires these types to be equal, but they are `{ls}` and `{rs}`"),
+                        )
+                        .label(format!("`type {} = {shown}`", decl.name))
+                        .note(format!("the `where` clause on `type {}` in `{iname}` must hold for every implementation (7.6)", decl.name));
+                        self.out.push(e);
+                    }
+                }
+            }
         }
     }
 
@@ -903,6 +1267,44 @@ fn resolve_assoc(t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
     }
 }
 
+/// `t` with associated types of `self_ty` and of concrete types resolved.
+fn norm_assoc(env: &crate::interfaces::Env, t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
+    match t {
+        Ty::Assoc(base, i, name) => {
+            let base = norm_assoc(env, base, self_ty, assoc);
+            if &base == self_ty {
+                if let Some((_, t)) = assoc.iter().find(|(n, _)| n == name) {
+                    return t.clone();
+                }
+            }
+            env.assoc(&base, *i, name)
+                .unwrap_or_else(|| Ty::Assoc(Arc::new(base), *i, name.clone()))
+        }
+        Ty::Named(h, a) => Ty::Named(
+            *h,
+            a.iter()
+                .map(|x| norm_assoc(env, x, self_ty, assoc))
+                .collect(),
+        ),
+        Ty::Tuple(a) => Ty::Tuple(
+            a.iter()
+                .map(|x| norm_assoc(env, x, self_ty, assoc))
+                .collect(),
+        ),
+        _ => t.clone(),
+    }
+}
+
+fn contains_assoc(t: &Ty) -> bool {
+    let mut found = false;
+    t.walk(&mut |x| {
+        if matches!(x, Ty::Assoc(..)) {
+            found = true;
+        }
+    });
+    found
+}
+
 /// Equal types, treating unknown parts and type parameters leniently.
 fn same_shape(a: &Ty, b: &Ty) -> bool {
     match (a, b) {
@@ -918,6 +1320,132 @@ fn same_shape(a: &Ty, b: &Ty) -> bool {
             xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| same_shape(p, q))
         }
         (Ty::Fn(f), Ty::Fn(g)) => f.params.len() == g.params.len() && same_shape(&f.ret, &g.ret),
+        _ => a == b,
+    }
+}
+
+/// `MAX_RETRIES`, `PI_2`: upper case letters, digits and single underscores.
+fn is_upper_snake(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// `maxRetries` and `max_retries` both become `MAX_RETRIES`.
+fn upper_snake(name: &str) -> String {
+    let mut out = String::new();
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if c.is_ascii_uppercase() && prev_lower {
+            out.push('_');
+        }
+        prev_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+        out.push(c.to_ascii_uppercase());
+    }
+    out
+}
+
+/// Whether some type matches both `a` (written with the parameters of impl
+/// `a_id`) and `b` (with those of `b_id`).
+/// Whether some choice of type arguments for both impls makes `a` (written
+/// with `a_id`'s parameters) and `b` (with `b_id`'s) the same type (7.4).
+/// The parameters of both are unknowns of one shared substitution, so a
+/// parameter used twice must stand for one type everywhere.
+fn overlap(a: &Ty, a_id: ItemId, b: &Ty, b_id: ItemId) -> Option<Bindings> {
+    let mut s = HashMap::new();
+    unify(a, b, &[a_id, b_id], &mut s).then_some(s)
+}
+
+/// `t` with every bound parameter of `owners` replaced by what it stands for.
+fn apply(t: &Ty, owners: &[ItemId], s: &Bindings) -> Ty {
+    t.subst(&|o, i| {
+        if owners.contains(&o) {
+            s.get(&(o, i)).map(|x| apply(x, owners, s))
+        } else {
+            None
+        }
+    })
+}
+
+type Bindings = HashMap<(ItemId, u32), Ty>;
+
+/// Follows the bindings of a parameter of `owners` to what it stands for.
+fn walk(t: &Ty, owners: &[ItemId], s: &Bindings) -> Ty {
+    let mut t = t.clone();
+    while let Ty::Param(o, i, _) = &t {
+        match s.get(&(*o, *i)) {
+            Some(next) if owners.contains(o) => t = next.clone(),
+            _ => break,
+        }
+    }
+    t
+}
+
+/// Whether the unbound parameter `v` occurs in `t`.
+fn occurs(v: (ItemId, u32), t: &Ty, owners: &[ItemId], s: &Bindings) -> bool {
+    match walk(t, owners, s) {
+        Ty::Param(o, i, _) => (o, i) == v,
+        Ty::Named(_, xs) | Ty::Tuple(xs) => xs.iter().any(|x| occurs(v, x, owners, s)),
+        Ty::Fn(f) => {
+            f.params.iter().any(|p| occurs(v, &p.ty, owners, s)) || occurs(v, &f.ret, owners, s)
+        }
+        Ty::Any(_, bs) => bs.iter().any(|(_, x)| occurs(v, x, owners, s)),
+        Ty::Assoc(x, _, _) => occurs(v, &x, owners, s),
+        Ty::Var(_) | Ty::Error => false,
+    }
+}
+
+fn unify(a: &Ty, b: &Ty, owners: &[ItemId], s: &mut Bindings) -> bool {
+    let (a, b) = (walk(a, owners, s), walk(b, owners, s));
+    let var = |t: &Ty| match t {
+        Ty::Param(o, i, _) if owners.contains(o) => Some((*o, *i)),
+        _ => None,
+    };
+    match (var(&a), var(&b)) {
+        (Some(x), Some(y)) if x == y => return true,
+        (Some(x), _) => {
+            if occurs(x, &b, owners, s) {
+                return false;
+            }
+            s.insert(x, b);
+            return true;
+        }
+        (_, Some(y)) => {
+            if occurs(y, &a, owners, s) {
+                return false;
+            }
+            s.insert(y, a);
+            return true;
+        }
+        _ => {}
+    }
+    match (&a, &b) {
+        (Ty::Var(_) | Ty::Error, _) | (_, Ty::Var(_) | Ty::Error) => true,
+        (Ty::Named(x, xs), Ty::Named(y, ys)) => {
+            x == y
+                && xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(p, q)| unify(p, q, owners, s))
+        }
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+            xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(p, q)| unify(p, q, owners, s))
+        }
+        (Ty::Fn(f), Ty::Fn(g)) => {
+            f.params.len() == g.params.len()
+                && f.params
+                    .iter()
+                    .zip(g.params.iter())
+                    .all(|(p, q)| unify(&p.ty, &q.ty, owners, s))
+                && unify(&f.ret, &g.ret, owners, s)
+        }
+        (Ty::Any(x, _), Ty::Any(y, _)) => x == y,
         _ => a == b,
     }
 }

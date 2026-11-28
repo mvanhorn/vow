@@ -1,0 +1,21 @@
+// spec: 8.6
+// A call through a concrete type has the implementation's declared effects.
+interface Logger {
+    fn log(self, msg: Str) uses io
+}
+
+struct Loud {}
+
+impl Logger for Loud {
+    fn log(self, msg: Str) uses io {
+        print(msg)
+    }
+}
+
+fn quiet() {
+    Loud {}.log("x") // error: E0404 @5-21
+}
+
+fn main() uses io {
+    quiet()
+}

@@ -1,0 +1,14 @@
+// spec: 10.6
+// assert_eq needs a type implementing Eq and Show; a function field has neither.
+struct Handler {
+    run: fn(Int) -> Int,
+}
+
+fn twice(n: Int) -> Int {
+    n * 2
+}
+
+fn main() {
+    let h = Handler { run: twice }
+    assert_eq(h, h) // error: E0307 @5-20
+}

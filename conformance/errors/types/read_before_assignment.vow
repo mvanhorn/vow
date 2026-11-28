@@ -4,5 +4,5 @@ fn main() uses io {
     if true {
         label = "x"
     }
-    print(label) // error: E0311
+    print(label) // error: E0311 @11-16
 }

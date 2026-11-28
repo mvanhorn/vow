@@ -1,0 +1,11 @@
+// spec: 8.4, 13.2
+// A `uses *` parameter may not be sent to another task.
+import task
+
+fn run(f: fn() -> Int uses *) -> Int uses task {
+    task.scope(fn(s) {
+        s.spawn(fn() => f()).join() // error: E0407 @17-28
+    })
+}
+
+fn main() {}

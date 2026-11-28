@@ -1,0 +1,82 @@
+// spec: 7.1, 7.2, 7.4, 7.5, 7.6, 7.7, 7.8
+// mode: check
+// The twins of errors/generics/type_param_lowercase,
+// generic_struct_wrong_type_argument_count, multiple_bounds_missing_one,
+// where_bound_unsatisfied, extra_method_in_impl, default_override_mismatch,
+// where_assoc_bound_unsatisfied, show_defines_neither and
+// derived_part_lacks_interface.
+interface Shape {
+    fn area(self) -> Float
+    fn name(self) -> Str {
+        "shape"
+    }
+}
+
+struct Sq {
+    side: Float,
+}
+
+impl Shape for Sq {
+    fn area(self) -> Float {
+        self.side * self.side
+    }
+    fn name(self) -> Str {
+        "square"
+    }
+}
+
+struct Pair[A, B] {
+    first: A,
+    second: B,
+}
+
+struct Point {
+    x: Int,
+}
+
+impl Show for Point {
+    fn write_to(self, inout out: StrBuilder) {
+        out.push_str("P")
+        out.push(self.x)
+    }
+}
+
+struct Job {
+    id: Int,
+}
+
+fn first[T](xs: [T]) -> T? {
+    xs.first()
+}
+
+fn key_of[T: Eq + Hash](x: T) -> Int {
+    1
+}
+
+fn describe[T](s: T) -> Float where T: Shape {
+    s.area()
+}
+
+fn count_keys[I](it: I) -> Int where I: Iterator, I.Item: Hash {
+    it.count()
+}
+
+fn same[T: Eq](a: T, b: T) -> Bool {
+    a == b
+}
+
+fn largest[T: Ord](xs: [T]) -> T? {
+    xs.first()
+}
+
+fn main() uses io {
+    let p: Pair[Int, Str] = Pair { first: 1, second: "a" }
+    print(p.first)
+    print(first([1]))
+    print(key_of("k"))
+    print(describe(Sq { side: 1.0 }))
+    print(count_keys([1, 2].iter()))
+    print(Point { x: 1 })
+    print(same(Job { id: 1 }, Job { id: 1 }))
+    print(largest([[1], [2]]))
+}

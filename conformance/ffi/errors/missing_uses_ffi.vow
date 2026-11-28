@@ -1,6 +1,6 @@
 // spec: 18.2
 extern {
-    fn strlen(s: ffi.CStr) -> ffi.CSize // error: E0403
+    fn strlen(s: ffi.CStr) -> ffi.CSize // error: E0403 @8-14
 }
 
 fn main() {}

@@ -1,0 +1,14 @@
+// spec: 6.5
+struct Counter {
+    count: Int,
+}
+
+impl Counter {
+    fn get(self) -> Int {
+        self.count
+    }
+}
+
+fn main() uses io {
+    print(Counter.get()) // error: E0230 @11-24
+}

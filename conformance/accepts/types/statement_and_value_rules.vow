@@ -1,0 +1,36 @@
+// spec: 4.1, 4.2, 4.5, 4.7, 4.9, 6.6, 6.7, 10.3
+// mode: check
+// The twins of errors/types/discard_literal, discard_operator,
+// discard_variable, compare_int_float, index_int, if_without_else_value,
+// struct_literal_duplicate_field, closure_param_inferred_from_use,
+// try_in_closure and errors/names/constant_naming.
+const MAX_RETRIES: Int = 5
+
+struct P {
+    x: Int,
+    y: Int,
+}
+
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn main() uses io {
+    let n = 3
+    let _ = 42
+    let _ = n + 1
+    print(n == 3)
+    print(n.to_float() == 3.0)
+    let xs = [1, 2]
+    print(xs[0])
+    if n > 0 {
+        print(n)
+    }
+    let p = P { x: 1, y: 2 }
+    print(p.x + p.y)
+    let f = fn(x: Int) => x + 1
+    print(f(1))
+    let g = fn(s: Str) -> Result[Int, Str] { Ok(parse(s)? + 1) }
+    print(g("4").is_ok())
+    print(MAX_RETRIES)
+}

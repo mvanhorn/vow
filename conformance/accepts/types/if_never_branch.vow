@@ -1,0 +1,16 @@
+// spec: 4.9, 4.10
+// mode: check
+// The twin of errors/types/if_branch_mismatch: a branch or arm of type Never
+// joins any other type.
+fn pick(n: Int) -> Str {
+    let v = if n > 0 { "pos" } else { panic("negative") }
+    let w = match n {
+        0 => "zero",
+        _ => return v,
+    }
+    w
+}
+
+fn main() uses io {
+    print(pick(1))
+}

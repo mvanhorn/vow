@@ -1,0 +1,19 @@
+// spec: 7.6
+// Inside a generic function, `T.Item` is only itself: it is not `Str`.
+interface B {
+    type Item
+}
+
+struct I {}
+
+impl B for I {
+    type Item = Int
+}
+
+fn bad[T: B](x: T.Item) -> Str {
+    x // error: E0301 @5-6
+}
+
+fn main() uses io {
+    print(bad[I](42))
+}

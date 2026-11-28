@@ -1,6 +1,6 @@
 // spec: 3.3
 fn main() uses io {
     let x = 1
-    x = 2 // error: E0601
+    x = 2 // error: E0601 @5-6
     print(x)
 }

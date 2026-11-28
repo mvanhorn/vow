@@ -1,0 +1,4 @@
+fn main() uses io {
+    let m: Map[Str, Int] = {"a": 1}
+    print(m)
+}

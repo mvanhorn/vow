@@ -6,7 +6,7 @@ interface Greeter {
 struct Loud {}
 
 impl Greeter for Loud {
-    fn greet(self) -> Str uses io { // error: E0408
+    fn greet(self) -> Str uses io { // error: E0408 @27-34
         print("HI")
         "hi"
     }

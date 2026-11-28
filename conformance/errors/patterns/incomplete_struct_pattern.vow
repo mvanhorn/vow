@@ -5,6 +5,6 @@ struct P {
 }
 
 fn main() uses io {
-    let P { x } = P { x: 1, y: 2 } // error: E0505
+    let P { x } = P { x: 1, y: 2 } // error: E0505 @9-16
     print(x)
 }

@@ -1,0 +1,9 @@
+// spec: 7.4
+// Impls for a tuple type conflict like any others.
+interface Mark {}
+
+impl Mark for (Int, Bool) {}
+
+impl Mark for (Int, Bool) {} // error: E0232 @1-26
+
+fn main() {}

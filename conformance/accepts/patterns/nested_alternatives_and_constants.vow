@@ -1,0 +1,32 @@
+// spec: 5.9, 5.6, 5.2
+// mode: check
+// Every alternative inside a nested pattern counts, and a constant pattern
+// covers its value.
+const YES: Bool = true
+const ZERO: Int8 = 0
+
+fn pick(x: Option[(Bool, Int)]) -> Int {
+    match x {
+        None => 0,
+        Some((true | false, _)) => 1,
+    }
+}
+
+fn flag(b: Bool) -> Int {
+    match b {
+        YES => 1,
+        false => 0,
+    }
+}
+
+fn sign(n: Int8) -> Int {
+    match n {
+        ZERO => 0,
+        1..=127 => 1,
+        -128..=-1 => -1,
+    }
+}
+
+fn main() uses io {
+    print(pick(None) + flag(true) + sign(3))
+}

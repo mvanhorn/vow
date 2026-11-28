@@ -1,0 +1,17 @@
+// spec: 10.3
+// `?` needs the function's error type to be the same as the operand's or to
+// implement From of it. AppError has no From[Str] here.
+enum AppError {
+    Range(Int),
+}
+
+fn parse(s: Str) -> Result[Int, Str] {
+    s.parse_int().ok_or("bad")
+}
+
+fn checked(s: Str) -> Result[Int, AppError] {
+    let n = parse(s)? // error: E0309 @21-22
+    Ok(n)
+}
+
+fn main() {}

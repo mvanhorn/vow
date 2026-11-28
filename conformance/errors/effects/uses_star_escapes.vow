@@ -1,9 +1,9 @@
 // spec: 8.4
 struct Holder {
-    run: fn() uses *, // error: E0402
+    run: fn() uses *, // error: E0402 @20-21
 }
 
-fn make() -> fn() uses * { // error: E0402
+fn make() -> fn() uses * { // error: E0402 @24-25
     fn() {}
 }
 

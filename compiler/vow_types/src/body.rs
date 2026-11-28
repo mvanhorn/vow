@@ -125,6 +125,13 @@ fn check_fn(
     generics.extend(sig.generics.params.iter().cloned());
     cx.generics = generics.clone();
     cx.preds = sig.generics.preds.clone();
+    cx.assoc_eqs = sig
+        .generics
+        .eqs
+        .iter()
+        .filter(|(l, _)| matches!(l, Ty::Assoc(..)))
+        .cloned()
+        .collect();
     if let Some(o) = owner {
         if info(db, o).map(|i| i.kind) == Some(ItemKind::Impl) {
             cx.preds
@@ -165,6 +172,7 @@ fn check_fn(
             let_span: None,
             used: false,
             unused: None,
+            unsendable: None,
         });
     }
     let star = sig.star_params();
@@ -193,6 +201,7 @@ fn check_fn(
             let_span: None,
             used: false,
             unused: None,
+            unsendable: None,
         });
     }
     // Property test parameters: `test "name" for (x: T)`.
@@ -222,6 +231,7 @@ fn check_fn(
                 let_span: None,
                 used: false,
                 unused: None,
+                unsendable: None,
             });
         }
         if let Some(e) = exprs(&c).next() {
@@ -257,6 +267,9 @@ fn check_fn(
         let want = if unit { None } else { Some(&ret) };
         cx.discard_tail = unit;
         let t = cx.block(&body, want);
+        if let Some(tail) = crate::stmt::block_tail(&body) {
+            cx.star_escape(&tail);
+        }
         let diverged = cx.diverged || cx.is_never(&t);
         if !unit && !diverged {
             let last = body

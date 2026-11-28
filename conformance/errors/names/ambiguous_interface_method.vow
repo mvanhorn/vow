@@ -1,0 +1,29 @@
+// spec: 4.8
+interface Named {
+    fn name(self) -> Str
+}
+
+interface Titled {
+    fn name(self) -> Str
+}
+
+struct Dog {
+    age: Int,
+}
+
+impl Named for Dog {
+    fn name(self) -> Str {
+        "dog"
+    }
+}
+
+impl Titled for Dog {
+    fn name(self) -> Str {
+        "sir"
+    }
+}
+
+fn main() uses io {
+    let d = Dog { age: 3 }
+    print(d.name()) // error: E0222 @11-19
+}

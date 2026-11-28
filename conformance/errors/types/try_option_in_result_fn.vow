@@ -1,0 +1,8 @@
+// spec: 10.3
+// `?` on an option needs the enclosing function to return an option.
+fn first_len(words: [Str]) -> Result[Int, Str] {
+    let w = words.first()? // error: E0309 @26-27
+    Ok(w.len())
+}
+
+fn main() {}

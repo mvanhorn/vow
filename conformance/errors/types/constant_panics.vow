@@ -1,6 +1,6 @@
 // spec: 6.7
 const ITEMS: [Int] = [1, 2]
-const THIRD: Int = ITEMS[2] // error: E0326
+const THIRD: Int = ITEMS[2] // error: E0326 @20-28
 
 fn main() uses io {
     print(THIRD)

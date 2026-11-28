@@ -1,5 +1,5 @@
 // spec: 1.8, 16.11
 fn main() uses io {
-    let c = 'a' // error: E0103
+    let c = 'a' // error: E0103 @13-16
     print(c)
 }

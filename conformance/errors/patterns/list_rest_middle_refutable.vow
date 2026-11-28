@@ -1,0 +1,9 @@
+// spec: 5.5, 5.8
+fn ends(xs: [Int]) -> Int {
+    let [first, .., last] = xs // error: E0501 @9-26
+    first + last
+}
+
+fn main() uses io {
+    print(ends([1, 2, 3]))
+}

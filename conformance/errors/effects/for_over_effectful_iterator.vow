@@ -1,0 +1,29 @@
+// spec: 8.3, 8.5, 8.6
+// The loop calls `Ticks.next`, which uses io, so the function must declare it.
+struct Ticks {
+    n: Int,
+}
+
+impl Iterator for Ticks {
+    type Item = Int
+    fn next(inout self) -> Int? uses io {
+        print("tick")
+        if self.n == 0 {
+            return None
+        }
+        self.n -= 1
+        Some(self.n)
+    }
+}
+
+fn total() -> Int {
+    var t = 0
+    for x in Ticks { n: 2 } { // error: E0404 @14-28
+        t += x
+    }
+    t
+}
+
+fn main() uses io {
+    print(total())
+}

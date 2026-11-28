@@ -1,0 +1,22 @@
+// spec: 3.5
+struct Point {
+    x: Int,
+    y: Int,
+}
+
+fn move_to(inout p: Point, x: Int) {
+    p.x = x
+}
+
+fn grow(inout xs: [Int], n: Int) {
+    xs.push(n)
+}
+
+fn main() uses io {
+    var p = Point { x: 1, y: 2 }
+    var xs = [1]
+    move_to(inout p, p.y) // error: E0605 @22-25
+    grow(inout xs, xs.len()) // error: E0605 @20-22
+    print(p.x)
+    print(xs)
+}

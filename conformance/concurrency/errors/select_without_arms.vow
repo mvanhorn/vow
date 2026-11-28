@@ -2,5 +2,5 @@
 import task
 
 fn main() uses task {
-    select {} // error: E0902
+    select {} // error: E0902 @5-14
 }

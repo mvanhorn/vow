@@ -1,0 +1,69 @@
+// spec: 8.3, 8.5, 8.6
+// mode: check
+// The twins of errors/effects/*_effectful_iterator and
+// generic_instantiation_effect: each function declares io, and pure
+// iterators need nothing.
+struct Ticks {
+    n: Int,
+}
+
+impl Iterator for Ticks {
+    type Item = Int
+    fn next(inout self) -> Int? uses io {
+        print("tick")
+        if self.n == 0 {
+            return None
+        }
+        self.n -= 1
+        Some(self.n)
+    }
+}
+
+struct Quiet {
+    n: Int,
+}
+
+impl Iterator for Quiet {
+    type Item = Int
+    fn next(inout self) -> Int? {
+        if self.n == 0 {
+            return None
+        }
+        self.n -= 1
+        Some(self.n)
+    }
+}
+
+fn count[I: Iterator](it: I) -> Int {
+    var n = 0
+    for _ in it {
+        n += 1
+    }
+    n
+}
+
+fn total() -> Int uses io {
+    var t = 0
+    for x in Ticks { n: 2 } {
+        t += x
+    }
+    t + count(Ticks { n: 1 })
+}
+
+fn doubled() -> [Int] uses io {
+    Ticks { n: 1 }.map(fn(x) => x * 2).collect()
+}
+
+fn pure_total() -> Int {
+    var t = 0
+    for x in Quiet { n: 3 } {
+        t += x
+    }
+    t + count(Quiet { n: 2 }) + Quiet { n: 2 }.map(fn(x) => x + 1).fold(0, fn(a, b) => a + b)
+}
+
+fn main() uses io {
+    print(total())
+    print(doubled())
+    print(pure_total())
+}
