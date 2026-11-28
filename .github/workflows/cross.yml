@@ -111,7 +111,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build vow
-        run: cargo build --locked --release -p vow_cli
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install llvm@23
+            export LLVM_SYS_231_PREFIX="$(brew --prefix llvm@23)"
+            cargo build --locked --release -p vow_cli --features llvm
+          else
+            cargo build --locked --release -p vow_cli
+          fi
       # The install layout: <prefix>/bin/vow, <prefix>/lib/vow/bin/rust-lld
       # and <prefix>/lib/vow/<target>/ for each target.
       - uses: actions/download-artifact@v4
@@ -156,6 +163,10 @@ jobs:
             case "$t" in *windows*) suffix=.exe ;; esac
             "$prefix/bin/vow$exe" build --backend cranelift --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-release$suffix"
             "$prefix/bin/vow$exe" build --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-debug$suffix"
+            if [ "$RUNNER_OS" = macOS ]; then
+              "$prefix/bin/vow" build --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-llvm$suffix"
+              "$prefix/bin/vow" build --release --target "$t" conformance/run/panic_trace.vow -o "out/smoke-$t-panic$suffix"
+            fi
           done
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -204,6 +215,8 @@ jobs:
           done
           for d in smoke/*; do
             echo "== built on ${d#smoke/smoke-from-}"
-            python scripts/cross/check.py "$d" ${{ matrix.run }} || status=1
+            extra=()
+            if [ "${d##*/}" = smoke-from-macos-15 ]; then extra+=(--llvm); fi
+            python scripts/cross/check.py "$d" ${{ matrix.run }} "${extra[@]}" || status=1
           done
           exit $status

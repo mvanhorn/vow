@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verifies cross-built smoke binaries and runs the ones this host can.
 
-Usage: check.py <dir> --run <target>... [--qemu]
+Usage: check.py <dir> --run <target>... [--qemu] [--llvm]
 
 <dir> holds smoke binaries named smoke-<target>-<profile>[.exe], built from
 scripts/cross/smoke.vow on any host. Every binary's header is checked
@@ -20,6 +20,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 EXPECTED = (HERE / "smoke.out").read_text()
+PANIC = HERE.parents[1] / "conformance/run/panic_trace.vow"
+PANIC_OUT = PANIC.with_suffix(".out").read_text()
+PANIC_ERR = "".join(
+    ("  " if line.startswith("// stderr: at ") else "") + line.removeprefix("// stderr: ")
+    for line in PANIC.read_text().splitlines(keepends=True) if line.startswith("// stderr: ")
+)
 TARGETS = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
@@ -158,11 +164,12 @@ def main():
     run = [a for a in args[1:] if a in TARGETS]
     failed, ran = [], set()
     bins = sorted(p for p in d.iterdir() if p.name.startswith("smoke-"))
+    profiles = PROFILES + (("llvm", "panic") if "--llvm" in args else ())
     for p in bins:
         stem = p.name.removesuffix(".exe").removeprefix("smoke-")
         target, _, profile = stem.rpartition("-")
-        if target not in TARGETS:
-            failed.append(f"{p.name}: unknown target")
+        if target not in TARGETS or profile not in profiles:
+            failed.append(f"{p.name}: unknown target or profile")
             continue
         err = check_header(p, target)
         status = err or "header ok"
@@ -174,7 +181,8 @@ def main():
                 p.chmod(0o755)
                 r = subprocess.run(cmd + [str(p.resolve())], capture_output=True, text=True, timeout=120)
                 out = r.stdout.replace("\r\n", "\n")
-                if r.returncode != 0 or out != EXPECTED:
+                expected = (101, PANIC_OUT, PANIC_ERR) if profile == "panic" else (0, EXPECTED, "")
+                if (r.returncode, out, r.stderr) != expected:
                     err = status = f"exit {r.returncode}, stdout {out!r}, stderr {r.stderr[-400:]!r}"
                 else:
                     status = "ran ok"
@@ -187,7 +195,7 @@ def main():
             failed.append(f"{t}: no binary ran")
     names = {p.name.removesuffix(".exe") for p in bins}
     for t in TARGETS:
-        for prof in PROFILES:
+        for prof in profiles:
             if f"smoke-{t}-{prof}" not in names:
                 failed.append(f"smoke-{t}-{prof}: not built")
     if failed:
