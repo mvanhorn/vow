@@ -90,7 +90,7 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | Linear-time regex | `regex` | `regexp` | 15.7 | |
 | Time, durations and time zones | chrono | `time` | 15.8 | |
 | Files and directories | `std::fs` | `os` | 15.9 | |
-| Paths | `std::path` | `path/filepath` | 15.10 | |
+| Paths | `std::path` | `path/filepath` | 15.10 |[Lexical operations on Unix, drive and network paths](conformance/run/std_path.vow) |
 | Processes | `std::process` | `os/exec` | 15.11 | |
 | Environment and arguments | `std::env` | `os` | 15.12 | |
 | TCP and UDP | `std::net` | `net` | 15.13 | |
