@@ -755,20 +755,14 @@ impl Infer<'_> {
                 let offset = c.params.len().saturating_sub(sig.params.len());
                 if let Some(index) = i.checked_sub(offset).filter(|j| *j < sig.params.len()) {
                     let declared = &sig.params[index].ty;
-                    let consumed = (is_star
+                    let consumed = (self.is_std_item(id)
+                        && is_star
                         && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
                         || self.parametric_callback(sig, index);
                     // Opaque results of interface calls can carry the callback.
                     // For those calls expr() records plain data only after the
                     // instantiated result and the where equalities are resolved.
-                    let implementation_known = self.is_std_item(id)
-                        || (sig.has_body
-                            && sig.owner.is_none_or(|owner| {
-                                info(self.db, owner).is_some_and(|i| i.kind == ItemKind::Impl)
-                                    && impl_def(self.db, owner).generics.eqs.is_empty()
-                            }));
-                    if implementation_known
-                        && sig.generics.eqs.is_empty()
+                    if sig.generics.eqs.is_empty()
                         && consumed
                         && !sig.returns_fn_param()
                         && self.data_result_type(&sig.ret, true, &mut Vec::new())
@@ -1607,7 +1601,18 @@ impl Infer<'_> {
             g.preds.is_empty() && g.eqs.is_empty() && g.params.iter().all(|p| p.bounds.is_empty())
         };
         let data = |ty: &Ty| self.data_result_type(ty, true, &mut Vec::new());
-        if !sig.has_body || !unconstrained(&sig.generics) {
+        let callback = &sig.params[index].ty;
+        let safe_bounds = sig.generics.params.iter().all(|param| {
+            param.bounds.iter().all(|bound| match bound {
+                Bound::Fn(f) if &param.ty == callback => f.params.iter().all(|p| data(&p.ty)),
+                _ => false,
+            })
+        });
+        if !sig.has_body
+            || !sig.generics.eqs.is_empty()
+            || !sig.generics.preds.is_empty()
+            || !safe_bounds
+        {
             return false;
         }
         if let Some(owner) = sig.owner {
@@ -1622,6 +1627,11 @@ impl Infer<'_> {
         sig.params.iter().enumerate().all(|(j, p)| {
             if j == index {
                 matches!(&p.ty,Ty::Fn(f) if f.params.iter().all(|a|data(&a.ty)))
+                    || sig
+                        .generics
+                        .params
+                        .iter()
+                        .any(|g| g.ty == p.ty && !g.bounds.is_empty())
             } else {
                 data(&p.ty)
             }

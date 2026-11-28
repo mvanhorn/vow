@@ -26,3 +26,29 @@ interface Unknown {
 fn hidden_scope[X: Unknown](x: X) -> fn() -> Int uses task uses task {
     task.scope(fn(s) { x.keep(fn() -> Int uses task { s.spawn(fn() => 1).join() }) }) // error: E0903 @5-86
 }
+fn direct[X: Equal](x: X, g: fn() -> Int uses *) -> [fn() -> Int] {
+    x.keep(g) // error: E0407 @5-14
+}
+interface Forward { fn keep[R](self, f: fn() -> Int uses *) -> R }
+fn wrapper[X: Forward, R](x: X, f: fn() -> Int uses *) -> R {
+    x.keep(f) // error: E0407 @5-14
+}
+fn wrapped[X: Forward](x: X, g: fn() -> Int uses *) -> fn() -> Int {
+    wrapper(x, fn() => g()) // error: E0407 @5-28
+}
+struct Holder[F] {}
+impl[F: fn() -> Int] Holder[F] {
+    fn keep(self, f: fn() -> Int uses *) -> F { panic("stop") }
+}
+fn bounded(h: Holder[fn() -> Int], g: fn() -> Int uses *) -> fn() -> Int {
+    h.keep(fn() => g()) // error: E0407 @5-24
+}
+interface Assoc { type Out; fn keep(self, f: fn() -> Int uses *) -> Self.Out }
+fn forward_assoc[X: Assoc](x: X, f: fn() -> Int uses *) -> X.Out {
+    x.keep(f) // error: E0407 @5-14
+}
+fn wrapped_scope[X: Forward](x: X) -> fn() -> Int uses task uses task {
+    task.scope(fn(s) { // error: E0903 @5-53:7
+        wrapper(x, fn() -> Int uses task { s.spawn(fn() => 1).join() })
+    })
+}

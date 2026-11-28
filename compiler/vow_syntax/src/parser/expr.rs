@@ -196,7 +196,9 @@ pub(crate) fn let_stmt(p: &mut Parser) {
 }
 
 pub(crate) fn expr(p: &mut Parser) {
+    let key = std::mem::take(&mut p.map_key);
     expr_bp(p, 0);
+    p.map_key = key;
 }
 
 /// Binding power of a binary operator, higher binding tighter (spec 4.3).
@@ -848,7 +850,11 @@ fn primary(p: &mut Parser) -> Option<SyntaxKind> {
             string(p);
             STRING
         }
-        IDENT if p.nth_at(1, COLON) && matches!(p.nth(2), FOR_KW | WHILE_KW | LOOP_KW) => {
+        IDENT
+            if !p.map_key
+                && p.nth_at(1, COLON)
+                && matches!(p.nth(2), FOR_KW | WHILE_KW | LOOP_KW) =>
+        {
             loop_expr(p, true)
         }
         IDENT => return ident_expr(p),
@@ -1165,7 +1171,11 @@ fn map_literal(p: &mut Parser) {
             break;
         }
         p.start(MAP_ENTRY);
-        expr(p);
+        // At this level the colon after a name separates the key and value.
+        // Nested expressions (for example a parenthesized key) can use labels.
+        let outer_key = std::mem::replace(&mut p.map_key, true);
+        expr_bp(p, 0);
+        p.map_key = outer_key;
         match p.current() {
             COLON => p.bump(),
             FAT_ARROW | EQ => {

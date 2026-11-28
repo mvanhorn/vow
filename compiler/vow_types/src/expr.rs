@@ -107,6 +107,9 @@ impl Infer<'_> {
                 }
                 if let Some(name) = self.local(at).captured_star.clone() {
                     self.value_star.insert((sp.start, sp.end), name);
+                } else if self.star_ok && self.local(at).star {
+                    self.value_star
+                        .insert((sp.start, sp.end), n.text().trim().to_owned());
                 }
                 self.local_captures
                     .insert((sp.start, sp.end), self.local(at).unsendable.clone());

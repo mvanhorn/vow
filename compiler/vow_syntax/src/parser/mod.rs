@@ -72,6 +72,7 @@ pub fn parse(text: &str, mode: Mode) -> Parse {
         errors: lexed.errors,
         mode,
         no_struct: false,
+        map_key: false,
         in_guard: false,
         stmt_start: 0,
         discarded: Diagnostic::error("E0110", Span::at(0), ""),
@@ -180,6 +181,7 @@ pub(crate) struct Parser<'t> {
     /// iterables, `Name {` starts a struct literal only when followed by
     /// `name:` or `..` (spec 4.2.1).
     no_struct: bool,
+    map_key: bool,
     /// In a match guard, `name =>` ends the guard rather than starting a
     /// closure.
     in_guard: bool,
