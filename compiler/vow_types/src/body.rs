@@ -49,25 +49,15 @@ fn package_cap(db: &dyn Db, id: ItemId) -> Option<crate::infer::Cap> {
             .fold(Effects::NONE, Effects::union)
     };
     let allow = pkgs[pkg as usize].effects_allow.as_deref().map(set_of);
-    // A policy on a dependency caps the packages it depends on, too.
-    let reaches = |from: u32| {
-        let mut seen = vec![false; pkgs.len()];
-        let mut stack = vec![from];
-        while let Some(p) = stack.pop() {
-            if p as usize >= pkgs.len() || std::mem::replace(&mut seen[p as usize], true) {
-                continue;
-            }
-            if p == pkg {
-                return true;
-            }
-            stack.extend(pkgs[p as usize].deps.iter().map(|d| d.1));
-        }
-        false
-    };
+    // A policy caps the dependency it names. What that dependency reaches
+    // in packages further down shows in the declared effects of the
+    // functions it calls, which are checked here at each call (12.7), so a
+    // package it depends on is not capped as a whole: another package may
+    // use it freely.
     let mut policy: Option<Effects> = None;
     for other in pkgs.iter() {
         for (dep, allowed) in &other.policy {
-            if reaches(*dep) {
+            if *dep == pkg {
                 let set = set_of(allowed);
                 policy = Some(policy.map_or(set, |c| Effects(c.0 & set.0)));
             }

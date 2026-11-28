@@ -1,0 +1,22 @@
+// spec: 7.10, 7.6
+// mode: check
+// The near miss: the binding matches the implementation's type.
+interface Base {
+    type Item
+    fn get(self) -> Self.Item
+}
+interface Sub: Base {
+    fn tag(self) -> Int
+}
+struct IntBox {}
+impl Base for IntBox {
+    type Item = Int
+    fn get(self) -> Int { 42 }
+}
+impl Sub for IntBox {
+    fn tag(self) -> Int { 1 }
+}
+fn main() {
+    let x: any Sub[Item = Int] = IntBox {}
+    let _ = x
+}

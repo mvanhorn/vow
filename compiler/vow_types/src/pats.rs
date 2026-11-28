@@ -234,7 +234,7 @@ impl Infer<'_> {
                     subs.get(i).and_then(|b| {
                         let text: String =
                             b.text().chars().filter(|c| !c.is_whitespace()).collect();
-                        parse_int(&text)
+                        parse_int(&text).or_else(|| scalar_value(b.text().trim()).map(i128::from))
                     })
                 };
                 let inclusive = p.token(DOT2EQ).is_some();
@@ -264,8 +264,9 @@ impl Infer<'_> {
                     self.err(d);
                 } else if let (Some(lo), Some(hi)) = (bound(0), bound(1)) {
                     if hi < lo || (!inclusive && hi == lo) {
-                        let op = if inclusive { "..=" } else { ".." };
-                        let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{lo}{op}{hi}` matches no value"))
+                        let range: String =
+                            p.text().split_whitespace().collect::<Vec<_>>().join(" ");
+                        let d = Diagnostic::error("E0502", self.loc(p.trimmed_span()), format!("the range `{range}` matches no value"))
                             .label("empty range")
                             .note("a range pattern must match at least one value (5.2); `a..b` excludes `b` and `a..=b` includes it");
                         self.err(d);
@@ -1547,6 +1548,36 @@ fn list_shape(p: &Pat, exact: &mut Option<usize>, pre: &mut usize, suf: &mut usi
 }
 
 /// Whether a string literal's text, with its quotes, holds one scalar.
+/// The scalar value of a one-character string literal, `"a"`, `"\n"`,
+/// `"\u{41}"` or `r"a"`, used to order string range bounds (5.2).
+fn scalar_value(text: &str) -> Option<u32> {
+    if !single_scalar(text) {
+        return None;
+    }
+    if let Some(raw) = text.strip_prefix('r') {
+        let h = raw.len() - raw.trim_start_matches('#').len();
+        return raw.get(h + 1..)?.chars().next().map(|c| c as u32);
+    }
+    let inner = text.strip_prefix('"')?.strip_suffix('"')?;
+    match inner.strip_prefix('\\') {
+        None => inner.chars().next().map(|c| c as u32),
+        Some(esc) => match esc {
+            "n" => Some(10),
+            "t" => Some(9),
+            "r" => Some(13),
+            "0" => Some(0),
+            "\\" => Some(92),
+            "\"" => Some(34),
+            "{" => Some(123),
+            "}" => Some(125),
+            _ => esc
+                .strip_prefix("u{")
+                .and_then(|h| h.strip_suffix('}'))
+                .and_then(|h| u32::from_str_radix(h, 16).ok()),
+        },
+    }
+}
+
 fn single_scalar(text: &str) -> bool {
     // A raw string, `r"a"` or `r#"a"#`, has no escapes (1.8.3).
     if let Some(raw) = text.strip_prefix('r') {

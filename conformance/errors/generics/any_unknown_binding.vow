@@ -1,0 +1,9 @@
+// spec: 7.6, 7.10
+// `any I[Name = T]` must name an associated type of `I`.
+interface Plain { fn id(self) -> Int }
+struct A {}
+impl Plain for A { fn id(self) -> Int { 1 } }
+fn main() {
+    let x: any Plain[Bogus = Int] = A {} // error: E0235 @22-27
+    let _ = x.id()
+}

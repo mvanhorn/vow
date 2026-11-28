@@ -1,0 +1,11 @@
+// spec: 7.10, 7.6
+// mode: check
+// The near miss: the `where` clause fixes the binding.
+interface Boxed {
+    type Item
+    fn get(self) -> Self.Item
+}
+fn coerce_ok[T: Boxed](x: T) -> any Boxed[Item = Int] where T.Item == Int {
+    x
+}
+fn main() {}

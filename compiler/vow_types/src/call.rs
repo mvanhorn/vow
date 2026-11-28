@@ -1095,9 +1095,28 @@ impl Infer<'_> {
                         // An impl's or interface's type parameter, or an
                         // associated type: nothing charges an instantiation
                         // later, so the interface's declared effects apply.
-                    } else {
-                        c.effects = c.effects.union(self.instance_effects(&r, m.owner, 0));
+                    } else if let Ty::Named(h, a) = &r {
+                        // A default method on a concrete type: its declared
+                        // effects, plus the implementation's effects for the
+                        // `uses *` methods it may call through `self` (8.5, 8.6).
+                        if let Some((imp, _)) = self.env().explicit_impl(*h, a, m.owner, 0) {
+                            // A `uses *` default is charged here, not forwarded.
+                            c.star_value = false;
+                            let d = impl_def(self.db, imp);
+                            for (mname, iid) in &interface_def(self.db, m.owner).methods {
+                                if fn_sig(self.db, *iid).sig.star {
+                                    if let Some((_, im)) =
+                                        d.methods.iter().find(|(n, _)| n == mname)
+                                    {
+                                        c.effects =
+                                            c.effects.union(fn_sig(self.db, *im).sig.effects);
+                                    }
+                                }
+                            }
+                        }
                     }
+                    // Through `any I`, a call has the interface method's
+                    // declared effects (8.6).
                 }
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 if name == "spawn" && self.is_std_item(m.item) {
@@ -1294,7 +1313,15 @@ impl Infer<'_> {
             for p in names.into_iter().filter(|d| d.kind() == PATH_EXPR) {
                 let name = p.text().trim().to_string();
                 if let Some(at) = self.find_local(&name) {
-                    if matches!(self.resolve(&self.local(at).ty), Ty::Fn(_)) {
+                    // Only uses that resolved to this local, not to one
+                    // declared inside the spawned closure and since popped.
+                    let ps = p.trimmed_span();
+                    let decl = self.local(at).span;
+                    let same = self
+                        .use_decl
+                        .get(&(ps.start, ps.end))
+                        .is_none_or(|d| *d == (decl.start, decl.end));
+                    if same && matches!(self.resolve(&self.local(at).ty), Ty::Fn(_)) {
                         let sp = e.trimmed_span();
                         if let Some(lp) = self.loops.last_mut() {
                             lp.spawned.push((at, name.clone(), sp));
@@ -1320,7 +1347,24 @@ impl Infer<'_> {
     /// E0407: a returned closure that captures a `uses *` parameter would
     /// outlive the call (8.4).
     pub fn star_escape(&mut self, e: &SyntaxNode) {
-        let bad = self.value_unsendable(e);
+        // A closure over a `uses *` parameter that is also `Send` is not
+        // unsendable, but it still cannot be returned (8.4).
+        let mut tail = Some(e.clone());
+        while let Some(t) = tail.clone() {
+            match t.kind() {
+                PAREN_EXPR => tail = exprs(&t).next(),
+                BLOCK => tail = crate::stmt::block_tail(&t),
+                _ => break,
+            }
+        }
+        let star = tail.filter(|t| t.kind() == CLOSURE_EXPR).and_then(|t| {
+            let sp = t.trimmed_span();
+            self.closure_star.get(&(sp.start, sp.end)).cloned()
+        });
+        let bad = self
+            .value_unsendable(e)
+            .filter(|(_, why)| why.ends_with(STAR_PARAM))
+            .or(star.map(|name| (name, STAR_PARAM.to_string())));
         if let Some((name, why)) = bad {
             if why.ends_with(STAR_PARAM) {
                 let d = Diagnostic::error("E0407", self.loc(e.trimmed_span()), format!("the returned closure captures `{name}`, {why}, which cannot outlive the call"))
@@ -1374,8 +1418,11 @@ impl Infer<'_> {
             }
             PATH_EXPR => match self.find_local(e.text().trim()) {
                 Some(at) => self.local(at).unsendable.clone(),
-                // A named function captures nothing.
-                None => None,
+                // A named function captures nothing. Any other name is a
+                // local of a scope already left, such as a `match` arm's
+                // binding, whose origin is not known here.
+                None if self.names.lookup(e.text().trim()).is_some() => None,
+                None => unknown(),
             },
             PAREN_EXPR => exprs(e)
                 .next()
@@ -1390,10 +1437,32 @@ impl Infer<'_> {
                     None => None,
                 }
             }
+            // The branches, not the condition, which may itself be an `if`.
             IF_EXPR => e
                 .children()
+                .filter(|c| crate::infer::is_expr(c.kind()))
+                .skip(1)
                 .filter(|c| matches!(c.kind(), BLOCK | IF_EXPR))
                 .find_map(|c| self.value_unsendable_in(&c, strict)),
+            // `loop { break f }`: what its `break`s give.
+            LOOP_EXPR => e
+                .descendants()
+                .filter(|d| d.kind() == BREAK_EXPR)
+                .filter_map(|b| exprs(&b).next())
+                .find_map(|x| self.value_unsendable_in(&x, strict)),
+            // `Type.f` or `module.f`: a named function captures nothing; a
+            // field of a value holds a function value of unknown origin.
+            FIELD_EXPR => {
+                let root = e.children().next();
+                let is_value = root.as_ref().is_some_and(|r| {
+                    r.kind() != PATH_EXPR || self.find_local(r.text().trim()).is_some()
+                });
+                if is_value {
+                    unknown()
+                } else {
+                    None
+                }
+            }
             MATCH_EXPR => e
                 .children()
                 .filter(|c| c.kind() == MATCH_ARM_LIST)
@@ -2390,14 +2459,17 @@ impl Infer<'_> {
             _ => self.fresh(),
         };
         // A written `uses` clause is the closure's effect set (6.6).
-        let declared = n.child(EFFECTS).map(|e| {
+        // A misplaced `uses *` was reported; the closure is then checked as
+        // if it had no clause, so its body is not reported twice.
+        let declared = n.child(EFFECTS).and_then(|e| {
             let (set, star, star_span) = self.lower.effects(&e);
             if star {
                 if let Some(s) = star_span {
                     self.lower.star_misplaced(s);
                 }
+                return None;
             }
-            set
+            Some(set)
         });
         self.closures.push(ClosureCx {
             effects: Effects::NONE,
@@ -2552,6 +2624,14 @@ impl Infer<'_> {
         if let Some(bad) = self.unsendable_capture(&cx.captures) {
             let sp = n.trimmed_span();
             self.closure_unsendable.insert((sp.start, sp.end), bad);
+        }
+        if let Some((name, _)) = cx
+            .captures
+            .iter()
+            .find(|(name, _)| self.find_local(name).is_some_and(|at| self.local(at).star))
+        {
+            let sp = n.trimmed_span();
+            self.closure_star.insert((sp.start, sp.end), name.clone());
         }
         let f = FnTy {
             params: ptys,

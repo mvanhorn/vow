@@ -1,0 +1,13 @@
+// spec: 8.5, 8.6
+// A `uses *` default method on a concrete type has the effects of the
+// implementation's methods it may call.
+interface Act {
+    fn act(self) uses *
+    fn twice(self) uses * {
+        self.act()
+        self.act()
+    }
+}
+struct Loud {}
+impl Act for Loud { fn act(self) uses io { print("BOOM") } }
+fn main() { Loud {}.twice() } // error: E0404 @13-28

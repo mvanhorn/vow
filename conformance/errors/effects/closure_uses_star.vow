@@ -1,0 +1,7 @@
+// spec: 8.4, 6.6
+// A misplaced `uses *` on a closure is reported once; the closure is then
+// checked as if it had no clause.
+fn main() uses io {
+    let f = fn() uses * { print("hi") } // error: E0402 @23-24
+    f()
+}

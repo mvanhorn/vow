@@ -153,6 +153,10 @@ pub struct Infer<'a> {
     /// What a block's tail value captures, recorded before the block's
     /// locals go out of scope (3.8, 13.2).
     pub block_unsendable: HashMap<(u32, u32), (String, String)>,
+    /// The first `uses *` (or forwarded, function-bounded) parameter each
+    /// closure captures, by the closure's span; such a closure cannot
+    /// outlive the call even when the parameter is also `Send` (8.4).
+    pub closure_star: HashMap<(u32, u32), String>,
     /// The declaration each use of a local resolved to, by the use's span.
     pub use_decl: HashMap<(u32, u32), (u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
@@ -220,6 +224,7 @@ impl<'a> Infer<'a> {
             last_call_effects: Effects::NONE,
             closure_unsendable: HashMap::new(),
             block_unsendable: HashMap::new(),
+            closure_star: HashMap::new(),
             use_decl: HashMap::new(),
             discard_tail: false,
             rec: None,
@@ -539,9 +544,30 @@ impl<'a> Infer<'a> {
                     // `any` type fixes (7.10).
                     let mut ok = true;
                     for (name, bt) in binds.iter() {
-                        if let Some(at) = self.env().assoc(&rf, *i, name) {
-                            ok &= self.unify(&at, bt);
-                        }
+                        // The interface that declares the associated type,
+                        // which may be a super-interface of `I`.
+                        let Some(owner) =
+                            crate::lower::with_supers(self.db, *i)
+                                .into_iter()
+                                .find(|s| {
+                                    crate::lower::interface_def(self.db, *s)
+                                        .assoc
+                                        .iter()
+                                        .any(|a| a == &**name)
+                                })
+                        else {
+                            continue;
+                        };
+                        let at = match self.env().assoc(&rf, owner, name) {
+                            Some(at) => at,
+                            // A type parameter's associated type is fixed only
+                            // by a `where` clause; otherwise it is opaque.
+                            None if matches!(rf, Ty::Param(..) | Ty::Assoc(..)) => {
+                                self.where_eq(&Ty::Assoc(Arc::new(rf.clone()), owner, name.clone()))
+                            }
+                            None => continue,
+                        };
+                        ok &= self.unify(&at, bt);
                     }
                     if ok {
                         self.rec_coercion(span, &w);

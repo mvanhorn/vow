@@ -1,0 +1,22 @@
+// spec: 3.8, 13.8
+// mode: check
+// Named functions reached through a type, an `if` whose condition is an
+// `if`, a closure that shadows an outer name, branches that are all
+// sendable closures and a `loop` that breaks with one may all be spawned.
+import task
+struct W {}
+impl W { fn work() {} }
+fn main() uses task {
+    task.scope(fn(s) {
+        let _ = s.spawn(W.work)
+        let _ = s.spawn(if if true { true } else { false } { fn() {} } else { fn() {} })
+        var f: fn() = fn() {}
+        for _ in 0..2 {
+            let _ = s.spawn(fn() { let f = fn() {}; f() })
+            f = fn() { let _ = s }
+        }
+        let g: fn() = if true { fn() {} } else { fn() {} }
+        let _ = s.spawn(g)
+        let _ = s.spawn(loop { break fn() {} })
+    })
+}

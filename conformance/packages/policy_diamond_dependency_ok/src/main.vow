@@ -1,0 +1,12 @@
+// spec: 12.7
+// mode: check
+// A policy caps the dependency it names, not every package that dependency
+// uses: the app may call an effectful function of a shared package that the
+// capped dependency never calls.
+import kit
+import util
+
+fn main() uses io {
+    print(kit.twice(2))
+    util.loud()
+}

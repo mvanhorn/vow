@@ -1,0 +1,12 @@
+// spec: 3.8, 13.8
+// A `loop` value is judged by what it breaks with, and a field of a value
+// holds a function of unknown origin.
+import task
+struct H { f: fn() }
+fn main() uses task {
+    task.scope(fn(s) {
+        let _ = s.spawn(loop { break fn() { let _ = s } }) // error: E0901 @25-58
+        let h = H { f: fn() {} }
+        let _ = s.spawn(h.f) // error: E0901 @25-28
+    })
+}
