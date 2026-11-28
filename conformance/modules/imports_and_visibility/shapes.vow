@@ -11,3 +11,12 @@ pub fn area(c: Circle) -> Float {
 }
 
 const PI_ISH: Float = 3.0
+
+pub struct Scale {
+    pub(pkg) factor: Int,
+    pub(pkg) apply: fn(Int) -> Int,
+}
+
+impl Scale {
+    pub(pkg) fn result(self) -> Int { self.apply(self.factor) }
+}

@@ -5,3 +5,19 @@ pub(pkg) fn internal() -> Int {
 pub fn answer() -> Int {
     internal() + 41
 }
+
+pub struct Record {
+    pub id: Int,
+    pub(pkg) value: Int,
+    callback: fn() -> Int,
+}
+
+pub fn make() -> Record {
+    Record { id: 1, value: 2, callback: fn() => 3 }
+}
+
+impl Record {
+    pub(pkg) fn score(self) -> Int { self.value }
+    fn create() -> Record { make() }
+    pub(pkg) const LIMIT: Int = 9
+}

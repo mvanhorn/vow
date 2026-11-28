@@ -633,10 +633,13 @@ impl<'a> Lower<'a> {
         let matches: Vec<String> = self
             .names
             .scope
-            .imported_modules
+            .imports
             .iter()
-            .filter_map(|(i, m)| {
-                let ms = module_scope(self.db, module(self.db, *m).file);
+            .filter_map(|binding| {
+                let Def::Module(m) = binding.target else {
+                    return None;
+                };
+                let ms = module_scope(self.db, module(self.db, m).file);
                 let (_, kind, vis) = ms.item(name)?;
                 let is_type = matches!(
                     kind,
@@ -647,8 +650,12 @@ impl<'a> Lower<'a> {
                         | ItemKind::ExternStruct
                         | ItemKind::ExternEnum
                 );
-                (is_type && vis != Vis::Private)
-                    .then(|| format!("{}.{name}", self.names.scope.imports[*i].name))
+                (is_type
+                    && self
+                        .names
+                        .module
+                        .is_some_and(|from| visible(self.db, vis, from, m)))
+                .then(|| format!("{}.{name}", binding.name))
             })
             .collect();
         if let [q] = matches.as_slice() {

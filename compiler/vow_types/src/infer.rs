@@ -934,6 +934,16 @@ impl<'a> Infer<'a> {
         module(self.db, m).name
     }
 
+    pub fn field_visible(&self, owner: ItemId, vis: Vis) -> bool {
+        match (
+            self.names.module,
+            vow_hir::modules::module_of(self.db, owner.file(self.db)),
+        ) {
+            (Some(from), Some(to)) => visible(self.db, vis, from, to),
+            (from, to) => from == to || vis == Vis::Pub,
+        }
+    }
+
     pub fn is_visible(&self, vis: Vis, owner_module: u32) -> bool {
         match self.names.module {
             Some(me) => visible(self.db, vis, me, owner_module),

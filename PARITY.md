@@ -54,8 +54,8 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 
 | Capability | Rust | Go | Spec | Evidence |
 | --- | --- | --- | --- | --- |
-| File-based modules with explicit visibility | `mod`, `pub` | packages, capitalization | 11.1, 11.4 | |
-| Package-internal visibility | `pub(crate)` | `internal/` | 11.4 | |
+| File-based modules with explicit visibility | `mod`, `pub` | packages, capitalization | 11.1, 11.4 | [Nested modules and import aliases](conformance/modules/imports_and_visibility/main.vow), [private item import](conformance/modules/errors/private_item_import/main.vow) |
+| Package-internal visibility | `pub(crate)` | `internal/` | 11.4 | [Same-package access](conformance/modules/imports_and_visibility/main.vow), [dependency boundary for functions, fields and inherent members](conformance/modules/errors/pkg_item_from_other_package/src/main.vow) |
 | Manifest and lockfile with content hashes | Cargo.toml, Cargo.lock | go.mod, go.sum | 12.1, 12.5 | |
 | Deterministic version resolution | SAT-style | minimal version selection | 12.4 | |
 | Namespaced package names | no | module paths | 12.2 | |

@@ -1227,6 +1227,7 @@ impl Infer<'_> {
         let found = self.env().method(&r, &name);
         match found {
             Some(m) => {
+                self.check_member_visibility(&m, nspan);
                 let sig = fn_sig(self.db, m.item);
                 if sig.sig.self_param.is_none() {
                     // A function without `self` called on a value.
@@ -1306,7 +1307,7 @@ impl Infer<'_> {
             }
             None => {
                 // A field holding a function: `(s.f)(x)` written `s.f(x)`.
-                if let Some(ft) = self.field_type(&r, &name) {
+                if let Some(ft) = self.field_type(&r, &name, nspan) {
                     if let Ty::Fn(f) = self.shallow(&ft) {
                         let c = self.callee_of_fn(name.clone(), &f, false);
                         return self.call(c, args.as_ref(), span, None, want);
@@ -1317,6 +1318,36 @@ impl Infer<'_> {
                 Ty::Error
             }
         }
+    }
+
+    /// Interface implementations inherit their interface's visibility.
+    /// An inherent member has its own visibility, including when taken as a value.
+    fn check_member_visibility(&mut self, m: &MethodRef, span: Span) {
+        let Some(member) = info(self.db, m.item) else {
+            return;
+        };
+        if member.vis == vow_hir::items::Vis::Pub {
+            return;
+        }
+        let Some(owner_module) = vow_hir::modules::module_of(self.db, m.item.file(self.db)) else {
+            return;
+        };
+        if self.is_visible(member.vis, owner_module)
+            || info(self.db, m.owner).is_none_or(|i| i.kind != ItemKind::Impl)
+            || impl_def(self.db, m.owner).iface.is_some()
+        {
+            return;
+        }
+        let mut d = vow_hir::modules::private_item(
+            self.db,
+            self.item.file(self.db),
+            span,
+            &member.name,
+            m.item,
+            &self.module_name(owner_module),
+        );
+        d.primary.loc = self.loc(span);
+        self.err(d);
     }
 
     /// Whether interface `i` is in scope here for method lookup (4.8): it is
@@ -2089,6 +2120,7 @@ impl Infer<'_> {
         }
         match self.env().method(&r, name) {
             Some(m) => {
+                self.check_member_visibility(&m, nspan);
                 let has_explicit_args = explicit.is_some();
                 let c = self.callee_of(m.item, Some(&m), explicit);
                 let mut c = c;
@@ -2212,7 +2244,7 @@ impl Infer<'_> {
     }
 
     /// The type of field `name` of `t`, if it has one.
-    pub fn field_type(&self, t: &Ty, name: &str) -> Option<Ty> {
+    fn field_type(&mut self, t: &Ty, name: &str, span: Span) -> Option<Ty> {
         let Ty::Named(h, args) = self.shallow(t) else {
             return None;
         };
@@ -2224,6 +2256,17 @@ impl Infer<'_> {
         }
         let def = adt_def(self.db, h);
         let f = def.fields.iter().find(|f| f.name == name)?;
+        if !self.field_visible(h, f.vis) {
+            let sname = self.b.display_name(self.db, h);
+            self.err(
+                Diagnostic::error(
+                    "E0203",
+                    self.loc(span),
+                    format!("field `{name}` of `{sname}` is private"),
+                )
+                .label("private field"),
+            );
+        }
         Some(f.ty.subst(&|o, k| {
             if o == h {
                 args.get(k as usize).cloned()
@@ -2299,6 +2342,7 @@ impl Infer<'_> {
                 // `Type.CONST` or `Type.function` as a value.
                 return match self.env().method(&r, name.text()) {
                     Some(m) => {
+                        self.check_member_visibility(&m, name.span());
                         let k = info(self.db, m.item).map(|i| i.kind);
                         if k == Some(ItemKind::AssocConst) {
                             self.rec_value(
@@ -2347,24 +2391,7 @@ impl Infer<'_> {
         if matches!(r, Ty::Error | Ty::Var(_)) {
             return Ty::Error;
         }
-        if let Some(t) = self.field_type(&r, name.text()) {
-            if let Ty::Named(h, _) = &r {
-                let def = adt_def(self.db, *h);
-                if let Some(f) = def.fields.iter().find(|f| f.name == name.text()) {
-                    let other =
-                        vow_hir::modules::module_of(self.db, h.file(self.db)) != self.names.module;
-                    if other && f.vis == vow_hir::items::Vis::Private {
-                        let sname = self.b.display_name(self.db, *h);
-                        let d = Diagnostic::error(
-                            "E0203",
-                            self.loc(name.span()),
-                            format!("field `{}` of `{sname}` is private", name.text()),
-                        )
-                        .label("private field");
-                        self.err(d);
-                    }
-                }
-            }
+        if let Some(t) = self.field_type(&r, name.text(), name.span()) {
             return t;
         }
         if let Ty::Named(h, _) = &r {

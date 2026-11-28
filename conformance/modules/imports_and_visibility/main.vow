@@ -8,4 +8,9 @@ fn main() uses io {
     print(shapes.area(c))
     print(make_slug("Hello World"))
     print(t.title("vow lang"))
+    var scale = shapes.Scale { factor: 2, apply: fn(x) => x * 3 }
+    scale.factor = 4
+    let copy = shapes.Scale { factor: 5, ..scale }
+    let shapes.Scale { factor, .. } = copy
+    print(scale.result() + factor)
 }
