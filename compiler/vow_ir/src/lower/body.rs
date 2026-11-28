@@ -2029,12 +2029,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
         {
             match info(self.l.db, item) {
                 Some(i)
-                    if i.name == "__hash"
+                    if matches!(i.name.as_str(), "__hash" | "__eq")
                         && args.first().is_some_and(|arg| {
                             self.l.is_head(&self.node_vty(arg), self.l.b.str_)
                         }) =>
                 {
-                    &[0][..]
+                    if i.name == "__eq" {
+                        &[0, 1][..]
+                    } else {
+                        &[0][..]
+                    }
                 }
                 Some(i) => {
                     super::builtin::intrinsic_of(&i.name).map_or(&[][..], |(_, borrowed)| borrowed)
