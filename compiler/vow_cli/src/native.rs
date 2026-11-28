@@ -195,7 +195,7 @@ fn lld_args(target: &str, sys: &Path, release: bool) -> Result<Vec<String>, Stri
         add(&mut a, &[&usr("crtn.o")]);
     }
     a.push("--gc-sections".into());
-    if release {
+    if release && target.contains("windows") {
         a.push("-s".into());
     }
     Ok(a)
@@ -246,7 +246,7 @@ fn driver_cmd(
         }
     } else {
         cmd.arg("-Wl,--gc-sections");
-        if release {
+        if release && target.contains("windows") {
             cmd.arg("-s");
         }
         if target.contains("windows") {
@@ -259,9 +259,8 @@ fn driver_cmd(
 /// Compiles and links `p` into the executable `out` with the bundled LLD
 /// and the target's sysroot, so no system compiler or linker is needed and
 /// any target builds from any host (KTD6). Unused runtime code (TLS,
-/// networking and the rest) is dropped, and release builds are stripped:
-/// panic traces come from the compiler's own tables, so stripping loses
-/// nothing they need.
+/// networking and the rest) is dropped. ELF release binaries retain DWARF
+/// for native debuggers. Panic traces use the separate Vow trace table.
 pub fn build(
     p: &vow_ir::ir::Program,
     backend: &str,

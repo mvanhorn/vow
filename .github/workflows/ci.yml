@@ -111,7 +111,7 @@ jobs:
           sudo install -m 644 "$RUNNER_TEMP/llvm.asc" /usr/share/keyrings/llvm.asc
           echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-23 main" | sudo tee /etc/apt/sources.list.d/llvm23.list
           sudo apt-get update -qq
-          sudo apt-get install -y -qq llvm-23-dev
+          sudo apt-get install -y -qq llvm-23-dev gdb
           echo "LLVM_SYS_231_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
       - name: Install LLVM development libraries on macOS
         if: runner.os == 'macOS'
@@ -184,6 +184,15 @@ jobs:
           VOW_DUMP_LLVM_IR=indexed-sum.ll target/debug/vow build --release bench/micro/indexed_sum.vow -o indexed-sum
           grep -Eq 'call i64 @llvm.vector.reduce.add.v[0-9]+i64' indexed-sum.ll
           grep -Eq 'call i64 @llvm.vector.reduce.or.v[0-9]+i64' indexed-sum.ll
+      - name: Verify a Linux release breakpoint on Vow source
+        if: runner.os == 'Linux'
+        run: |
+          target/debug/vow build --release bench/programs/fib/main.vow -o "$RUNNER_TEMP/debug-fib"
+          cd bench/programs/fib
+          gdb -nx -batch -ex 'break main.vow:2' -ex run -ex 'info line' "$RUNNER_TEMP/debug-fib" > "$RUNNER_TEMP/debug-fib.log"
+          cat "$RUNNER_TEMP/debug-fib.log"
+          grep -F 'Breakpoint 1,' "$RUNNER_TEMP/debug-fib.log"
+          grep -E 'Line 2 of ".*main\.vow"' "$RUNNER_TEMP/debug-fib.log"
       - name: Measure release compute benchmarks
         id: compute
         run: |
