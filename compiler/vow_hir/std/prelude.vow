@@ -3930,10 +3930,16 @@ fn __map_find[K, V](m: __Map[K, V], key: K) -> Int {
     -1
 }
 
+// Keep up to six entries in the initial eight slots. Larger tables stay
+// half full to keep probe chains short.
+fn __map_index_limit(cap: Int) -> Int {
+    if cap == 8 { 6 } else { cap / 2 }
+}
+
 fn __map_reindex[K, V](inout m: __Map[K, V]) {
     let n = __list_len(m.keys)
     var cap = 8
-    while cap < n * 2 {
+    while n > __map_index_limit(cap) {
         cap = cap * 2
     }
     var index: [Int] = __list_new(cap)
@@ -3976,7 +3982,7 @@ fn __map_append_at[K, V](inout m: __Map[K, V], key: K, value: V, slot: Int) {
     __list_push(inout m.vals, value)
     let n = __list_len(m.keys)
     let cap = __list_len(m.index)
-    if n * 2 > cap {
+    if n > __map_index_limit(cap) {
         __map_reindex(inout m)
         return
     }

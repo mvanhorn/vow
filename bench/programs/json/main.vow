@@ -1,0 +1,17 @@
+import json
+
+fn main() uses io {
+    let input = read_all()
+    var total = 0
+    for _ in 0..32 {
+        let rows = json.parse(input).unwrap().as_array().unwrap()
+        for row in rows {
+            if row.get("active").unwrap().as_bool().unwrap() {
+                total += row.get("id").unwrap().as_int().unwrap()
+                total += row.get("readings").unwrap().at(0).unwrap().as_int().unwrap()
+                total += row.get("label").unwrap().as_str().unwrap().len()
+            }
+        }
+    }
+    print(total)
+}

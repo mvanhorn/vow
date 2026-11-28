@@ -11,3 +11,4 @@ Some(E { name: "a", n: 2 })
 1
 [9, 2, 3]
 ["a", "b"]
+(0, "FIRST", "SECOND")

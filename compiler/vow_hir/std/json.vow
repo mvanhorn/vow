@@ -78,7 +78,7 @@ impl Json {
 // Accept up to 128 nested containers. Report deeper input as a syntax error.
 pub fn parse(text: Str) -> Result[Json, JsonError] {
     var reader = Reader { text, bytes: text.bytes(), pos: 0 }
-    let result = reader.value()?
+    let result = reader.shallow(0)?
     reader.space()
     if reader.pos != reader.bytes.len() { return Err(reader.error("unexpected trailing input")) }
     Ok(result)
@@ -107,13 +107,27 @@ impl Reader {
         if self.pos < self.bytes.len() { self.bytes[self.pos].to_int() } else { -1 }
     }
     fn take(inout self, byte: Int) -> Bool {
-        if self.peek() != byte { return false }
+        if self.pos >= self.bytes.len() || self.bytes[self.pos].to_int() != byte { return false }
         self.pos += 1
         true
     }
+    // Leave the next non-whitespace byte unconsumed.
+    fn token(inout self) -> Int {
+        let bytes = self.bytes
+        var i = self.pos
+        while i < bytes.len() {
+            let b = bytes[i]
+            match b {
+                32 | 9 | 10 | 13 => { i += 1 },
+                _ => { self.pos = i; return b.to_int() },
+            }
+        }
+        self.pos = i
+        -1
+    }
     fn space(inout self) {
-        loop {
-            match self.peek() { 32 | 9 | 10 | 13 => { self.pos += 1 }, _ => break }
+        while self.pos < self.bytes.len() {
+            match self.bytes[self.pos] { 32 | 9 | 10 | 13 => { self.pos += 1 }, _ => break }
         }
     }
     fn error(self, message: Str) -> JsonError {
@@ -129,6 +143,16 @@ impl Reader {
         JsonError.Syntax(message, line, col)
     }
     fn literal(inout self, word: Str, value: Json) -> Result[Json, JsonError] {
+        let start = self.pos
+        let length = self.bytes.len()
+        if word.len() <= length - start {
+            let end = start + word.len()
+            if (end == length || self.bytes[end] & 192 != 128) && self.text[start..end] == word {
+                self.pos = end
+                return Ok(value)
+            }
+        }
+        // Diagnose the first differing byte, even in a truncated token.
         for b in word.bytes() {
             if !self.take(b.to_int()) { return Err(self.error("invalid literal")) }
         }
@@ -136,18 +160,24 @@ impl Reader {
     }
     fn number(inout self) -> Result[Json, JsonError] {
         let start = self.pos
-        let negative = self.take(45)
-        let digits_start = self.pos
+        let bytes = self.bytes
+        let length = bytes.len()
+        let negative = bytes[start] == 45
+        let digits_start = start + (if negative { 1 } else { 0 })
+        var end = digits_start
         var magnitude = 0
-        if !self.take(48) {
-            if !digit(self.peek()) { return Err(self.error("expected digit")) }
-            loop {
-                let b = self.peek()
+        if end < length && bytes[end] == 48 { end += 1 } else {
+            while end < length {
+                let b = bytes[end].to_int()
                 if !digit(b) { break }
-                // Every decimal magnitude of at most 18 digits fits in Int.
-                if self.pos - digits_start < 18 { magnitude = magnitude * 10 + (b - 48) }
-                self.pos += 1
+                if end - digits_start < 18 { magnitude = magnitude * 10 + (b - 48) }
+                end += 1
             }
+            if end == digits_start { return Err(self.error_at(end, "expected digit")) }
+        }
+        self.pos = end
+        if end - digits_start <= 18 && (end == length || (bytes[end] != 46 && bytes[end] != 69 && bytes[end] != 101)) {
+            return Ok(Json.Int(if negative { -magnitude } else { magnitude }))
         }
         var integral = true
         if self.take(46) {
@@ -160,9 +190,6 @@ impl Reader {
             let _ = self.take(43) || self.take(45)
             if !digit(self.peek()) { return Err(self.error("expected exponent digit")) }
             while digit(self.peek()) { self.pos += 1 }
-        }
-        if integral && self.pos - digits_start <= 18 {
-            return Ok(Json.Int(if negative { -magnitude } else { magnitude }))
         }
         let token = self.text[start..self.pos]
         if integral {
@@ -186,25 +213,33 @@ impl Reader {
     fn string(inout self) -> Result[Str, JsonError] {
         self.pos += 1
         let start = self.pos
+        let bytes = self.bytes
+        let length = bytes.len()
         var out: [Byte] = []
         var escaped = false
         loop {
-            let b = self.peek()
+            let run = self.pos
+            var end = run
+            while end < length {
+                let byte = bytes[end]
+                if byte == 34 || byte == 92 || byte < 32 { break }
+                end += 1
+            }
+            self.pos = end
+            if escaped {
+                for i in run..end { out.push(bytes[i]) }
+            }
+            if end == length { return Err(self.error("unterminated string")) }
+            let b = bytes[end]
             if b == 34 {
-                let end = self.pos
                 self.pos += 1
                 if !escaped { return Ok(self.text[start..end]) }
                 return Ok(Str.from_bytes(out).unwrap())
             }
-            if b < 0 { return Err(self.error("unterminated string")) }
             if b < 32 { return Err(self.error("unescaped control character")) }
             self.pos += 1
-            if b != 92 {
-                if escaped { out.push(b.to_uint8()) }
-                continue
-            }
             if !escaped {
-                out = self.bytes[start..self.pos - 1]
+                out = bytes[start..end]
                 escaped = true
             }
             let escape = self.peek()
@@ -234,26 +269,78 @@ impl Reader {
         }
     }
     fn key(inout self) -> Result[Str, JsonError] {
-        self.space()
-        if self.peek() != 34 { return Err(self.error("expected object key")) }
+        if self.token() != 34 { return Err(self.error("expected object key")) }
+        // The usual unescaped key immediately followed by a colon can be
+        // returned as a source slice without initializing an escape buffer.
+        let bytes = self.bytes
+        let start = self.pos + 1
+        var i = start
+        // Bound the extra scan for long or escaped keys.
+        let limit = start + (bytes.len() - start).min(32)
+        while i < limit {
+            let b = bytes[i]
+            if b == 34 {
+                if i + 1 < bytes.len() && bytes[i + 1] == 58 {
+                    self.pos = i + 2
+                    return Ok(self.text[start..i])
+                }
+                break
+            }
+            if b < 32 || b == 92 { break }
+            i += 1
+        }
         let key = self.string()?
-        self.space()
-        if !self.take(58) { return Err(self.error("expected colon")) }
+        if self.token() != 58 { return Err(self.error("expected colon")) }
+        self.pos += 1
         Ok(key)
     }
-    fn value(inout self) -> Result[Json, JsonError] {
+    fn scalar(inout self, b: Int) -> Result[Json, JsonError] {
+        match b {
+            110 => self.literal("null", Json.Null),
+            116 => self.literal("true", Json.Bool(true)),
+            102 => self.literal("false", Json.Bool(false)),
+            34 => Ok(Json.Str(self.string()?)),
+            _ => if b == 45 || digit(b) { self.number() } else { Err(self.error("expected JSON value")) },
+        }
+    }
+    // Keep the common shallow path on the call stack. Deeper input uses the
+    // iterative parser so hostile nesting cannot grow the native stack.
+    fn shallow(inout self, depth: Int) -> Result[Json, JsonError] {
+        let b = self.token()
+        if b != 91 && b != 123 { return self.scalar(b) }
+        if depth >= 3 { return self.value(depth) }
+        self.pos += 1
+        self.space()
+        if b == 91 {
+            var items: [Json] = []
+            if self.take(93) { return Ok(Json.Array(items)) }
+            loop {
+                items.push(self.shallow(depth + 1)?)
+                let separator = self.token()
+                if separator == 93 { self.pos += 1; return Ok(Json.Array(items)) }
+                if separator != 44 { return Err(self.error("expected comma or closing bracket")) }
+                self.pos += 1
+            }
+        }
+        var fields: Map[Str, Json] = {}
+        if self.take(125) { return Ok(Json.Object(fields)) }
+        loop {
+            let key = self.key()?
+            fields.insert(key, self.shallow(depth + 1)?)
+            let separator = self.token()
+            if separator == 125 { self.pos += 1; return Ok(Json.Object(fields)) }
+            if separator != 44 { return Err(self.error("expected comma or closing brace")) }
+            self.pos += 1
+        }
+    }
+    fn value(inout self, outer_depth: Int) -> Result[Json, JsonError] {
         var parents: [Container] = []
         loop {
-            self.space()
-            let b = self.peek()
-            if (b == 91 || b == 123) && parents.len() >= 128 {
+            let b = self.token()
+            if (b == 91 || b == 123) && parents.len() + outer_depth >= 128 {
                 return Err(self.error("maximum nesting depth exceeded"))
             }
             var item = match b {
-                110 => self.literal("null", Json.Null)?,
-                116 => self.literal("true", Json.Bool(true))?,
-                102 => self.literal("false", Json.Bool(false))?,
-                34 => Json.Str(self.string()?),
                 91 => {
                     self.pos += 1
                     self.space()
@@ -266,9 +353,9 @@ impl Reader {
                     if !self.take(125) { parents.push(Container.Object({}, self.key()?)); continue }
                     Json.Object({})
                 }
-                _ => if b == 45 || digit(b) { self.number()? } else { return Err(self.error("expected JSON value")) },
+                _ => self.scalar(b)?,
             }
-            loop {
+            finish: loop {
                 let Some(parent) = parents.pop() else { return Ok(item) }
                 self.space()
                 match parent {
@@ -276,15 +363,32 @@ impl Reader {
                         var items = values
                         items.push(item)
                         if self.take(93) { item = Json.Array(items); continue }
-                        if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
-                        parents.push(Container.Array(items))
+                        loop {
+                            if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
+                            self.space()
+                            let next = self.peek()
+                            if next == 91 || next == 123 { parents.push(Container.Array(items)); break }
+                            items.push(self.scalar(next)?)
+                            self.space()
+                            if self.take(93) { item = Json.Array(items); continue finish }
+                        }
                     }
                     Container.Object(values, key) => {
                         var fields = values
                         fields.insert(key, item)
-                        if self.take(125) { item = Json.Object(fields); continue }
-                        if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
-                        parents.push(Container.Object(fields, self.key()?))
+                        loop {
+                            if self.take(125) { item = Json.Object(fields); continue finish }
+                            if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
+                            let name = self.key()?
+                            self.space()
+                            let next = self.peek()
+                            if next == 91 || next == 123 {
+                                parents.push(Container.Object(fields, name))
+                                break
+                            }
+                            fields.insert(name, self.scalar(next)?)
+                            self.space()
+                        }
                     }
                 }
                 break
