@@ -1,0 +1,8 @@
+[package]
+name = "example/app"
+version = "1.0.0"
+vow = "1.0"
+
+[dependencies]
+"alpha/kit" = { path = "vendor", as = "lib" } # error: E0806 @1-12
+"beta/tools" = { path = "unnamed" } # error: E0806 @1-13

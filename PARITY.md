@@ -58,7 +58,7 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | Package-internal visibility | `pub(crate)` | `internal/` | 11.4 | [Same-package access](conformance/modules/imports_and_visibility/main.vow), [dependency boundary for functions, fields and inherent members](conformance/modules/errors/pkg_item_from_other_package/src/main.vow) |
 | Manifest and lockfile with content hashes | Cargo.toml, Cargo.lock | go.mod, go.sum | 12.1, 12.5 | |
 | Deterministic version resolution | SAT-style | minimal version selection | 12.4 | |
-| Namespaced package names | no | module paths | 12.2 | |
+| Namespaced package names | no | module paths | 12.2 | [Import the same short name from two owners](conformance/packages/namespaced_dependencies/src/main.vow), [reject a mismatched owner](conformance/packages/path_dependency_wrong_owner/vow.toml) |
 | Git, URL and path sources | yes | yes | 12.3 | |
 | No code run at install | build.rs runs | yes | 12.6 | |
 | Dependencies limited by effects | no | no | 12.7 | |

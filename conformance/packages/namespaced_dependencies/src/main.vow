@@ -1,0 +1,8 @@
+// spec: 12.2, 12.3
+import a
+import b
+
+fn main() uses io {
+    print(a.answer())
+    print(b.answer())
+}

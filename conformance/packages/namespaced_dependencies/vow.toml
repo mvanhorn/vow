@@ -1,0 +1,8 @@
+[package]
+name = "example/app"
+version = "1.0.0"
+vow = "1.0"
+
+[dependencies]
+"alpha/kit" = { path = "first", as = "a" }
+"beta/kit" = { path = "second", as = "b" }

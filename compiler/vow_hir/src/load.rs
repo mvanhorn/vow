@@ -365,6 +365,23 @@ impl Loader<'_> {
                     continue;
                 }
                 let d = self.load_package(&dep_dir);
+                let declared = &self.packages[d as usize].name;
+                if declared != name && is_package_name(name) {
+                    let reason = if declared.is_empty() {
+                        "declares no package name".to_string()
+                    } else {
+                        format!("declares package `{declared}`")
+                    };
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            "E0806",
+                            Loc::abs(manifest, find(&format!("\"{name}\""))),
+                            format!("dependency `{name}` points to `{dep_path}`, which {reason}"),
+                        )
+                        .label("dependency name differs from its manifest"),
+                    );
+                    continue;
+                }
                 if let (Some((text_req, req)), Some(ver)) = (&req, self.versions.get(&d)) {
                     if !req.matches(ver) {
                         let dn = self.packages[d as usize].name.clone();
