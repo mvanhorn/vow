@@ -36,6 +36,33 @@ class CheckedRename(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale or altered"):
                 apply(vow, project, reviewed)
 
+    def test_compose_plans_on_shared_files(self):
+        vow = Path(os.environ.get("VOW", "target/debug/vow")).resolve(strict=True)
+        with tempfile.TemporaryDirectory() as base:
+            project = Path(base)
+            main = project / "main.vow"
+            code = ("fn a() -> Int { 1 }\nfn b() -> Int { a() }\n"
+                    "fn main() uses io { print(b()) }\n")
+            main.write_text(code)
+
+            def proposal(old, new):
+                with tempfile.TemporaryDirectory() as tmp:
+                    return plan(vow, project, Path(tmp), "main::main::" + old, new)
+
+            first = proposal("a", "longer")
+            second = proposal("b", "short")
+            for plans in ((first, second), (second, first)):
+                result = apply(vow, project, *plans)
+                try:
+                    self.assertEqual((result / "main.vow").read_text(),
+                                     code.replace("a()", "longer()").replace("b()", "short()"))
+                finally:
+                    shutil.rmtree(result)
+            for other in (proposal("a", "other"), proposal("b", "longer")):
+                with self.assertRaisesRegex(ValueError, "conflicting rename"):
+                    apply(vow, project, first, other)
+            self.assertEqual(main.read_text(), code)
+
 
 if __name__ == "__main__":
     unittest.main()

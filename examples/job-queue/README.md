@@ -35,6 +35,20 @@ The compiler collects declared effects and contract clauses while resolving dire
 
 The plan binds the compiler executable and all Vow source bytes with SHA-256. Apply recomputes it, writes into an independent temporary tree and checks the result using the compiler before reporting the tree path. Editing even a comment after planning invalidates the plan. The original files and SQLite adapter remain available to compare with the result.
 
+## Combine independent proposals
+
+Two agents can plan renames from the same source tree, including changes to the same file. Apply accepts both reviewed plans in one invocation. It rejects stale plans, overlapping edits, and proposals that share an old or new identifier. It resolves both resulting symbols before publishing the temporary source tree. The check is limited to the supported top-level function renames.
+
+Run this example against the current v2 application with the same compiler and evaluation checkout:
+
+```sh
+python3 scripts/change_snapshot.py --vow "$VOW" plan examples/job-queue main::queue::submit submit_job > "$work/submit.json"
+python3 scripts/change_snapshot.py --vow "$VOW" plan examples/job-queue main::queue::enqueue enqueue_job > "$work/enqueue.json"
+result=$(python3 scripts/change_snapshot.py --vow "$VOW" apply examples/job-queue "$work/submit.json" "$work/enqueue.json")
+"$VOW" build "$result" -o "$work/decision"
+QUEUE_DECISION="$work/decision" python3 "$EVAL/experiments/accepted-changes/queue_accept.py" python3 examples/job-queue/adapter.py
+```
+
 ## Evidence and limits
 
 The context graph covers recorded, statically resolved calls in the loaded workspace. Indirect dispatch, external callers, runtime behavior and wire compatibility remain open obligations. Declared contract text is reported for inspection. The rename requires a fresh identifier, a top-level function and a declaration or directly resolved call for every occurrence of the old name in identifier tokens. This excludes callback references, ambiguous names and some valid refactorings. Snapshot generation currently supports standalone Vow source directories. SHA-256 here invalidates whole snapshots. It cannot establish semantic equivalence or preserve caches across unrelated edits.

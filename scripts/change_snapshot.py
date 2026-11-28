@@ -41,31 +41,51 @@ def query(vow, source, symbol, new=None):
 
 def plan(vow, project, tmp, symbol, new):
     files = snapshot(project, tmp)
-    rename = query(vow, tmp, symbol, new)["rename"]
-    return {"schema": 1, "symbol": symbol, "compiler_sha256": digest(vow),
+    return reviewed_plan(vow, tmp, files, digest(vow), symbol, new)
+
+
+def reviewed_plan(vow, tree, files, compiler, symbol, new):
+    rename = query(vow, tree, symbol, new)["rename"]
+    return {"schema": 1, "symbol": symbol, "compiler_sha256": compiler,
             "sources_sha256": files, "rename": rename}
 
 
-def apply(vow, project, expected):
+def apply(vow, project, *plans):
     root = Path(tempfile.mkdtemp(prefix="vow-change-"))
     try:
-        actual = plan(vow, project, root, expected["symbol"], expected["rename"]["new"])
-        if actual != expected:
-            raise ValueError("stale or altered plan; generate a new plan for review")
-        rename = actual["rename"]
+        if not plans:
+            raise ValueError("supply at least one reviewed plan")
+        files = snapshot(project, root)
+        compiler = digest(vow)
         by_file = collections.defaultdict(list)
-        for name, start, end in rename["edits"]:
-            by_file[name].append((start, end))
-        for name, ranges in by_file.items():
+        names = set()
+        targets = []
+        for expected in plans:
+            symbol = expected["symbol"]
+            new = expected["rename"]["new"]
+            actual = reviewed_plan(vow, root, files, compiler, symbol, new)
+            if actual != expected:
+                raise ValueError("stale or altered plan; generate a new plan for review")
+            rename = actual["rename"]
+            old = rename["old"]
+            if names.intersection((old, new)):
+                raise ValueError(f"conflicting rename involving {old} or {new}")
+            names.update((old, new))
+            targets.append(symbol.rsplit("::", 1)[0] + "::" + new)
+            for name, start, end in rename["edits"]:
+                by_file[name].append((start, end, old.encode(), new.encode()))
+        for name, edits in by_file.items():
             path = root / name
             data = path.read_bytes()
-            for start, end in sorted(ranges, reverse=True):
-                if data[start:end] != rename["old"].encode():
-                    raise ValueError(f"source precondition failed for {name}")
-                data = data[:start] + rename["new"].encode() + data[end:]
+            boundary = len(data)
+            for start, end, old, new in sorted(edits, reverse=True):
+                if not 0 <= start < end <= boundary or data[start:end] != old:
+                    raise ValueError(f"overlapping or invalid source edit in {name}")
+                data = data[:start] + new + data[end:]
+                boundary = start
             path.write_bytes(data)
-        new_id = expected["symbol"].rsplit("::", 1)[0] + "::" + rename["new"]
-        query(vow, root, new_id)
+        for target in targets:
+            query(vow, root, target)
     except BaseException:
         shutil.rmtree(root)
         raise
@@ -82,11 +102,11 @@ def main():
     p.add_argument("new")
     p = subs.add_parser("apply")
     p.add_argument("project", type=Path)
-    p.add_argument("plan", type=Path)
+    p.add_argument("plans", type=Path, nargs="+")
     args = parser.parse_args()
     vow = args.vow.resolve(strict=True)
     if args.mode == "apply":
-        print(apply(vow, args.project, json.loads(args.plan.read_text())))
+        print(apply(vow, args.project, *(json.loads(path.read_text()) for path in args.plans)))
     else:
         with tempfile.TemporaryDirectory() as work:
             print(json.dumps(plan(vow, args.project, Path(work), args.symbol, args.new), indent=2))
