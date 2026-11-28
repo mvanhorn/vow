@@ -82,7 +82,7 @@ pub(crate) fn lower<'ctx>(
                 .map_err(|e| e.to_string())?;
             return Ok(None);
         }
-        Intrinsic::SbLen | Intrinsic::ListLen | Intrinsic::SbFinish => {
+        Intrinsic::SbLen | Intrinsic::ListLen | Intrinsic::SbFinish | Intrinsic::StrFromBytes => {
             let cell = arg(0)?.into_pointer_value();
             let p = ctx.ptr_type(Default::default());
             // VowCell header, then vow_list.len, cap and data (platform ABI).
@@ -121,6 +121,170 @@ pub(crate) fn lower<'ctx>(
                         .into_struct_value();
                 }
                 value.into()
+            }
+        }
+        Intrinsic::StrByte | Intrinsic::StrSlice => {
+            let (data, length) = parts(0)?;
+            let len = length.into_int_value();
+            let start = arg(1)?.into_int_value();
+            let p = ctx.ptr_type(Default::default());
+            let zero = word.const_zero();
+            let addr = b
+                .build_ptr_to_int(data.into_pointer_value(), word, "bytes_addr")
+                .map_err(|e| e.to_string())?;
+            let offset = |index| {
+                let at = b
+                    .build_int_add(addr, index, "byte_addr")
+                    .map_err(|e| e.to_string())?;
+                b.build_int_to_ptr(at, p, "byte_ptr")
+                    .map_err(|e| e.to_string())
+            };
+            if op == Intrinsic::StrByte {
+                let bad = b
+                    .build_int_compare(IntPredicate::UGE, start, len, "outside")
+                    .map_err(|e| e.to_string())?;
+                crate::arithmetic::emit_trap_if(
+                    ctx,
+                    module,
+                    b,
+                    bad,
+                    3,
+                    None,
+                    Some([start, len, zero]),
+                )?;
+                b.build_load(ctx.i8_type(), offset(start)?, "byte")
+                    .map_err(|e| e.to_string())?
+            } else {
+                let end = arg(2)?.into_int_value();
+                let backwards = b
+                    .build_int_compare(IntPredicate::UGT, start, end, "reversed")
+                    .map_err(|e| e.to_string())?;
+                let past = b
+                    .build_int_compare(IntPredicate::UGT, end, len, "past_end")
+                    .map_err(|e| e.to_string())?;
+                let bad = b
+                    .build_or(backwards, past, "invalid_range")
+                    .map_err(|e| e.to_string())?;
+                crate::arithmetic::emit_trap_if(
+                    ctx,
+                    module,
+                    b,
+                    bad,
+                    4,
+                    None,
+                    Some([start, end, len]),
+                )?;
+                let f = b
+                    .get_insert_block()
+                    .and_then(|block| block.get_parent())
+                    .ok_or("slice outside function")?;
+                let byte = ctx.i8_type();
+                for index in [start, end] {
+                    let inspect = ctx.append_basic_block(f, "inspect_boundary");
+                    let done = ctx.append_basic_block(f, "valid_boundary");
+                    let inside = b
+                        .build_int_compare(IntPredicate::ULT, index, len, "inside")
+                        .map_err(|e| e.to_string())?;
+                    b.build_conditional_branch(inside, inspect, done)
+                        .map_err(|e| e.to_string())?;
+                    b.position_at_end(inspect);
+                    let ch = b
+                        .build_load(byte, offset(index)?, "byte")
+                        .map_err(|e| e.to_string())?
+                        .into_int_value();
+                    let high = b
+                        .build_and(ch, byte.const_int(0xc0, false), "high_bits")
+                        .map_err(|e| e.to_string())?;
+                    let cont = b
+                        .build_int_compare(
+                            IntPredicate::EQ,
+                            high,
+                            byte.const_int(0x80, false),
+                            "continuation",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    crate::arithmetic::emit_trap_if(
+                        ctx,
+                        module,
+                        b,
+                        cont,
+                        5,
+                        None,
+                        Some([start, end, zero]),
+                    )?;
+                    b.build_unconditional_branch(done)
+                        .map_err(|e| e.to_string())?;
+                    b.position_at_end(done);
+                }
+                if discard {
+                    return Ok(None);
+                }
+                let original = arg(0)?.into_struct_value();
+                let owner = b
+                    .build_extract_value(original, 0, "owner")
+                    .map_err(|e| e.to_string())?
+                    .into_pointer_value();
+                let retain = ctx.append_basic_block(f, "retain");
+                let ready = ctx.append_basic_block(f, "ready");
+                let owned = b
+                    .build_is_not_null(owner, "owned")
+                    .map_err(|e| e.to_string())?;
+                b.build_conditional_branch(owned, retain, ready)
+                    .map_err(|e| e.to_string())?;
+                b.position_at_end(retain);
+                let dup = module.get_function("vow_rt_dup").unwrap_or_else(|| {
+                    module.add_function("vow_rt_dup", ctx.void_type().fn_type(&[ptr], false), None)
+                });
+                b.build_call(dup, &[owner.into()], "")
+                    .map_err(|e| e.to_string())?;
+                b.build_unconditional_branch(ready)
+                    .map_err(|e| e.to_string())?;
+                b.position_at_end(ready);
+                let value = b
+                    .build_insert_value(original, offset(start)?, 1, "window")
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value();
+                let size = b
+                    .build_int_sub(end, start, "window_len")
+                    .map_err(|e| e.to_string())?;
+                b.build_insert_value(value, size, 2, "slice")
+                    .map_err(|e| e.to_string())?
+                    .into_struct_value()
+                    .into()
+            }
+        }
+        Intrinsic::StrBytes | Intrinsic::StrClass | Intrinsic::StrCase => {
+            let (data, len) = parts(0)?;
+            let p = ctx.ptr_type(Default::default());
+            let mut params = vec![ptr, word.into()];
+            let mut args = vec![data.into(), len.into()];
+            let string = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
+            let mut out = None;
+            let (name, signature) = match op {
+                Intrinsic::StrBytes => ("vow_str_bytes", p.fn_type(&params, false)),
+                Intrinsic::StrClass => {
+                    params.push(word.into());
+                    args.push(arg(1)?.into());
+                    ("vow_str_class", ctx.i8_type().fn_type(&params, false))
+                }
+                _ => {
+                    let slot = scratch(string.into(), "result")?;
+                    params.extend([ctx.i8_type().into(), ptr]);
+                    args.push(arg(1)?.into());
+                    args.push(slot.into());
+                    out = Some(slot);
+                    ("vow_str_case", ctx.void_type().fn_type(&params, false))
+                }
+            };
+            let fun = module
+                .get_function(name)
+                .unwrap_or_else(|| module.add_function(name, signature, None));
+            let call = b.build_call(fun, &args, "").map_err(|e| e.to_string())?;
+            if let Some(slot) = out {
+                b.build_load(string, slot, "string")
+                    .map_err(|e| e.to_string())?
+            } else {
+                call.try_as_basic_value().basic().unwrap()
             }
         }
         Intrinsic::StrLen => parts(0)?.1,
@@ -247,10 +411,16 @@ pub(crate) fn lower<'ctx>(
     if discard
         && matches!(
             op,
-            Intrinsic::SbNew | Intrinsic::SbFinish | Intrinsic::FloatToStr | Intrinsic::FloatFixed
+            Intrinsic::SbNew
+                | Intrinsic::SbFinish
+                | Intrinsic::FloatToStr
+                | Intrinsic::FloatFixed
+                | Intrinsic::StrCase
+                | Intrinsic::StrFromBytes
+                | Intrinsic::StrBytes
         )
     {
-        let cell = if op == Intrinsic::SbNew {
+        let cell = if matches!(op, Intrinsic::SbNew | Intrinsic::StrBytes) {
             value
         } else {
             b.build_extract_value(value.into_struct_value(), 0, "owner")

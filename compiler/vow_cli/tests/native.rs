@@ -530,3 +530,49 @@ fn llvm_list_index_checks_both_bounds() {
         );
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn llvm_utf8_slices_preserve_the_owner_and_validate_boundaries() {
+    if !native() {
+        return;
+    }
+    let source = file(
+        r#"fn window(value: Str) -> Str {
+    let owned = "x{value}z"
+    owned[1..5]
+}
+fn main() uses io {
+    let s = window("🦀")
+    print(s)
+    print(s[4..4].len())
+    print("".to_lower()[0..0].len())
+}"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend, source.to_str().unwrap()])
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, "🦀\n0\n0\n".as_bytes(), "{backend}");
+    }
+    for (range, expected) in [
+        ("1..4", "slice 1..4 is not on a character boundary"),
+        ("0..2", "slice 0..2 is not on a character boundary"),
+        ("0..5", "slice 0..5 out of bounds for length 4"),
+    ] {
+        let source = file(&format!(
+            "fn main() {{ let s = \"🦀\"; let _ = s[{range}] }}"
+        ));
+        let run = vow(&["run", "--backend", "llvm", source.to_str().unwrap()]);
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        assert_eq!(run.status.code(), Some(101), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+    }
+}

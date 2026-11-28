@@ -209,7 +209,7 @@ pub(crate) fn emit_trap_if<'ctx>(
     condition: IntValue<'ctx>,
     kind: u64,
     message: Option<&str>,
-    operands: Option<(IntValue<'ctx>, IntValue<'ctx>)>,
+    operands: Option<[IntValue<'ctx>; 3]>,
 ) -> Result<(), String> {
     let f = builder
         .get_insert_block()
@@ -253,9 +253,9 @@ pub(crate) fn emit_trap_if<'ctx>(
             trap,
             &[
                 ctx.i32_type().const_int(kind, false).into(),
-                operands.map_or(zero, |(a, _)| a.into()),
-                operands.map_or(zero, |(_, b)| b.into()),
-                zero,
+                operands.map_or(zero, |v| v[0].into()),
+                operands.map_or(zero, |v| v[1].into()),
+                operands.map_or(zero, |v| v[2].into()),
                 text,
                 length,
                 null,

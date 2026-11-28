@@ -252,7 +252,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                     invalid,
                     3,
                     None,
-                    Some((index, len)),
+                    Some([index, len, word.const_zero()]),
                 )?;
                 if result.is_none() || matches!(passing(ctx, &p.types, elem)?, Passing::Omitted) {
                     return Ok(None);
