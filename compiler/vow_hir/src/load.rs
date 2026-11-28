@@ -228,7 +228,7 @@ impl Loader<'_> {
                 let close = close_matches(k, TABLES);
                 let mut d = Diagnostic::error(
                     "E0806",
-                    Loc::abs(manifest, find(&format!("[{k}"))),
+                    Loc::abs(manifest, find(&format!("[{k}]"))),
                     format!("unknown table `[{k}]` in vow.toml"),
                 )
                 .label("unknown table");
@@ -372,7 +372,7 @@ impl Loader<'_> {
                             Diagnostic::error(
                                 "E0811",
                                 Loc::abs(manifest, find(&format!("\"{text_req}\""))),
-                                format!("no version of `{dn}` satisfies `{text_req}`, required by `{here}`: the package at `{dep_path}` is version {}", self.versions[&d].to_string_lossy()),
+                                format!("no version of `{dn}` satisfies `{text_req}`, required by `{here}`: the package at `{dep_path}` is version {}", self.versions[&d]),
                             )
                             .label("unsatisfiable requirement")
                             .note("only one version of each package is in a build, and it must satisfy every requirement on it (12.4)"),
@@ -456,6 +456,22 @@ impl Loader<'_> {
                 }
             }
         }
+        for table in [
+            "package",
+            "dependencies",
+            "dev-dependencies",
+            "policy",
+            "test",
+        ] {
+            if value.get(table).is_some_and(|t| !t.is_table()) {
+                bad(
+                    self,
+                    at(table, table),
+                    format!("`{table}` must be a table"),
+                    "not a table",
+                );
+            }
+        }
         for (table, key) in [("native", "libs"), ("effects", "allow")] {
             let Some(t) = value.get(table) else { continue };
             let Some(t) = t.as_table() else {
@@ -497,11 +513,12 @@ impl Loader<'_> {
                 }
             }
         }
+        // Local names are shared by both tables: `test` blocks see both (12.3).
+        let mut locals: Vec<String> = Vec::new();
         for table in ["dependencies", "dev-dependencies"] {
             let Some(deps) = value.get(table).and_then(|v| v.as_table()) else {
                 continue;
             };
-            let mut locals: Vec<String> = Vec::new();
             for (name, spec) in deps {
                 let span = at(table, &format!("\"{name}\""));
                 let Some(spec) = spec.as_table() else {
@@ -513,7 +530,7 @@ impl Loader<'_> {
                     );
                     continue;
                 };
-                for k in spec.keys() {
+                for (k, v) in spec {
                     if !["git", "url", "path", "version", "as"].contains(&k.as_str()) {
                         bad(
                             self,
@@ -521,6 +538,35 @@ impl Loader<'_> {
                             format!("unknown key `{k}` in dependency `{name}`"),
                             "unknown key",
                         );
+                    } else if !v.is_str() {
+                        bad(
+                            self,
+                            at(table, k),
+                            format!("`{k}` in dependency `{name}` must be a string"),
+                            "not a string",
+                        );
+                    }
+                }
+                // `[dependencies]` names and requirements are checked as
+                // they load; `[dev-dependencies]` are checked here.
+                if table == "dev-dependencies" {
+                    if !is_package_name(name) {
+                        bad(
+                            self,
+                            span,
+                            format!("dependency `{name}` is not a package name"),
+                            "not `owner/name`",
+                        );
+                    }
+                    if let Some(r) = spec.get("version").and_then(|v| v.as_str()) {
+                        if Requirement::parse(r).is_none() {
+                            bad(
+                                self,
+                                at(table, &format!("\"{r}\"")),
+                                format!("`{r}` is not a version requirement"),
+                                "not a requirement",
+                            );
+                        }
                     }
                 }
                 let sources = ["git", "url", "path"]
@@ -534,7 +580,8 @@ impl Loader<'_> {
                     && !spec
                         .get("version")
                         .and_then(|v| v.as_str())
-                        .is_some_and(|v| v.trim_start().starts_with('=') && !v.contains(','))
+                        .and_then(|v| v.trim().strip_prefix('='))
+                        .is_some_and(|v| Version::parse(v.trim()).is_some())
                 {
                     bad(self, span, format!("dependency `{name}` comes from an archive, so its requirement must be exact (`=1.2.3`)"), "needs `version = \"=...\"`");
                 }

@@ -1,0 +1,10 @@
+// spec: 2.6, 2.7
+// mode: check
+fn die() -> (Never) {
+    panic("stop")
+}
+
+fn main() {
+    let f: fn() -> Never = die
+    let _ = f
+}

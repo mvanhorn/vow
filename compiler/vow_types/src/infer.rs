@@ -147,11 +147,12 @@ pub struct Infer<'a> {
     /// Bindings already reported as unused.
     pub reported_unused: Vec<Span>,
     pub last_call_effects: Effects,
+    /// The method whose arguments are being checked, its name's span and
+    /// its first argument's span, for diagnostics that suggest a different
+    /// method (4.8).
+    pub method_name: Option<(String, Span, Option<Span>)>,
     /// The first capture of each closure checked so far that cannot cross
     /// tasks, by the closure's span (3.8, 13.8).
-    /// The method whose arguments are being checked, and its name's span,
-    /// for diagnostics that suggest a different method (4.8).
-    pub method_name: Option<(String, Span)>,
     pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
     /// What a block's tail value captures, recorded before the block's
     /// locals go out of scope (3.8, 13.2).
@@ -611,8 +612,9 @@ impl<'a> Infer<'a> {
         let rf = self.resolve(found);
         let rw = self.resolve(want);
         // `xs.append(3)`: `append` adds a list; one element is `push` (4.8).
-        if let (Some((m, mspan)), Ty::Named(o, args)) = (self.method_name.clone(), &rw) {
+        if let (Some((m, mspan, arg)), Ty::Named(o, args)) = (self.method_name.clone(), &rw) {
             if m == "append"
+                && arg == Some(span)
                 && Some(*o) == self.b.list
                 && args.len() == 1
                 && self.unify_probe(&rf, &args[0])

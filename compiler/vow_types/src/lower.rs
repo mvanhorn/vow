@@ -169,13 +169,13 @@ impl<'a> Lower<'a> {
         self.params.iter().rev().find(|p| &*p.name == name)
     }
 
-    /// A type from syntax.
     /// A return type: `ty`, but `Never` is allowed (2.6).
     pub fn ret_ty(&mut self, n: &SyntaxNode) -> Ty {
         self.allow_never = true;
         self.ty(n)
     }
 
+    /// A type from syntax.
     pub fn ty(&mut self, n: &SyntaxNode) -> Ty {
         let allow_never = std::mem::take(&mut self.allow_never);
         match n.kind() {
@@ -204,7 +204,15 @@ impl<'a> Lower<'a> {
             }
             UNIT_TYPE => Ty::unit(),
             TUPLE_TYPE => {
-                let elems: Vec<Ty> = n.children().map(|c| self.ty(&c)).collect();
+                // `(A)` is `A` (2.7), so `-> (Never)` is still a return type.
+                let one = n.children().count() == 1;
+                let elems: Vec<Ty> = n
+                    .children()
+                    .map(|c| {
+                        self.allow_never = one && allow_never;
+                        self.ty(&c)
+                    })
+                    .collect();
                 if elems.len() == 1 {
                     elems.into_iter().next().unwrap()
                 } else {

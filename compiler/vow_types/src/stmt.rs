@@ -1189,7 +1189,44 @@ impl Infer<'_> {
                         .collect()
                 })
                 .unwrap_or_default();
-            let arg_tys: Vec<Ty> = args.iter().map(|a| self.expr(a, None)).collect();
+            // `send(tx, value)` checks the value against the channel's
+            // element type, so `{}` can be a set (2.9).
+            let mut arg_tys: Vec<Ty> = Vec::new();
+            for (i, a) in args.iter().enumerate() {
+                let elem = match (kw.as_str(), i, arg_tys.first()) {
+                    ("send", 1, Some(t)) => match self.resolve(t) {
+                        Ty::Named(_, ta) if ta.len() == 1 => Some(ta[0].clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let t = self.expr(a, elem.as_ref());
+                arg_tys.push(t);
+            }
+            let arity = match kw.as_str() {
+                "recv" | "after" => Some(1),
+                "send" => Some(2),
+                "default" => Some(0),
+                _ => None,
+            };
+            if arity != Some(args.len()) {
+                let here = arm
+                    .first_token()
+                    .map(|t| t.span())
+                    .unwrap_or(arm.trimmed_span());
+                let msg = match arity {
+                    Some(k) => format!(
+                        "`{kw}` takes {k} argument{}, found {}",
+                        if k == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                    None => format!("`{kw}` is not a `select` arm"),
+                };
+                let d = Diagnostic::error("E0902", self.loc(here), msg)
+                    .label("malformed arm")
+                    .note("the arms of `select` are `recv(rx) -> pattern`, `send(tx, value)`, `after(duration)` and `default` (13.5)");
+                self.err(d);
+            }
             // `recv(rx)` takes a `Receiver[T]`, `send(tx, v)` a `Sender[T]`
             // and a `T`, and `after(d)` a `Duration` and the `clock` effect
             // (13.5).

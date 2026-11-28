@@ -236,7 +236,9 @@ impl Infer<'_> {
     /// `return` with no value returns `()`, so the function or closure
     /// must return `()` (4.14, E0305).
     fn bare_return(&mut self, ret: &Ty, n: &SyntaxNode, what: &str) {
-        if self.unify(ret, &Ty::unit()) {
+        // `return` alone gives `()`, which is not `Never` (4.14).
+        let never = self.is_never(ret);
+        if !never && self.unify(ret, &Ty::unit()) {
             return;
         }
         let rs = self.show(ret);

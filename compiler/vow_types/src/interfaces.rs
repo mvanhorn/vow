@@ -334,7 +334,7 @@ impl Env<'_> {
             return self.missing(ty, iface, 0).is_none();
         };
         let idx = impl_index(self.db, Workspace::get(self.db));
-        idx.for_head(*head).iter().any(|&imp| {
+        idx.with_blanket(*head).into_iter().any(|imp| {
             let d = impl_def(self.db, imp);
             let Some((i, iargs)) = &d.iface else {
                 return false;
@@ -558,6 +558,11 @@ impl Env<'_> {
                         if !generic_head && !match_ty(&d.self_ty, ty, imp, &mut subst) {
                             continue;
                         }
+                        // An impl whose bounds `ty` does not meet provides
+                        // nothing, as in `method_ifaces`.
+                        if !generic_head && !self.bounds_hold(d, &subst, 0) {
+                            continue;
+                        }
                         if let Some(m) = self.in_impl(imp, d, ty, generic_head, name) {
                             return Some(m);
                         }
@@ -682,14 +687,15 @@ impl Env<'_> {
         match ty {
             Ty::Named(head, _) => {
                 let idx = impl_index(self.db, Workspace::get(self.db));
-                for &imp in idx.for_head(*head) {
+                for imp in idx.with_blanket(*head) {
                     let d = impl_def(self.db, imp);
                     let Some((i, _)) = &d.iface else { continue };
                     if !with_supers(self.db, *i).contains(&iface) && *i != iface {
                         continue;
                     }
                     let mut subst = Vec::new();
-                    if !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                    if !match_ty(&d.self_ty, ty, imp, &mut subst) || !self.bounds_hold(d, &subst, 0)
+                    {
                         continue;
                     }
                     if let Some((_, t)) = d.assoc.iter().find(|(n, _)| &**n == name) {

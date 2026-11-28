@@ -1,0 +1,14 @@
+// spec: 2.14, 11.2
+// mode: check
+import geo
+
+type Vec = geo.Matrix
+type Matrix = List[Vec]
+type Tree = Int
+type Wrap[Tree] = List[Tree]
+
+fn main() {
+    let m: Matrix = [geo.Matrix { n: 1 }]
+    let w: Wrap[Str] = ["a"]
+    let _ = (m, w)
+}

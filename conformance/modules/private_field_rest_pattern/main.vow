@@ -1,4 +1,4 @@
-// spec: 2.12, 4.5, 5.3
+// spec: 2.12, 5.4, 11.4
 // mode: check
 import vault
 

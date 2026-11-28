@@ -193,9 +193,6 @@ impl Rules<'_> {
             ItemKind::Impl => {
                 let methods = impl_def(self.db, self.id).methods.clone();
                 self.duplicate_methods(&methods);
-                if impl_def(self.db, self.id).iface.is_none() {
-                    self.earlier_impls();
-                }
                 self.implementation(&n)
             }
             ItemKind::Interface => {
@@ -377,10 +374,20 @@ impl Rules<'_> {
         let Some(target) = n.children().find(|c| crate::lower::is_type_node(c.kind())) else {
             return;
         };
-        if target
+        let params: Vec<String> = n
             .descendants()
-            .filter(|d| d.kind() == PATH_SEGMENT)
-            .any(|s| s.first_token().is_some_and(|t| t.text() == name))
+            .filter(|d| d.kind() == GENERIC_PARAM)
+            .filter_map(|g| g.first_token())
+            .map(|t| t.text().to_string())
+            .collect();
+        // A path's first segment names something in this file; a type
+        // parameter of the same name shadows the alias (2.14).
+        if !params.iter().any(|p| p == name)
+            && target
+                .descendants()
+                .filter(|d| d.kind() == PATH)
+                .filter_map(|p| p.children().find(|c| c.kind() == PATH_SEGMENT))
+                .any(|s| s.first_token().is_some_and(|t| t.text() == name))
         {
             let span = info(self.db, self.id)
                 .map(|i| i.name_span)
@@ -774,28 +781,34 @@ impl Rules<'_> {
         let Some((iface, _)) = d.iface.clone() else {
             // `impl Type { ... }` adds functions to a struct, enum or alias
             // declared in the same package (6.5).
-            if !head_here && !d.self_ty.has_error() {
+            // An alias declared here may name a type declared elsewhere.
+            let alias_here = || {
+                let names = crate::lower::Names::new(self.db, self.id.file(self.db));
+                n.children()
+                    .find(|c| crate::lower::is_type_node(c.kind()))
+                    .and_then(|t| t.descendants().find(|d| d.kind() == PATH))
+                    .and_then(|p| p.children().find(|c| c.kind() == PATH_SEGMENT))
+                    .and_then(|s| s.first_token())
+                    .and_then(|t| match names.lookup(t.text()) {
+                        Some(vow_hir::modules::Def::Item(i)) => Some(i),
+                        _ => None,
+                    })
+                    .is_some_and(|i| {
+                        info(self.db, i).is_some_and(|x| x.kind == ItemKind::Alias)
+                            && package_of(self.db, i) == here
+                    })
+            };
+            if !head_here && !d.self_ty.has_error() && !alias_here() {
                 let tname = show(self.db, &bi, &d.self_ty);
                 let e = Diagnostic::error("E0232", self.loc(Span::new(0, d.self_span.end)), format!("`impl {tname}` must be in the package that declares `{tname}`"))
                     .label("type declared elsewhere")
                     .note("an `impl Type` block belongs with the struct, enum or alias it extends (6.5); declare a function that takes the value, or an interface and implement it");
                 self.out.push(e);
+            } else {
+                self.earlier_impls();
             }
             return;
         };
-        // The orphan rule: the interface or the type is declared in this
-        // package (7.4). Standard library pairs are reported below.
-        let iface_here = package_of(self.db, iface) == here;
-        if !iface_here && !head_here && here.is_some() && !d.self_ty.has_error() {
-            let iname = bi.display_name(self.db, iface);
-            let tname = show(self.db, &bi, &d.self_ty);
-            let e = Diagnostic::error("E0232", self.loc(Span::new(0, d.self_span.end)), format!("`{tname}` cannot implement `{iname}` here"))
-                .label("orphan implementation")
-                .note(format!("an implementation must be in the package that declares the interface or the type, and neither `{iname}` nor `{tname}` is declared in this package (7.4)"));
-            self.out.push(e);
-            return;
-        }
-        let bi = b(self.db);
         let iname = bi.display_name(self.db, iface);
         let tname = show(self.db, &bi, &d.self_ty);
         let header = Span::new(0, d.self_span.end);
@@ -821,6 +834,16 @@ impl Rules<'_> {
             )
             .label("orphan implementation")
             .note(why);
+            self.out.push(e);
+            return;
+        }
+        // The orphan rule: the interface or the type is declared in this
+        // package (7.4). Standard library pairs and `Send` were reported above.
+        let iface_here = package_of(self.db, iface) == here;
+        if !iface_here && !head_here && here.is_some() && !d.self_ty.has_error() {
+            let e = Diagnostic::error("E0232", self.loc(Span::new(0, d.self_span.end)), format!("`{tname}` cannot implement `{iname}` here"))
+                .label("orphan implementation")
+                .note(format!("an implementation must be in the package that declares the interface or the type, and neither `{iname}` nor `{tname}` is declared in this package (7.4)"));
             self.out.push(e);
             return;
         }
@@ -1357,16 +1380,16 @@ fn same_shape(a: &Ty, b: &Ty) -> bool {
         (Ty::Tuple(xs), Ty::Tuple(ys)) => {
             xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(p, q)| same_shape(p, q))
         }
-        // Function types match in their parameters, `inout` markers, result
-        // and effects (2.11).
+        // Function types match in their parameters, labels, `inout`
+        // markers, result and effects, `uses *` included (2.11, 8.4).
         (Ty::Fn(f), Ty::Fn(g)) => {
             f.params.len() == g.params.len()
-                && f.params
-                    .iter()
-                    .zip(g.params.iter())
-                    .all(|(p, q)| p.inout == q.inout && same_shape(&p.ty, &q.ty))
+                && f.params.iter().zip(g.params.iter()).all(|(p, q)| {
+                    p.inout == q.inout && p.label == q.label && same_shape(&p.ty, &q.ty)
+                })
                 && same_shape(&f.ret, &g.ret)
-                && (f.star || g.star || f.effects == g.effects)
+                && f.star == g.star
+                && (f.star || f.effects == g.effects)
         }
         _ => a == b,
     }
@@ -1513,10 +1536,21 @@ fn alias_cycle(db: &dyn Db, start: ItemId) -> Option<Vec<String>> {
             return Vec::new();
         };
         let names = crate::lower::Names::new(db, id.file(db));
+        // The alias's own type parameters shadow items of the same name.
+        let params: Vec<String> = node
+            .descendants()
+            .filter(|d| d.kind() == GENERIC_PARAM)
+            .filter_map(|g| g.first_token())
+            .map(|t| t.text().to_string())
+            .collect();
         target
             .descendants()
-            .filter(|d| d.kind() == PATH_SEGMENT)
+            .filter(|d| d.kind() == PATH)
+            // Only a path's first segment names something in this file;
+            // `geo.Matrix` names an item of module `geo`.
+            .filter_map(|p| p.children().find(|c| c.kind() == PATH_SEGMENT))
             .filter_map(|s| s.first_token())
+            .filter(|t| !params.iter().any(|p| p == t.text()))
             .filter_map(|t| match names.lookup(t.text()) {
                 Some(vow_hir::modules::Def::Item(i)) => Some(i),
                 _ => None,

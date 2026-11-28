@@ -1118,7 +1118,13 @@ impl Infer<'_> {
                     // Through `any I`, a call has the interface method's
                     // declared effects (8.6).
                 }
-                let saved = self.method_name.replace((name.clone(), nspan));
+                // Only the standard library's methods have hints (4.8).
+                let arg = args
+                    .as_ref()
+                    .filter(|_| self.is_std_item(m.item))
+                    .and_then(|a| a.children().next())
+                    .map(|a| a.trimmed_span());
+                let saved = self.method_name.replace((name.clone(), nspan, arg));
                 let t = self.call(c, args.as_ref(), span, Some((&recv, r.clone())), want);
                 self.method_name = saved;
                 if name == "spawn" && self.is_std_item(m.item) {
@@ -2175,22 +2181,55 @@ impl Infer<'_> {
                     // in its signature (7.2, 10.3).
                     (Some(from), p @ Ty::Param(..)) => {
                         let e1r = self.resolve(&e1);
-                        let bounds: Vec<Ty> = self
+                        let mut work: Vec<crate::lower::Bound> = self
                             .generics
                             .iter()
                             .filter(|g| g.ty == p)
-                            .flat_map(|g| g.bounds.iter())
-                            .chain(self.preds.iter().filter(|(t, _)| *t == p).map(|(_, b)| b))
-                            .filter_map(|b| match b {
-                                crate::lower::Bound::Iface { iface, args, .. }
-                                    if *iface == from =>
-                                {
-                                    args.first().cloned()
-                                }
-                                _ => None,
-                            })
+                            .flat_map(|g| g.bounds.iter().cloned())
+                            .chain(
+                                self.preds
+                                    .iter()
+                                    .filter(|(t, _)| *t == p)
+                                    .map(|(_, b)| b.clone()),
+                            )
                             .collect();
-                        e1r.has_unknowns() || bounds.iter().any(|a| self.unify_probe(&e1r, a))
+                        // `From` arguments the bounds give, directly or
+                        // through an interface's supertraits (7.2, 7.3).
+                        let mut froms: Vec<Ty> = Vec::new();
+                        let mut seen: Vec<ItemId> = Vec::new();
+                        while let Some(b) = work.pop() {
+                            let crate::lower::Bound::Iface { iface, args, .. } = b else {
+                                continue;
+                            };
+                            if iface == from {
+                                froms.extend(args.first().cloned());
+                            } else if !seen.contains(&iface) {
+                                seen.push(iface);
+                                let def = crate::lower::interface_def(self.db, iface);
+                                for sup in def.supers.iter() {
+                                    match sup {
+                                        // A supertrait argument that names the
+                                        // interface's own parameters is not
+                                        // substituted here; accept it.
+                                        crate::lower::Bound::Iface {
+                                            iface: si,
+                                            args: sa,
+                                            ..
+                                        } if *si == from
+                                            && sa.iter().any(|t| {
+                                                let mut p = false;
+                                                t.walk(&mut |x| p |= matches!(x, Ty::Param(..)));
+                                                p
+                                            }) =>
+                                        {
+                                            froms.push(e1r.clone())
+                                        }
+                                        _ => work.push(sup.clone()),
+                                    }
+                                }
+                            }
+                        }
+                        e1r.has_unknowns() || froms.iter().any(|a| self.unify_probe(&e1r, a))
                     }
                     _ => true,
                 };

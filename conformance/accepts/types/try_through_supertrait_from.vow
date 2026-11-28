@@ -1,0 +1,18 @@
+// spec: 7.3, 10.3
+// mode: check
+struct IoErr {
+    code: Int,
+}
+
+fn read() -> Result[Int, IoErr] {
+    Ok(1)
+}
+
+interface Conv: From[IoErr] {}
+
+fn go[E: Conv]() -> Result[Int, E] {
+    let v = read()?
+    Ok(v)
+}
+
+fn main() {}

@@ -1,0 +1,11 @@
+[package]
+name = "conformance/app"
+version = "0.1.0"
+vow = "1.0"
+
+[dependencies]
+"conformance/kit" = { path = "kit", version = ">1.1, <=1.2" }
+"conformance/blob" = { url = "https://example.invalid/blob-1.2.0.tar.gz", version = "=1.2.0" }
+
+[dev-dependencies]
+"conformance/kit-test" = { path = "kit", version = "^1.2", as = "testkit" }

@@ -1,0 +1,22 @@
+// spec: 7.2, 7.4
+interface Describe {
+    fn describe(self) -> Str
+}
+
+interface Fancy {
+    fn fancy(self) -> Int
+}
+
+impl[T: Fancy] Describe for T {
+    fn describe(self) -> Str {
+        "fancy {self.fancy()}"
+    }
+}
+
+struct Opaque {
+    n: Int,
+}
+
+fn main() uses io {
+    print(Opaque { n: 1 }.describe()) // error: E0316 @27-35
+}

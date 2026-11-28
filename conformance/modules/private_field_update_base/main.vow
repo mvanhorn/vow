@@ -1,4 +1,4 @@
-// spec: 2.12, 4.5
+// spec: 2.12, 4.2, 11.4
 import vault
 
 fn main() uses io {

@@ -1,4 +1,4 @@
-// spec: 7.4, 7.5
+// spec: 2.11, 7.4
 interface Handler {
     fn run(self, f: fn(Int) -> Int) -> Int
 }

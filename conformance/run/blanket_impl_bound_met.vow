@@ -1,0 +1,28 @@
+// spec: 7.2, 7.4
+interface Describe {
+    fn describe(self) -> Str
+}
+
+interface Fancy {
+    fn fancy(self) -> Int
+}
+
+impl[T: Fancy] Describe for T {
+    fn describe(self) -> Str {
+        "fancy {self.fancy()}"
+    }
+}
+
+struct Shiny {
+    n: Int,
+}
+
+impl Fancy for Shiny {
+    fn fancy(self) -> Int {
+        self.n * 10
+    }
+}
+
+fn main() uses io {
+    print(Shiny { n: 4 }.describe())
+}

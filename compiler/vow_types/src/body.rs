@@ -29,6 +29,16 @@ pub fn body_diagnostics(db: &dyn Db, id: ItemId) -> Arc<Vec<Diag>> {
         ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn, false).0,
         ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test, false).0,
         ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name, false).0,
+        // An alias's target is checked where it is written: unknown names,
+        // and `Never`, which is only a return type (2.6, 2.14).
+        ItemKind::Alias => {
+            let mut cx = crate::lower::Lower::new(db, id);
+            cx.generics(&n, id);
+            if let Some(t) = n.children().find(|c| crate::lower::is_type_node(c.kind())) {
+                cx.ty(&t);
+            }
+            cx.diags
+        }
         _ => Vec::new(),
     };
     Arc::new(diags)

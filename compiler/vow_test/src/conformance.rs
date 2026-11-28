@@ -1399,7 +1399,12 @@ fn run_command(
     }
     for f in &test.unchanged {
         let before = fs::read(test.path.join(f)).map_err(|e| format!("cannot read `{f}`: {e}"))?;
-        let after = fs::read(work.join(f)).unwrap_or_default();
+        let Ok(after) = fs::read(work.join(f)) else {
+            return Err(format!(
+                "`vow {}` deleted `{f}`, which it must leave alone",
+                test.command.join(" ")
+            ));
+        };
         if before != after {
             return Err(format!(
                 "`vow {}` changed `{f}`, which it must leave alone",
@@ -1615,7 +1620,12 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<Chec
         .filter(|d| d.severity == "warning")
         .count();
     // 16.6: 1 when the program has errors, 0 otherwise.
-    let want_status = if n_errors > 0 { 1 } else { 0 };
+    // A truncated list still counts every error (16.5).
+    let want_status = if parsed.errors.unwrap_or(n_errors) > 0 {
+        1
+    } else {
+        0
+    };
     if out.status != Some(want_status) {
         problems.push(format!(
             "`vow check` exited with {}, want {want_status} for {n_errors} error(s)",
@@ -1623,6 +1633,9 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<Chec
         ));
     }
     // 16.5: the counts cover every diagnostic found.
+    if parsed.errors.is_none() || parsed.warnings.is_none() {
+        problems.push("the document has no `errors` and `warnings` counts (16.5)".to_string());
+    }
     let counts_differ = parsed.errors.is_some_and(|n| n != n_errors)
         || parsed.warnings.is_some_and(|n| n != n_warnings);
     if !parsed.truncated && counts_differ {
@@ -1661,10 +1674,12 @@ fn check_diagnostics(test: &ConformanceTest, out: &ProcessOutput) -> Result<Chec
                         d.code, f.message
                     ));
                 }
-                if spans
-                    .iter()
-                    .any(|(file, s, t)| *file == e.file && e.start_byte < *t && *s < e.end_byte)
-                {
+                if spans.iter().any(|(file, s, t)| {
+                    // Two edits at one point, such as an insertion and a
+                    // replacement, have no defined order either.
+                    *file == e.file
+                        && ((e.start_byte < *t && *s < e.end_byte) || e.start_byte == *s)
+                }) {
                     problems.push(format!(
                         "{} on {at}: fix `{}` has overlapping edits (16.7)",
                         d.code, f.message
@@ -1858,10 +1873,14 @@ fn resolve_in_copy(copy: &Path, file: &str) -> Option<PathBuf> {
     let mut all = Vec::new();
     files_under(copy, &mut all);
     let file = file.replace('\\', "/");
-    all.into_iter().find(|p| {
-        let s = p.to_string_lossy().replace('\\', "/");
-        file.ends_with(&format!("/{}", relative_id(copy, p))) || s.ends_with(&format!("/{file}"))
-    })
+    // The longest matching suffix: `kit/vow.toml` rather than `vow.toml`.
+    all.into_iter()
+        .filter(|p| {
+            let s = p.to_string_lossy().replace('\\', "/");
+            file.ends_with(&format!("/{}", relative_id(copy, p)))
+                || s.ends_with(&format!("/{file}"))
+        })
+        .max_by_key(|p| relative_id(copy, p).len())
 }
 
 fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -1995,7 +2014,7 @@ mod tests {
         .is_err());
         assert!(check_diagnostics(&t, &output(3, r#"{"diagnostics":[]}"#)).is_err());
         let e = parse_expected("E0301 @1-2", 1, "t.vow", "error").unwrap();
-        let doc = r#"{"diagnostics":[{"code":"E0301","severity":"error","message":"Expected","primary":{"file":"t.vow","line":1,"column":1,"end_line":1,"end_column":2}}]}"#;
+        let doc = r#"{"diagnostics":[{"code":"E0301","severity":"error","message":"Expected","primary":{"file":"t.vow","line":1,"column":1,"end_line":1,"end_column":2}}],"errors":1,"warnings":0}"#;
         let err = check_diagnostics(&check_test(e.clone()), &output(1, doc))
             .err()
             .unwrap();
@@ -2017,6 +2036,21 @@ mod tests {
             r#""fixes":[{"message":"write the named fix","safety":"suggestion","edits":[]}],"primary""#,
         );
         assert!(check_diagnostics(&t, &output(1, &fixed)).is_ok());
+        // 16.5: a document without its counts is malformed.
+        let uncounted = fixed.replace(r#","errors":1,"warnings":0"#, "");
+        assert!(check_diagnostics(&t, &output(1, &uncounted))
+            .err()
+            .unwrap()
+            .contains("counts"));
+        // Two edits at one point overlap.
+        let twice = doc.replace(
+            r#""primary""#,
+            r#""fixes":[{"message":"m","safety":"suggestion","edits":[{"file":"t.vow","start_byte":3,"end_byte":3,"text":"a"},{"file":"t.vow","start_byte":3,"end_byte":5,"text":"b"}]}],"primary""#,
+        );
+        assert!(check_diagnostics(&t, &output(1, &twice))
+            .err()
+            .unwrap()
+            .contains("overlapping"));
     }
 
     #[test]

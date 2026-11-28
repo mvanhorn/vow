@@ -1,0 +1,6 @@
+// spec: 12.2, 12.3
+import kit
+
+fn main() uses io {
+    print(kit.one())
+}

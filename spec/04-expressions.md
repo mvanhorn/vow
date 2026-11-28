@@ -101,7 +101,7 @@ Indexing any other type is rejected (E0318) unless it implements the `Index` int
 
 An argument may carry the parameter's name as a label, `clamp(x, lo: 0, hi: 10)`. Labels are optional. A label that does not match the parameter in that position is rejected (E0317); labels cannot reorder arguments.
 
-`v.name` reads a field of a struct or tuple. `v.m(args)` calls the method `m` whose receiver type matches `v` (6.5), looked up first among the type's own methods and then among the methods of interfaces in scope that the type implements; an ambiguity between two interfaces is rejected (E0222) with a fix that qualifies the call as `Interface.m(v, args)`. An unknown field is rejected (E0314); an unknown method (E0316) lists close matches, and names the Vow method for common names from other languages (`append` to `push`, `length` to `len`, `unwrap_or` to `or`, `iter().map` to `map`).
+`v.name` reads a field of a struct or tuple. `v.m(args)` calls the method `m` whose receiver type matches `v` (6.5), looked up first among the type's own methods and then among the methods of interfaces in scope that the type implements; an ambiguity between two interfaces is rejected (E0222) with a fix that qualifies the call as `Interface.m(v, args)`. An unknown field is rejected (E0314); an unknown method (E0316) lists close matches, and names the Vow method for common names from other languages (`length` to `len`, `unwrap_or` to `or`, `iter().map` to `map`). `xs.append(x)` with one element, which is `push`, is a type mismatch (E0301) that names `push`.
 
 `Type.f(args)` calls an associated function (6.5), such as a constructor `Point.origin()`.
 

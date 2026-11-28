@@ -1,0 +1,5 @@
+// spec: 2.6, 2.14
+type Die = Never // error: E0206 @12-17
+type Lost = Nope // error: E0208 @13-17
+
+fn main() {}

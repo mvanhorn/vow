@@ -58,16 +58,19 @@ impl Version {
         })
     }
 
-    /// The version as written in a manifest.
-    pub fn to_string_lossy(&self) -> String {
-        match &self.pre {
-            Some(p) => format!("{}.{}.{}-{p}", self.major, self.minor, self.patch),
-            None => format!("{}.{}.{}", self.major, self.minor, self.patch),
-        }
-    }
-
     fn core(&self) -> (u64, u64, u64) {
         (self.major, self.minor, self.patch)
+    }
+}
+
+/// The version as written in a manifest.
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
+        if let Some(p) = &self.pre {
+            write!(f, "-{p}")?;
+        }
+        Ok(())
     }
 }
 
@@ -116,10 +119,12 @@ enum Op {
     Eq,
 }
 
-/// A version requirement: the intersection of its comparisons.
+/// A version requirement: the intersection of its comparisons. A
+/// comparison marked `bound` is the upper or lower edge a range implies
+/// (`^1.2` is `>=1.2.0, <2.0.0`), not a version the user wrote.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Requirement {
-    cmps: Vec<(Op, Version)>,
+    cmps: Vec<(Op, Version, bool)>,
 }
 
 /// A version written with one, two or three numbers, as requirements allow.
@@ -150,18 +155,20 @@ fn partial(s: &str) -> Option<(Version, usize)> {
     ))
 }
 
-fn bump(v: &Version, at: usize) -> Version {
+/// The next version after `v` at position `at`, or `None` when the number
+/// there is already the largest one.
+fn bump(v: &Version, at: usize) -> Option<Version> {
     let (major, minor, patch) = match at {
-        0 => (v.major + 1, 0, 0),
-        1 => (v.major, v.minor + 1, 0),
-        _ => (v.major, v.minor, v.patch + 1),
+        0 => (v.major.checked_add(1)?, 0, 0),
+        1 => (v.major, v.minor.checked_add(1)?, 0),
+        _ => (v.major, v.minor, v.patch.checked_add(1)?),
     };
-    Version {
+    Some(Version {
         major,
         minor,
         patch,
-        pre: Some("0".into()),
-    }
+        pre: None,
+    })
 }
 
 impl Requirement {
@@ -187,25 +194,25 @@ impl Requirement {
                     } else {
                         2
                     };
-                    cmps.push((Op::Lt, bump(&v, at)));
-                    cmps.push((Op::Ge, v));
+                    cmps.push((Op::Lt, bump(&v, at)?, true));
+                    cmps.push((Op::Ge, v, false));
                 }
                 "~" => {
                     let at = if n == 1 { 0 } else { 1 };
-                    cmps.push((Op::Lt, bump(&v, at)));
-                    cmps.push((Op::Ge, v));
+                    cmps.push((Op::Lt, bump(&v, at)?, true));
+                    cmps.push((Op::Ge, v, false));
                 }
-                "=" if n == 3 => cmps.push((Op::Eq, v)),
+                "=" if n == 3 => cmps.push((Op::Eq, v, false)),
                 "=" => {
-                    cmps.push((Op::Lt, bump(&v, n - 1)));
-                    cmps.push((Op::Ge, v));
+                    cmps.push((Op::Lt, bump(&v, n - 1)?, true));
+                    cmps.push((Op::Ge, v, false));
                 }
-                ">=" => cmps.push((Op::Ge, v)),
-                ">" if n == 3 => cmps.push((Op::Gt, v)),
-                ">" => cmps.push((Op::Ge, bump(&v, n - 1))),
-                "<=" if n == 3 => cmps.push((Op::Le, v)),
-                "<=" => cmps.push((Op::Lt, bump(&v, n - 1))),
-                "<" => cmps.push((Op::Lt, v)),
+                ">=" => cmps.push((Op::Ge, v, false)),
+                ">" if n == 3 => cmps.push((Op::Gt, v, false)),
+                ">" => cmps.push((Op::Ge, bump(&v, n - 1)?, true)),
+                "<=" if n == 3 => cmps.push((Op::Le, v, false)),
+                "<=" => cmps.push((Op::Lt, bump(&v, n - 1)?, true)),
+                "<" => cmps.push((Op::Lt, v, false)),
                 _ => return None,
             }
         }
@@ -216,24 +223,21 @@ impl Requirement {
     /// requirement that names a pre-release of the same `MAJOR.MINOR.PATCH`.
     pub fn matches(&self, v: &Version) -> bool {
         if v.pre.is_some()
-            && !self.cmps.iter().any(|(_, c)| {
-                c.pre.is_some() && c.pre.as_deref() != Some("0") && c.core() == v.core()
-            })
+            && !self
+                .cmps
+                .iter()
+                .any(|(_, c, bound)| !bound && c.pre.is_some() && c.core() == v.core())
         {
             return false;
         }
-        self.cmps.iter().all(|(op, c)| match op {
+        self.cmps.iter().all(|(op, c, bound)| match op {
             Op::Ge => v >= c,
             Op::Gt => v > c,
             Op::Le => v <= c,
-            Op::Lt => {
-                // `<2.0.0` written as a bound excludes `2.0.0-pre` too.
-                if c.pre.as_deref() == Some("0") {
-                    v.core() < c.core()
-                } else {
-                    v < c
-                }
-            }
+            // The upper edge of a range excludes its pre-releases too:
+            // `^1.2` does not admit `2.0.0-pre`.
+            Op::Lt if *bound => v.core() < c.core(),
+            Op::Lt => v < c,
             Op::Eq => v == c,
         })
     }
@@ -284,5 +288,27 @@ mod tests {
         assert!(!m("<2.0.0", "2.0.0-rc.1"));
         assert!(Requirement::parse("^x").is_none());
         assert!(Requirement::parse("").is_none());
+    }
+
+    #[test]
+    fn partial_and_edge_requirements() {
+        assert!(m(">1.2", "1.3.0") && !m(">1.2", "1.2.9"));
+        assert!(!m(">1.2, <=1.3.0-alpha", "1.3.0-alpha"));
+        assert!(m("<=1.2", "1.2.9") && !m("<=1.2", "1.3.0"));
+        assert!(m("=1.2", "1.2.7") && !m("=1.2", "1.3.0"));
+        assert!(m("~1", "1.9.0") && !m("~1", "2.0.0"));
+        assert!(m("^0", "0.9.0") && !m("^0", "1.0.0"));
+        assert!(m("^0.0", "0.0.9") && !m("^0.0", "0.1.0"));
+        assert!(!m("^1.2", "2.0.0-pre"));
+        // A real `-0` pre-release is not mistaken for a range edge.
+        assert!(m("=1.0.0-0", "1.0.0-0"));
+        assert!(m("^1.0.0-0", "1.0.0-1"));
+        // A bound past the largest number is not a requirement.
+        let max = u64::MAX;
+        assert!(Requirement::parse(&format!("^{max}.0.0")).is_none());
+        assert!(Requirement::parse(&format!("^0.0.{max}")).is_none());
+        assert!(Requirement::parse(&format!("~1.{max}.0")).is_none());
+        assert!(Requirement::parse(&format!("<={max}")).is_none());
+        assert!(Requirement::parse(&format!("={max}.1.2")).is_some());
     }
 }

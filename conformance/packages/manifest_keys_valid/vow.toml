@@ -2,7 +2,7 @@
 name = "conformance/app"
 version = "0.1.0"
 vow = "1.0"
-description = "A package with only the keys of 12.1"
+description = "A package with every [package] key of 12.1"
 license = "MIT"
 authors = ["A. Person"]
 repository = "https://example.invalid/app"
