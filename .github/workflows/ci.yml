@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      nightly_differential:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.nightly_differential && 120 || 45 }}
     env:
       LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
     defaults:
@@ -129,6 +134,20 @@ jobs:
           cargo test --locked -p vow_cli --features llvm --test native
           cargo build --locked -p vow_cli --features llvm
           target/debug/vow-conformance --suite conformance --spec spec --target llvm
+      - name: Compare generated programs on all three backends
+        env:
+          VOW_LEAK_CHECK: "1"
+          NIGHTLY: ${{ inputs.nightly_differential }}
+        run: |
+          first=0
+          count=24
+          if [ "$NIGHTLY" = "true" ]; then
+            count=256
+            first=$((GITHUB_RUN_NUMBER * count))
+          fi
+          exe=target/debug/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=target/debug/vow.exe; fi
+          target/debug/vow-diff "$exe" "$first" "$count"
       - name: Conformance
         run: |
           runner=target/debug/vow-conformance

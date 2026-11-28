@@ -11,6 +11,10 @@ rust-version.workspace = true
 name = "vow-conformance"
 path = "src/bin/vow-conformance.rs"
 
+[[bin]]
+name = "vow-diff"
+path = "../../fuzz/diff.rs"
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
