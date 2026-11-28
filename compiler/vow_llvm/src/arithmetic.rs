@@ -345,14 +345,11 @@ pub(crate) fn check_stack<'ctx>(
         .map_err(|e| e.to_string())?;
     let limit = module.get_global("vow_rt_stack_limit").unwrap_or_else(|| {
         let limit = module.add_global(word, None, "vow_rt_stack_limit");
-        // The runtime archive defines this symbol in the executable. ELF code
-        // can address it directly without loading a pointer through the GOT.
-        if module
-            .get_triple()
-            .as_str()
-            .to_string_lossy()
-            .contains("-linux-")
-        {
+        // On AArch64 Linux this lets the static linker relax the address load.
+        // On x86-64 the default visibility produces the faster measured guard.
+        let triple = module.get_triple();
+        let target = triple.as_str().to_string_lossy();
+        if target.starts_with("aarch64-") && target.contains("-linux-") {
             limit.set_visibility(inkwell::GlobalVisibility::Hidden);
         }
         limit
