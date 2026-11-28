@@ -26,6 +26,25 @@ def summary(samples):
     return {"median": statistics.median(samples), "q1": q1, "q3": q3}
 
 
+def runtime_regressions(report):
+    baseline = json.loads(Path(__file__).with_name("baseline.json").read_text())
+    host = f"{report['system']}-{report['architecture']}"
+    reference = baseline["hosts"][host]
+    comparisons = {}
+    missed = []
+    for name in WORKLOADS:
+        samples = report["samples_seconds"][name]
+        # Normalize each trial against its Rust control to account for runner speed.
+        paired = [v / r for v, r in zip(samples["vow"], samples["rust"], strict=True)]
+        current = summary(paired)
+        prior = reference[name]
+        comparisons[name] = {"current": current, "baseline": prior}
+        # Use the scorecard's timed decision rule in the slower direction.
+        if current["median"] >= 1.02 * prior["median"] and current["q1"] > prior["q3"]:
+            missed.append(name)
+    return {"commit": baseline["commit"], "comparisons": comparisons, "missed": missed}
+
+
 def measure_memory(programs, directory):
     windows = os.name == "nt"
     helper = directory / ("peak-rss.exe" if windows else "peak-rss")
@@ -128,6 +147,8 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         report, programs = measure(args.vow.resolve(strict=True), Path(directory))
+        regressions = runtime_regressions(report)
+        report["runtime_regressions"] = regressions
         args.output.write_text(json.dumps(report, indent=2) + "\n")
         sizes = measure_sizes(programs, WORKLOADS, LANGUAGES)
         report["binary_size"] = sizes
@@ -141,9 +162,9 @@ def main():
         print(f"Stripped suite size: {ratio:.3f}x {lang}")
     for lang, ratio in memory["ratios"].items():
         print(f"Peak memory: {ratio:.3f}x {lang}")
-    if report["missed_rust_limit"] or sizes["missed"] or memory["missed"]:
+    if regressions["missed"] or report["missed_rust_limit"] or sizes["missed"] or memory["missed"]:
         raise SystemExit(f"Exceeded staged limit: runtime {report['missed_rust_limit']}, "
-                         f"size {sizes['missed']}, memory {memory['missed']}")
+                         f"baseline regressions {regressions['missed']}, size {sizes['missed']}, memory {memory['missed']}")
 
 
 if __name__ == "__main__":
