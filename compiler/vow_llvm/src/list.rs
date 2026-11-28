@@ -190,25 +190,25 @@ impl<'ctx> List<'_, 'ctx> {
         }
         let mut args: Vec<BasicValueEnum> = vec![slot.ok_or("expected mutable list")?.into()];
         let mut output = None;
-        let mut push_done = None;
+        let mut mutation_done = None;
         let name = match op {
             ListSet | ListPush | ListInsert => {
-                let value_index = if op == ListPush {
-                    1
+                let index = if op == ListPush {
+                    len
                 } else {
                     let index = int(1)?;
                     check(index, op == ListInsert)?;
                     args.push(index.into());
-                    2
+                    index
                 };
                 let value = if omitted {
                     None
                 } else {
-                    Some(arg(value_index)?)
+                    Some(arg(if op == ListPush { 1 } else { 2 })?)
                 };
-                if op == ListPush {
-                    // A local cell with spare capacity can take the moved value
-                    // directly. The runtime handles growth, sharing and immortal cells.
+                if op == ListPush || (op == ListSet && !types.managed(elem)) {
+                    // An unshared list can take the moved value directly. Overwriting
+                    // a managed element also needs to release its old contents.
                     let rc = b
                         .build_load(ctx.i32_type(), cell, "rc")
                         .map_err(|e| e.to_string())?;
@@ -224,35 +224,40 @@ impl<'ctx> List<'_, 'ctx> {
                             "local_unique",
                         )
                         .map_err(|e| e.to_string())?;
-                    let cap = b
-                        .build_load(word, field(4)?, "capacity")
-                        .map_err(|e| e.to_string())?
-                        .into_int_value();
-                    let room = b
-                        .build_int_compare(IntPredicate::ULT, len, cap, "has_room")
-                        .map_err(|e| e.to_string())?;
-                    let fast = b
-                        .build_and(unique, room, "can_append")
-                        .map_err(|e| e.to_string())?;
+                    let fast = if op == ListPush {
+                        let cap = b
+                            .build_load(word, field(4)?, "capacity")
+                            .map_err(|e| e.to_string())?
+                            .into_int_value();
+                        let room = b
+                            .build_int_compare(IntPredicate::ULT, len, cap, "has_room")
+                            .map_err(|e| e.to_string())?;
+                        b.build_and(unique, room, "can_append")
+                            .map_err(|e| e.to_string())?
+                    } else {
+                        unique
+                    };
                     let fun = b.get_insert_block().unwrap().get_parent().unwrap();
-                    let append = ctx.append_basic_block(fun, "append");
+                    let write = ctx.append_basic_block(fun, "write_element");
                     let slow = ctx.append_basic_block(fun, "grow_or_detach");
-                    let done = ctx.append_basic_block(fun, "after_push");
-                    b.build_conditional_branch(fast, append, slow)
+                    let done = ctx.append_basic_block(fun, "after_write");
+                    b.build_conditional_branch(fast, write, slow)
                         .map_err(|e| e.to_string())?;
-                    b.position_at_end(append);
+                    b.position_at_end(write);
                     if let Some(v) = value {
-                        let at = element_at(len)?;
-                        b.build_store(at, v).map_err(|e| e.to_string())?;
+                        b.build_store(element_at(index)?, v)
+                            .map_err(|e| e.to_string())?;
                     }
-                    let next = b
-                        .build_int_add(len, word.const_int(1, false), "next_len")
-                        .map_err(|e| e.to_string())?;
-                    b.build_store(field(3)?, next).map_err(|e| e.to_string())?;
+                    if op == ListPush {
+                        let next = b
+                            .build_int_add(len, word.const_int(1, false), "next_len")
+                            .map_err(|e| e.to_string())?;
+                        b.build_store(field(3)?, next).map_err(|e| e.to_string())?;
+                    }
                     b.build_unconditional_branch(done)
                         .map_err(|e| e.to_string())?;
                     b.position_at_end(slow);
-                    push_done = Some(done);
+                    mutation_done = Some(done);
                 }
                 let element = scratch(ty, "list_element")?;
                 if let Some(v) = value {
@@ -300,7 +305,7 @@ impl<'ctx> List<'_, 'ctx> {
         });
         let call_args = args.into_iter().map(Into::into).collect::<Vec<_>>();
         b.build_call(f, &call_args, "").map_err(|e| e.to_string())?;
-        if let Some(done) = push_done {
+        if let Some(done) = mutation_done {
             b.build_unconditional_branch(done)
                 .map_err(|e| e.to_string())?;
             b.position_at_end(done);
