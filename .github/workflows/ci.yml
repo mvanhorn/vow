@@ -112,6 +112,7 @@ jobs:
           curl -fsSLo llvm.tar.zst "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/$archive.tar.zst"
           echo "7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155  llvm.tar.zst" | sha256sum -c -
           zstd -dc --long=31 llvm.tar.zst | tar xf -
+          cygpath -w "$PWD/$archive/bin" >> "$GITHUB_PATH"
           echo "LLVM_SYS_231_PREFIX=$(cygpath -w "$PWD/$archive")" >> "$GITHUB_ENV"
       - name: Test the LLVM release compiler
         env:
