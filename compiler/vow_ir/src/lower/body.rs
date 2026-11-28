@@ -1847,29 +1847,33 @@ impl<'l, 'a> FnCx<'l, 'a> {
     ) -> Operand {
         let sig = fn_sig(self.l.db, item).sig.clone();
         let self_inout = sig.self_param == Some(true);
-        // Expose the prelude List.len load to the same optimizer that sees
-        // ListGet's bounds check. Both method and UFCS calls borrow the list.
+        // The prelude length methods only read their receiver. Lower both call
+        // syntaxes directly so callers can use the length without an owned copy.
         let receiver = match (recv, args) {
             (Some(r), []) => Some(r),
             (None, [r]) if c.inst.self_arg => Some(r),
             _ => None,
         };
-        if let Some(r) = receiver {
+        if let (Some(r), Some(owner)) = (receiver, sig.owner) {
             if vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
                 && info(self.l.db, item).is_some_and(|i| i.name == "len")
-                && sig.owner.is_some_and(|o| {
-                    info(self.l.db, o).is_some_and(|i| i.kind == ItemKind::Impl)
-                        && self.l.is_head(
-                            &vow_types::lower::impl_def(self.l.db, o).self_ty,
-                            self.l.b.list,
-                        )
-                })
+                && info(self.l.db, owner).is_some_and(|i| i.kind == ItemKind::Impl)
             {
-                let list = self
-                    .named_local(r)
-                    .map(Operand::Copy)
-                    .unwrap_or_else(|| self.expr(r));
-                return self.call_intr(Intrinsic::ListLen, vec![Arg::Borrow(list)], ty, loc);
+                let imp = vow_types::lower::impl_def(self.l.db, owner);
+                let length = if self.l.is_head(&imp.self_ty, self.l.b.list) {
+                    Some(Intrinsic::ListLen)
+                } else if self.l.is_head(&imp.self_ty, self.l.b.str_) {
+                    Some(Intrinsic::StrLen)
+                } else {
+                    None
+                };
+                if let Some(length) = length {
+                    let value = self
+                        .named_local(r)
+                        .map(Operand::Copy)
+                        .unwrap_or_else(|| self.expr(r));
+                    return self.call_intr(length, vec![Arg::Borrow(value)], ty, loc);
+                }
             }
         }
         // Arguments, receiver first.
