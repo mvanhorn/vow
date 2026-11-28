@@ -1074,9 +1074,10 @@ impl<'p> Interp<'p> {
                 let V::List(c) = a[0] else {
                     return internal("SbFinish of a non-builder");
                 };
-                let bytes = std::mem::take(self.sb_bytes(c)?);
-                self.dec(c)?;
-                Ok(self.new_str(bytes))
+                // Transfer the argument's reference to the string. A live
+                // builder sharing these bytes detaches on its next append.
+                let len = self.sb_bytes(c)?.len();
+                Ok(V::Str(c, 0, len))
             }
             ListNew => Ok(V::List(self.alloc(CellData::List(Vec::new())))),
             ListLen => {
