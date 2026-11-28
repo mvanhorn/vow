@@ -95,6 +95,33 @@ fn panic_traces_match_the_interpreter() {
 }
 
 #[test]
+#[cfg(feature = "llvm")]
+fn llvm_preserves_callers_across_function_value_adapters() {
+    if !native() {
+        return;
+    }
+    for source in [
+        "fn boom(s: Str) -> Int { panic(s) }\nfn dispatch(fs: [fn(Str) -> Int]) -> Int { fs[0](\"boom\") }\nfn main() uses io { print(dispatch([boom])) }\n",
+        "fn check(x: Int) requires x > 0 {}\nfn dispatch(fs: [fn(Int)]) { fs[0](0) }\nfn main() { dispatch([check]) }\n",
+    ] {
+        let src = file(source);
+        let src = src.to_str().unwrap();
+        let expected = vow(&["run", "--backend", "interp", src]);
+        assert_eq!(expected.status.code(), Some(101));
+        let trace = String::from_utf8_lossy(&expected.stderr);
+        assert!(trace.contains("at dispatch") && trace.contains("at main"), "{trace}");
+        for mode in ["--debugger", "--release"] {
+            let exe = dir().join(format!("trace{}", std::env::consts::EXE_SUFFIX));
+            let build = vow(&["build", "--backend", "llvm", mode, src, "-o", exe.to_str().unwrap()]);
+            assert!(build.status.success(), "{build:?}");
+            let actual = Command::new(exe).env_remove("VOW_LEAK_CHECK").output().unwrap();
+            assert_eq!(actual.status.code(), Some(101), "{actual:?}");
+            assert_eq!(String::from_utf8_lossy(&actual.stderr), trace, "{mode}");
+        }
+    }
+}
+
+#[test]
 fn empty_runtime_strings_slice() {
     if !native() {
         return;
@@ -365,10 +392,10 @@ fn llvm_struct_copies_own_their_strings_and_preserve_inout_fields() {
         r#"
 struct Inner { x: Int, label: Str }
 struct Outer { tag: UInt8, payload: Inner }
-fn change(inout n: Int) { n += 2 }
+fn change(_unused: (), inout n: Int) { n += 2 }
 fn edited(p: Outer) -> Outer {
     var copy = p
-    change(inout copy.payload.x)
+    change((), inout copy.payload.x)
     copy.payload.label = "new"
     copy
 }
