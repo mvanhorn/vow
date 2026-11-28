@@ -383,3 +383,48 @@ fn check_json_matches_the_schema_for_every_error_test() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[test]
+fn change_query_traces_typed_calls_and_returns_exact_identifier_edits() {
+    let main = "import jobs\nfn main() uses io { print(jobs.amount()) }\n";
+    let jobs = "pub fn amount() -> Int { 2 }\n";
+    let path = file("main.vow", main);
+    let dir = path.parent().unwrap();
+    std::fs::write(dir.join("jobs.vow"), jobs).unwrap();
+    let query = |new: &str| {
+        vow(&[
+            "query",
+            "change",
+            "--symbol",
+            "main::jobs::amount",
+            "--rename-to",
+            new,
+            dir.to_str().unwrap(),
+        ])
+    };
+    let out = query("total");
+    assert_eq!(code(&out), 0, "{}", String::from_utf8_lossy(&out.stderr));
+    let v = json(&out);
+    assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
+    assert_eq!(v["calls"][0]["from"], "main::main::main");
+    assert_eq!(
+        v["nodes"][0]["declared_effects"]["names"],
+        serde_json::json!([])
+    );
+    let edits = v["rename"]["edits"].as_array().unwrap();
+    assert_eq!(edits.len(), 2);
+    for edit in edits {
+        let source = std::fs::read_to_string(dir.join(edit[0].as_str().unwrap())).unwrap();
+        assert_eq!(
+            &source[edit[1].as_u64().unwrap() as usize..edit[2].as_u64().unwrap() as usize],
+            "amount"
+        );
+    }
+    assert_ne!(code(&query("jobs")), 0);
+    std::fs::write(
+        &path,
+        "import jobs\nfn main() uses io { let f = jobs.amount; print(f()) }\n",
+    )
+    .unwrap();
+    assert_ne!(code(&query("total")), 0);
+}

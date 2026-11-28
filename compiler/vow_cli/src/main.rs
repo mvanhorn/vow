@@ -90,6 +90,7 @@ struct Opts {
     plan: bool,
     code: Option<String>,
     symbol: Option<String>,
+    rename_to: Option<String>,
     path: PathBuf,
 }
 
@@ -105,12 +106,21 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
         plan: false,
         code: None,
         symbol: None,
+        rename_to: None,
         path: PathBuf::from("."),
     };
     let mut path = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--rename-to" if cmd == "query change" => {
+                i += 1;
+                o.rename_to = Some(
+                    args.get(i)
+                        .ok_or("--rename-to needs a fresh identifier")?
+                        .clone(),
+                );
+            }
             "--symbol" if cmd == "query change" => {
                 i += 1;
                 o.symbol = Some(
