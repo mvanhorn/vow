@@ -8,4 +8,17 @@ fn run(f: fn() -> Int uses *) -> Int uses task {
     })
 }
 
+fn qualified[T: Send](s: task.Scope, f: fn() -> T uses *) uses task {
+    let _ = task.Scope.spawn(s, f) // error: E0901 @33-34
+    let _ = task.Scope.spawn(s, fn() => f()) // error: E0407 @33-44
+}
+
+fn explicit[T: Send](s: task.Scope, f: fn() -> T uses *) uses task {
+    let _ = task.Scope.spawn[T](s, fn() => f()) // error: E0407 @36-47
+}
+
+fn missing_receiver(f: fn() -> Int uses *) uses task {
+    let _ = task.Scope.spawn[Int](fn() => f()) // error: E0230 @13-47
+}
+
 fn main() {}

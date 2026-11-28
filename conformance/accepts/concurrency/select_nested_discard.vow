@@ -1,0 +1,30 @@
+// spec: 13.5, 4.1
+// mode: check
+import task
+
+fn output() -> Str uses io { print("ok"); "ok" }
+fn main() uses task, io {
+    let (tx, _rx) = task.channel[Int](1)
+    match true {
+        _ => select {
+            send(tx, if true { 1 } else { 2 }) => output(),
+            default => { output() },
+        },
+    }
+}
+
+fn effect_int() -> Int uses io { print("hi"); 1 }
+fn mixed() uses io, task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, 1) => if true { effect_int() } else { print("ok") }, default => {} }
+}
+fn nested() uses io, task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, 1) => {}, default => tx.send(2) }
+    select { send(tx, 1) => { if true { effect_int() } else { print("ok") } }, default => {} }
+}
+fn nested_breaks() uses io, task {
+    let (tx, _rx) = task.channel[Int](1)
+    loop { break select { send(tx, 1) => effect_int(), default => effect_int() } }
+    loop { break if true { effect_int() } else { effect_int() } }
+}

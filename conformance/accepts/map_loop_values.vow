@@ -1,0 +1,6 @@
+// spec: 4.7, 4.11
+// mode: check
+fn loops(k: Str) -> Map[Str, Int] { { k: loop { break 1 } } }
+fn whiles(k: Str) -> Map[Str, ()] { { k: while false {} } }
+fn ranges(k: Str) -> Map[Str, ()] { { k: for _ in 0..1 {} } }
+fn main() {}

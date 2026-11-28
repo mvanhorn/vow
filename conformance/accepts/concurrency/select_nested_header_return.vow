@@ -1,0 +1,24 @@
+// spec: 13.5, 2.6
+// mode: check
+import task
+fn take(a: Int, b: Int) -> Int { a + b }
+fn header() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select {
+        send(tx, take(return 7, if true { 1 } else { 2 })) => {},
+        default => {},
+    }
+}
+fn condition_header() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, if (return 7) { 1 } else { 2 }) => {}, default => {} }
+}
+fn scrutinee_header() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, match (return 7) { _ => 1 }) => {}, default => {} }
+}
+fn while_arm() -> Str uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select { send(tx, 1) => { while (return "early") {}; 1 }, default => "ok" } // warning: W0003 @58-59
+}
+fn main() uses task, io { print(header()) }

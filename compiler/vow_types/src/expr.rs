@@ -80,7 +80,42 @@ impl Infer<'_> {
     /// Checks an expression, using `want` to guide inference. The result
     /// is not yet checked against `want`; see [`Infer::check`].
     pub fn expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let prior_diverged = std::mem::take(&mut self.diverged);
+        if !matches!(
+            n.kind(),
+            IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
+        ) {
+            self.discard_tail = false;
+        }
         let t = self.expr_inner(n, want);
+        let sp = n.span();
+        if let Some(lp) = self.discarded_break_leaves.remove(&(sp.start, sp.end)) {
+            self.discarded_at(n, &t, Some(&lp));
+        }
+        if matches!(n.kind(), CALL_EXPR | METHOD_CALL_EXPR)
+            && self.data_result_type(&t, false, &mut Vec::new())
+        {
+            self.plain_call_results.insert((sp.start, sp.end));
+        }
+        if self.diverged || self.is_never(&t) {
+            self.diverging_values.insert((sp.start, sp.end));
+        }
+        if n.kind() == PATH_EXPR {
+            if let Some(at) = self.find_local(n.text().trim()) {
+                if self.local(at).captures_scope {
+                    self.scope_values.insert((sp.start, sp.end));
+                }
+                if let Some(name) = self.local(at).captured_star.clone() {
+                    self.value_star.insert((sp.start, sp.end), name);
+                } else if self.star_ok && self.local(at).star {
+                    self.value_star
+                        .insert((sp.start, sp.end), n.text().trim().to_owned());
+                }
+                self.local_captures
+                    .insert((sp.start, sp.end), self.local(at).unsendable.clone());
+            }
+        }
+        self.diverged |= prior_diverged;
         self.rec_expr(n, &t);
         if self.is_never(&t) {
             self.diverged = true;
@@ -869,6 +904,15 @@ impl Infer<'_> {
                         }
                         None => {
                             // `{ x }` is `{ x: x }`.
+                            if let Some(at) = self.find_local(&fname) {
+                                let span = f.span();
+                                if self.local(at).captures_scope {
+                                    self.scope_values.insert((span.start, span.end));
+                                }
+                                if let Some(name) = self.local(at).captured_star.clone() {
+                                    self.value_star.insert((span.start, span.end), name);
+                                }
+                            }
                             let t = match self.resolve_name(&fname, name.span(), Some(&ft)) {
                                 Some(r) => self.res_value(r, name.span(), &fname, Some(&ft)),
                                 None => {

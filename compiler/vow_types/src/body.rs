@@ -187,6 +187,8 @@ fn check_fn(
             let_span: None,
             used: false,
             unused: None,
+            captured_star: None,
+            captures_scope: false,
             unsendable: None,
         });
     }
@@ -198,7 +200,13 @@ fn check_fn(
                     if let Some(pat) = pn.children().find(|c| crate::pats::is_pattern(c.kind())) {
                         cx.check_pattern(&pat, &p.ty);
                         cx.irrefutable(&pat, &p.ty, "a parameter");
+                        let start = cx.scopes.last().unwrap().len();
                         cx.bind_pattern(&pat, &p.ty, false, true);
+                        if star.contains(&i) {
+                            for local in &mut cx.scopes.last_mut().unwrap()[start..] {
+                                local.star = true;
+                            }
+                        }
                     }
                 }
             }
@@ -216,6 +224,8 @@ fn check_fn(
             let_span: None,
             used: false,
             unused: None,
+            captured_star: None,
+            captures_scope: false,
             unsendable: None,
         });
     }
@@ -246,6 +256,8 @@ fn check_fn(
                 let_span: None,
                 used: false,
                 unused: None,
+                captured_star: None,
+                captures_scope: false,
                 unsendable: None,
             });
         }
@@ -282,7 +294,7 @@ fn check_fn(
         let want = if unit { None } else { Some(&ret) };
         cx.discard_tail = unit;
         let t = cx.block(&body, want);
-        if let Some(tail) = crate::stmt::block_tail(&body) {
+        if let Some(tail) = crate::stmt::block_tail(&body).filter(|_| !unit) {
             cx.star_escape(&tail);
         }
         let diverged = cx.diverged || cx.is_never(&t);

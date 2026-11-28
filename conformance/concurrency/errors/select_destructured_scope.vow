@@ -1,0 +1,14 @@
+// spec: 13.2, 13.5
+import task
+fn run() uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    let later = task.scope(fn(s) { // error: E0903 @17-11:7
+        let (job, _) = select {
+            send(tx, 1) => (fn() uses task { let _ = s.spawn(fn() => 1) }, 1),
+            default => (fn() uses task {}, 2),
+        }
+        job
+    })
+    later()
+}
+fn main() {}

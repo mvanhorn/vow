@@ -76,6 +76,25 @@ fn body_edit_rechecks_only_that_body() {
 }
 
 #[test]
+fn unchanged_callback_consumption_keeps_callers_cached() {
+    let source = "fn both[T, U](a: fn() -> T uses *, b: fn() -> U uses *) -> (T, U) { (a(), b()) }
+fn caller[T, U](f: fn() -> T uses *, g: fn() -> U uses *) -> (T, U) { both(f, g) }
+fn main() {}";
+    let dir = project("callback", &[("main.vow", source)]);
+    let mut db = Database::default();
+    load(&mut db, &dir.join("main.vow")).unwrap();
+    assert!(vow_types::check_program(&db).is_empty());
+    let f = file(&db, "main.vow");
+    let caller = item(&db, f, "caller");
+    db.take_executed();
+    f.set_text(&mut db)
+        .to(source.replace("{ (a(), b()) }", "{ let _ = 1; (a(), b()) }"));
+    assert!(vow_types::check_program(&db).is_empty());
+    let log = db.take_executed();
+    assert!(!ran(&log, "body_diagnostics", caller), "{log:?}");
+}
+
+#[test]
 fn signature_edit_rechecks_callers() {
     let dir = project("sig", &[("main.vow", PROGRAM)]);
     let mut db = Database::default();

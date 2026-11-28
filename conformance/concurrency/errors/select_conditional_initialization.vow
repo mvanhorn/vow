@@ -1,0 +1,12 @@
+// spec: 13.5, 3.2
+import task
+
+fn main() uses task, io {
+    let (tx, _rx) = task.channel[Int](1)
+    var x: Int
+    select {
+        send(tx, 1) => { x = 3 },
+        default => {},
+    }
+    print(x) // error: E0311 @11-12
+}

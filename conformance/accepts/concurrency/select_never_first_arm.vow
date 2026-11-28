@@ -1,0 +1,13 @@
+// spec: 13.5, 4.14
+// mode: check
+import task
+
+fn main() uses io, task {
+    let (tx, _rx) = task.channel[Int](1)
+    let r = select {
+        send(tx, 4) => panic("closed"),
+        default => "full",
+    }
+    let message: Str = r
+    print(message)
+}

@@ -40,6 +40,9 @@ pub struct Local {
     pub init: bool,
     /// A `uses *` function parameter, which may only be called or passed on.
     pub star: bool,
+    /// Parameter captured by this binding, including callbacks that are Send.
+    pub captured_star: Option<String>,
+    pub captures_scope: bool,
     /// Declared by `let` with a type the checker had to infer, for E0308.
     pub let_span: Option<Span>,
     /// Read at least once.
@@ -61,6 +64,9 @@ pub struct LoopCx {
     /// `loop` (whose value comes from `break`) rather than `for`/`while`.
     pub is_loop: bool,
     pub broke: bool,
+    pub discard_break: Option<SyntaxNode>,
+    pub break_scope: bool,
+    pub break_star: Option<String>,
     /// Function-typed locals that a spawn in the body sent while they were
     /// sendable: the local, its name, and the spawn's argument. A later
     /// assignment in the body reaches the spawn on the next iteration.
@@ -143,6 +149,7 @@ pub struct Infer<'a> {
     /// Variables assigned inside the current conditional branches.
     pub assigned_in_branch: Vec<String>,
     pub body_root: Option<SyntaxNode>,
+    pub discarded_break_leaves: HashMap<(u32, u32), SyntaxNode>,
     pub last_call_discardable: bool,
     /// Bindings already reported as unused.
     pub reported_unused: Vec<Span>,
@@ -157,15 +164,25 @@ pub struct Infer<'a> {
     /// What a block's tail value captures, recorded before the block's
     /// locals go out of scope (3.8, 13.2).
     pub block_unsendable: HashMap<(u32, u32), (String, String)>,
-    /// The first `uses *` (or forwarded, function-bounded) parameter each
-    /// closure captures, by the closure's span; such a closure cannot
+    /// The first `uses *` (or forwarded, function-bounded) parameter a
+    /// closure or local read captures, by its span; such a closure cannot
     /// outlive the call even when the parameter is also `Send` (8.4).
-    pub closure_star: HashMap<(u32, u32), String>,
+    pub value_star: HashMap<(u32, u32), String>,
+    pub scope_values: std::collections::HashSet<(u32, u32)>,
     /// The declaration each use of a local resolved to, by the use's span.
     pub use_decl: HashMap<(u32, u32), (u32, u32)>,
+    /// Capture status at a local read, retained after its arm scope closes.
+    pub local_captures: HashMap<(u32, u32), Option<(String, String)>>,
+    /// Expressions that cannot supply a value when a branch is joined.
+    pub diverging_values: std::collections::HashSet<(u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
     pub discard_tail: bool,
+    /// Literal callbacks whose returned values supply captures to the call result.
+    pub callback_result_args: HashMap<(u32, u32), Vec<SyntaxNode>>,
+    pub callback_aliases: HashMap<(u32, u32), SyntaxNode>,
+    /// Calls whose inferred result cannot contain a closure or task scope.
+    pub plain_call_results: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
     pub rec: Option<Box<crate::record::Record>>,
 }
@@ -223,15 +240,22 @@ impl<'a> Infer<'a> {
             branch_depth: 0,
             assigned_in_branch: Vec::new(),
             body_root: None,
+            discarded_break_leaves: HashMap::new(),
             last_call_discardable: false,
             reported_unused: Vec::new(),
             last_call_effects: Effects::NONE,
             method_name: None,
             closure_unsendable: HashMap::new(),
             block_unsendable: HashMap::new(),
-            closure_star: HashMap::new(),
+            value_star: HashMap::new(),
+            scope_values: Default::default(),
             use_decl: HashMap::new(),
+            local_captures: Default::default(),
+            diverging_values: Default::default(),
             discard_tail: false,
+            callback_result_args: Default::default(),
+            callback_aliases: Default::default(),
+            plain_call_results: Default::default(),
             rec: None,
         }
     }
@@ -413,7 +437,6 @@ impl<'a> Infer<'a> {
             }
             (Ty::Named(id, _), VarKind::Int) if !self.is_int_head(*id) => return false,
             (Ty::Named(id, _), VarKind::Float) if !self.b.is_float(*id) => return false,
-            (Ty::Named(id, _), _) if Some(*id) == self.b.never => return true,
             (Ty::Error, _) => {}
             (_, VarKind::Int | VarKind::Float) if !matches!(t, Ty::Named(..)) => return false,
             _ => {}
@@ -431,8 +454,17 @@ impl<'a> Infer<'a> {
 
     /// Makes `a` and `b` the same type. False when they cannot be.
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
+        self.unify_inner(a, b, true)
+    }
+
+    // A diverging operand can stand in a value expression. Function signatures
+    // describe actual callable values, so their parameter and return types unify exactly.
+    fn unify_inner(&mut self, a: &Ty, b: &Ty, bottom: bool) -> bool {
         let a = self.shallow(a);
         let b = self.shallow(b);
+        if bottom && (self.is_never(&a) || self.is_never(&b)) {
+            return true;
+        }
         match (&a, &b) {
             (Ty::Error, _) | (_, Ty::Error) => true,
             (Ty::Var(v), _) => self.bind(*v, b.clone()),
@@ -440,18 +472,21 @@ impl<'a> Infer<'a> {
             (Ty::Named(x, xs), Ty::Named(y, ys)) => {
                 if x == y && xs.len() == ys.len() {
                     let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
-                    pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+                    pairs
+                        .iter()
+                        .fold(true, |ok, (p, q)| self.unify_inner(p, q, bottom) && ok)
                 } else {
-                    Some(*x) == self.b.never || Some(*y) == self.b.never
+                    false
                 }
             }
-            (Ty::Named(x, _), _) | (_, Ty::Named(x, _)) if Some(*x) == self.b.never => true,
             (Ty::Tuple(xs), Ty::Tuple(ys)) => {
                 if xs.len() != ys.len() {
                     return false;
                 }
                 let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
-                pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+                pairs
+                    .iter()
+                    .fold(true, |ok, (p, q)| self.unify_inner(p, q, bottom) && ok)
             }
             (Ty::Fn(f), Ty::Fn(g)) => {
                 if f.params.len() != g.params.len() {
@@ -462,9 +497,9 @@ impl<'a> Infer<'a> {
                 let mut ok = f.star || g.star || f.effects == g.effects;
                 for (p, q) in f.params.iter().zip(g.params.iter()) {
                     ok &= p.inout == q.inout;
-                    ok &= self.unify(&p.ty, &q.ty);
+                    ok &= self.unify_inner(&p.ty, &q.ty, false);
                 }
-                ok & self.unify(&f.ret, &g.ret)
+                ok & self.unify_inner(&f.ret, &g.ret, false)
             }
             (Ty::Param(..), Ty::Param(..)) => a == b,
             // `any I[Item = A]` and `any I[Item = B]` are the same type only
@@ -483,7 +518,9 @@ impl<'a> Infer<'a> {
                 let Some(pairs) = pairs else {
                     return false;
                 };
-                pairs.iter().fold(true, |ok, (p, q)| self.unify(p, q) && ok)
+                pairs
+                    .iter()
+                    .fold(true, |ok, (p, q)| self.unify_inner(p, q, bottom) && ok)
             }
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
                 let ra = self.where_eq(&self.resolve(&a));
@@ -496,9 +533,9 @@ impl<'a> Infer<'a> {
                     _ if open(&ra) || open(&rb) => true,
                     (Ty::Assoc(..), Ty::Assoc(..)) => ra == rb,
                     (Ty::Assoc(..), Ty::Var(_) | Ty::Error)
-                    | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => self.unify(&ra, &rb),
+                    | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => self.unify_inner(&ra, &rb, bottom),
                     (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => false,
-                    _ => self.unify(&ra, &rb),
+                    _ => self.unify_inner(&ra, &rb, bottom),
                 }
             }
             _ => false,
@@ -540,6 +577,10 @@ impl<'a> Infer<'a> {
         let f = self.shallow(found);
         if self.is_never(&f) {
             return true;
+        }
+        if self.is_never(&w) && !matches!(f, Ty::Error) {
+            self.mismatch(found, want, span);
+            return false;
         }
         if let Ty::Any(i, binds) = &w {
             if !matches!(f, Ty::Any(..) | Ty::Var(_) | Ty::Error) {

@@ -1,0 +1,12 @@
+// spec: 13.5, 10.2
+import fs
+import task
+fn main() uses fs, task {
+    let (tx, _rx) = task.channel[Int](1)
+    select {
+        send(tx, 1) => if true { fs.write("a", "b") } else { fs.write("c", "d") }, // error: E0306 @34-52, E0306 @62-80
+        default => match true { _ => fs.write("e", "f") }, // error: E0306 @38-56
+    }
+    print_done()
+}
+fn print_done() {}

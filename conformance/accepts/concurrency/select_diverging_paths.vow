@@ -1,0 +1,21 @@
+// spec: 13.5, 2.6, 4.14
+// mode: check
+import task
+
+fn choose() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    select {
+        send(tx, 1) => return 3,
+        default => panic("closed"),
+    }
+}
+
+fn header() -> Int uses task {
+    let (_tx, _rx) = task.channel[Int](1)
+    select {
+        send(return 7, if true { 1 } else { 2 }) => {},
+        default => {},
+    }
+}
+
+fn main() uses task, io { print(choose() + header()) }

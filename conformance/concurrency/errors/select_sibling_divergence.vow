@@ -1,0 +1,8 @@
+// spec: 13.5, 2.6
+import task
+fn take(a: Int, b: Int) -> Int { a + b }
+fn run() -> Int uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    take(return 1, select { send(tx, 1) => "wrong", default => "wrong" }) // error: E0301 @44-51, E0301 @64-71
+}
+fn main() {}

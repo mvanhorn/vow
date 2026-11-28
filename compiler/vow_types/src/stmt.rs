@@ -42,7 +42,10 @@ impl Infer<'_> {
                 EXPR_STMT => {
                     let Some(e) = exprs(s).next() else { continue };
                     if i == last && discard {
-                        self.discard_tail = matches!(e.kind(), IF_EXPR | MATCH_EXPR | BLOCK);
+                        self.discard_tail = matches!(
+                            e.kind(),
+                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
+                        );
                         let t = self.expr(&e, None);
                         self.discard_tail = false;
                         self.discarded(&e, &t);
@@ -50,6 +53,10 @@ impl Infer<'_> {
                     } else if i == last {
                         ty = self.expr(&e, want);
                     } else {
+                        self.discard_tail = matches!(
+                            e.kind(),
+                            IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
+                        );
                         let t = self.expr(&e, None);
                         self.discarded(&e, &t);
                     }
@@ -74,12 +81,39 @@ impl Infer<'_> {
 
     /// A value computed and dropped by an expression statement (4.12).
     pub fn discarded(&mut self, e: &SyntaxNode, t: &Ty) {
+        self.discarded_at(e, t, None);
+    }
+
+    pub(super) fn discarded_at(&mut self, e: &SyntaxNode, t: &Ty, break_loop: Option<&SyntaxNode>) {
+        if e.kind() == PAREN_EXPR {
+            if let Some(inner) = exprs(e).next() {
+                self.discarded_at(&inner, t, break_loop);
+            }
+            return;
+        }
         // A literal's type is still a kinded variable here; it is `Int` or
         // `Float` all the same (4.1).
         let r = self.literal_defaults(&self.resolve(t));
         if r.is_unit() || matches!(r, Ty::Error | Ty::Var(_)) || self.is_never(&r) {
             return;
         }
+        let drop_fix = |d: vow_hir::Diag, label| {
+            if let Some(lp) = break_loop {
+                d.fix_edit(
+                    Safety::Suggestion,
+                    "drop the loop result explicitly",
+                    self.loc(lp.trimmed_span()),
+                    format!("match {} {{ _ => () }}", lp.text().trim()),
+                )
+            } else {
+                d.fix_edit(
+                    Safety::Suggestion,
+                    label,
+                    self.loc(Span::at(e.trimmed_span().start)),
+                    "let _ = ",
+                )
+            }
+        };
         if !matches!(e.kind(), CALL_EXPR | METHOD_CALL_EXPR) {
             if matches!(
                 e.kind(),
@@ -98,8 +132,8 @@ impl Infer<'_> {
             let d = Diagnostic::error("E0310", self.loc(e.trimmed_span()), format!("this `{s}` value is computed and then dropped"))
                 .label("unused value")
                 .note("a literal, variable or operator result dropped as a statement does nothing (4.1); bind the value with `let _ = ...` if dropping it is intended")
-                .fix_edit(Safety::Suggestion, "bind it to `_`", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
-            self.err(d);
+                ;
+            self.err(drop_fix(d, "bind it to `_`"));
             return;
         }
         if self.last_call_discardable {
@@ -110,8 +144,8 @@ impl Infer<'_> {
             let d = Diagnostic::error("E0306", self.loc(e.trimmed_span()), format!("the `Result` of `{name}` is ignored"))
                 .label("may have failed")
                 .note("a failed call is not noticed unless its `Result` is used (10.2); propagate it with `?`, handle it with `match`, or drop it explicitly with `let _ = ...`")
-                .fix_edit(Safety::Suggestion, "drop it explicitly", self.loc(Span::at(e.trimmed_span().start)), "let _ = ");
-            self.err(d);
+                ;
+            self.err(drop_fix(d, "drop it explicitly"));
             return;
         }
         if self.last_call_effects.is_empty() {
@@ -130,13 +164,7 @@ impl Infer<'_> {
                     }
                 }
             }
-            d = d.fix_edit(
-                Safety::Suggestion,
-                "bind it to `_`",
-                self.loc(Span::at(e.trimmed_span().start)),
-                "let _ = ",
-            );
-            self.err(d);
+            self.err(drop_fix(d, "bind it to `_`"));
         }
     }
 
@@ -195,7 +223,52 @@ impl Infer<'_> {
                     self.value_unsendable(v)
                 }
             });
+            let captures_scope = value.as_ref().is_some_and(|v| self.captures_scope(v));
+            let captured_star = value.as_ref().and_then(|v| self.star_capture(v));
+            // Keep the origins of tuple components separate across alternative arms.
+            let mut components = Vec::new();
+            if matches!(p.kind(), TUPLE_PAT | AT_PAT) {
+                if let Some(v) = &value {
+                    self.tuple_binding_origins(p, &value_leaves(v), &mut components);
+                }
+            }
             self.bind_pattern(p, &t, mutable, value.is_some());
+            for (span, scope, star) in components {
+                let Some(index) = self.scopes.last().and_then(|sc| {
+                    sc.iter()
+                        .enumerate()
+                        .skip(before)
+                        .find(|(_, b)| b.span == span)
+                        .map(|(i, _)| i)
+                }) else {
+                    continue;
+                };
+                let ty = &self.scopes.last().unwrap()[index].ty;
+                if !self.data_result_type(ty, false, &mut Vec::new()) {
+                    let binding = &mut self.scopes.last_mut().unwrap()[index];
+                    binding.captures_scope = scope;
+                    binding.captured_star = star;
+                }
+            }
+            if p.kind() == BIND_PAT && !mutable {
+                if let Some(literal) = value.as_ref().and_then(|e| self.callback_literal(e)) {
+                    if let Some(binding) = self
+                        .scopes
+                        .last()
+                        .and_then(|sc| sc.get(before))
+                        .filter(|b| !b.mutable)
+                    {
+                        self.callback_aliases
+                            .insert((binding.span.start, binding.span.end), literal);
+                    }
+                }
+            }
+            if p.kind() == BIND_PAT {
+                if let Some(binding) = self.scopes.last_mut().and_then(|sc| sc.get_mut(before)) {
+                    binding.captured_star = captured_star;
+                    binding.captures_scope = captures_scope;
+                }
+            }
             if (unsendable.is_some() || (is_fn && value.is_some())) && p.kind() == BIND_PAT {
                 if let Some(sc) = self.scopes.last_mut() {
                     for l in sc.iter_mut().skip(before) {
@@ -260,6 +333,8 @@ impl Infer<'_> {
                 let_span: None,
                 used: false,
                 unused: Some(fix),
+                captured_star: None,
+                captures_scope: false,
                 unsendable: None,
             });
         }
@@ -361,6 +436,14 @@ impl Infer<'_> {
         } else {
             self.value_unsendable(value)
         };
+        let captures_scope = self.captures_scope(value);
+        if captures_scope || self.unconditional() {
+            self.local_mut(at).captures_scope = captures_scope;
+        }
+        let captured_star = self.star_capture(value);
+        if captured_star.is_some() || self.unconditional() {
+            self.local_mut(at).captured_star = captured_star;
+        }
         match bad {
             Some(bad) => self.local_mut(at).unsendable = Some(bad),
             None if self.unconditional() => self.local_mut(at).unsendable = None,
@@ -572,9 +655,19 @@ impl Infer<'_> {
             BIN_EXPR
                 if n.token(AMP2).is_some() && n.descendants().any(|d| d.kind() == LET_COND) =>
             {
-                for c in n.children().collect::<Vec<_>>() {
-                    self.condition(&c);
+                let mut conditions = n.children();
+                if let Some(first) = conditions.next() {
+                    self.condition(&first);
                 }
+                let lhs_diverges = self.diverged;
+                let before = self.assigned_in_branch.len();
+                self.branch_depth += 1;
+                for rhs in conditions {
+                    self.condition(&rhs);
+                }
+                self.branch_depth -= 1;
+                self.assigned_in_branch.truncate(before);
+                self.diverged = lhs_diverges;
             }
             _ => {
                 let bt = self.bool_ty();
@@ -628,6 +721,7 @@ impl Infer<'_> {
         let discard = std::mem::take(&mut self.discard_tail);
         self.push_scope();
         self.condition(cond);
+        let condition_diverges = std::mem::take(&mut self.diverged);
         let then = kids.get(1).cloned();
         let els = kids.get(2).cloned();
         // Without `else` the block's type is checked against `()` below,
@@ -716,7 +810,12 @@ impl Infer<'_> {
             self.assigned_in_branch
                 .extend(then_assigned.into_iter().filter(|_| false));
         }
-        result
+        self.diverged |= condition_diverges;
+        if condition_diverges {
+            self.never_ty()
+        } else {
+            result
+        }
     }
 
     fn mark_init(&mut self, name: &str) {
@@ -735,6 +834,7 @@ impl Infer<'_> {
         };
         let discard = std::mem::take(&mut self.discard_tail);
         let st = self.expr(&scrut, None);
+        let scrutinee_diverges = std::mem::take(&mut self.diverged);
         let arms: Vec<SyntaxNode> = n
             .child(MATCH_ARM_LIST)
             .map(|l| l.children_of(MATCH_ARM).collect())
@@ -815,9 +915,9 @@ impl Infer<'_> {
                 }
             }
         }
-        self.diverged = all_div;
         self.exhaustive(n, &st, &arms);
-        if all_div {
+        self.diverged = all_div || scrutinee_diverges;
+        if self.diverged {
             return self.never_ty();
         }
         match (first_ty, want) {
@@ -832,6 +932,7 @@ impl Infer<'_> {
             .child(LABEL)
             .and_then(|l| ident(&l))
             .map(|t| t.text().to_string());
+        let discard = std::mem::take(&mut self.discard_tail);
         let is_loop = n.kind() == LOOP_EXPR;
         self.push_scope();
         match n.kind() {
@@ -871,12 +972,20 @@ impl Infer<'_> {
             }
             _ => {}
         }
+        let header_diverges = std::mem::take(&mut self.diverged);
         self.loops.push(LoopCx {
             label,
             break_ty: None,
             depth: self.depth(),
             is_loop,
             broke: false,
+            break_scope: false,
+            break_star: None,
+            discard_break: self
+                .discarded_break_leaves
+                .get(&(n.span().start, n.span().end))
+                .cloned()
+                .or_else(|| discard.then(|| n.clone())),
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -892,6 +1001,13 @@ impl Infer<'_> {
         }
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
+        let span = n.span();
+        if !discard && lp.break_scope {
+            self.scope_values.insert((span.start, span.end));
+        }
+        if let Some(name) = lp.break_star.filter(|_| !discard) {
+            self.value_star.insert((span.start, span.end), name);
+        }
         // A spawn earlier in the body than an assignment that makes the
         // value unsendable sends it on the next iteration (13.8).
         for (at, name, span) in &lp.spawned {
@@ -914,6 +1030,10 @@ impl Infer<'_> {
                 // An enclosing loop may assign it later still.
                 outer.spawned.push((*at, name.clone(), *span));
             }
+        }
+        if header_diverges {
+            self.diverged = true;
+            return self.never_ty();
         }
         if is_loop {
             if !lp.broke {
@@ -1056,6 +1176,34 @@ impl Infer<'_> {
         self.diverged = true;
     }
 
+    fn record_break(&mut self, i: usize, value: Option<Ty>, span: Span) {
+        if value.as_ref().is_some_and(|t| self.is_never(t)) {
+            return;
+        }
+        let lp = &mut self.loops[i];
+        if !lp.broke {
+            lp.broke = true;
+            lp.break_ty = value;
+            return;
+        }
+        match (lp.break_ty.clone(), value) {
+            (Some(previous), Some(found)) => {
+                self.coerce(&found, &previous, span);
+            }
+            (None, None) => {}
+            (previous, _) => {
+                let message = if let Some(previous) = previous {
+                    format!("this `break` has no value, but another `break` of the loop gives it a `{}`", self.show(&previous))
+                } else {
+                    "this `break` gives a value, but another `break` of the loop has none".into()
+                };
+                self.err(Diagnostic::error("E0301",self.loc(span),message)
+                    .label("inconsistent break value")
+                    .note("every reachable break of a loop must agree on whether it gives a value (4.11)"));
+            }
+        }
+    }
+
     pub fn break_expr(&mut self, n: &SyntaxNode) -> Ty {
         // `break n` names a label only when a loop has that label; otherwise
         // `n` is a variable and its value is the loop's value.
@@ -1071,15 +1219,14 @@ impl Infer<'_> {
                     let t = self.use_local(at, l.span());
                     let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
                     if let Some(i) = idx {
-                        self.loops[i].broke = true;
-                        match self.loops[i].break_ty.clone() {
-                            Some(p) => {
-                                if !self.unify(&t, &p) {
-                                    self.mismatch(&t, &p, l.span());
-                                }
-                            }
-                            None => self.loops[i].break_ty = Some(t),
+                        self.loops[i].break_scope |= self.local(at).captures_scope;
+                        if let Some(name) = self.local(at).captured_star.clone() {
+                            self.loops[i].break_star = Some(name);
                         }
+                        if let Some(lp) = self.loops[i].discard_break.clone() {
+                            self.discarded_at(&n.child(LABEL).unwrap(), &t, Some(&lp));
+                        }
+                        self.record_break(i, Some(t), l.span());
                         if !self.loops[i].is_loop {
                             let d = Diagnostic::error(
                                 "E0301",
@@ -1101,17 +1248,25 @@ impl Infer<'_> {
         let idx = self.find_loop_index(n, "break");
         let value = exprs(n).next();
         if let Some(i) = idx {
-            self.loops[i].broke = true;
             if let Some(v) = &value {
-                let prev = self.loops[i].break_ty.clone();
-                match prev {
-                    Some(p) => {
-                        self.check(v, &p);
+                // A break operand is always a value. Check discarded leaves
+                // while their own call effects are current, without erasing
+                // their types or leaking discard mode into nested conditions.
+                if let Some(lp) = self.loops[i].discard_break.clone() {
+                    for leaf in value_leaves(v) {
+                        let sp = leaf.span();
+                        self.discarded_break_leaves
+                            .insert((sp.start, sp.end), lp.clone());
                     }
-                    None => {
-                        let t = self.expr(v, None);
-                        self.loops[i].break_ty = Some(t);
-                    }
+                }
+                let want = self.loops[i].break_ty.clone();
+                let t = self.expr(v, want.as_ref());
+                if !self.diverged {
+                    self.record_break(i, Some(t), v.trimmed_span());
+                }
+                self.loops[i].break_scope |= self.captures_scope(v);
+                if let Some(name) = self.star_capture(v) {
+                    self.loops[i].break_star = Some(name);
                 }
                 if !self.loops[i].is_loop {
                     let d = Diagnostic::error(
@@ -1124,20 +1279,7 @@ impl Infer<'_> {
                     self.err(d);
                 }
             } else if self.loops[i].is_loop {
-                let u = Ty::unit();
-                match self.loops[i].break_ty.clone() {
-                    Some(p) => {
-                        if !self.unify(&p, &u) {
-                            // Another `break` gave the loop a value (4.11).
-                            let ps = self.show(&p);
-                            let d = Diagnostic::error("E0301", self.loc(n.trimmed_span()), format!("this `break` has no value, but another `break` of the loop gives it a `{ps}`"))
-                                .label(format!("needs a `{ps}`"))
-                                .note("every `break` of a `loop` used as a value gives it the same type (4.11); write `break value`");
-                            self.err(d);
-                        }
-                    }
-                    None => self.loops[i].break_ty = Some(u),
-                }
+                self.record_break(i, None, n.trimmed_span());
             }
         } else if let Some(v) = &value {
             self.expr(v, None);
@@ -1146,19 +1288,72 @@ impl Infer<'_> {
         self.never_ty()
     }
 
+    fn tuple_binding_origins(
+        &self,
+        pattern: &SyntaxNode,
+        sources: &[SyntaxNode],
+        out: &mut Vec<(Span, bool, Option<String>)>,
+    ) {
+        if matches!(pattern.kind(), BIND_PAT | AT_PAT) {
+            if let Some(name) = ident(pattern) {
+                out.push((
+                    name.span(),
+                    sources.iter().any(|v| self.captures_scope(v)),
+                    sources.iter().find_map(|v| self.star_capture(v)),
+                ));
+            }
+        }
+        let parts: Vec<_> = pattern
+            .children()
+            .filter(|n| crate::pats::is_pattern(n.kind()))
+            .collect();
+        for (i, part) in parts.iter().enumerate() {
+            if pattern.kind() == AT_PAT {
+                self.tuple_binding_origins(part, sources, out);
+            } else if pattern.kind() == TUPLE_PAT && part.kind() != REST_PAT {
+                let from_end = parts[..i].iter().any(|p| p.kind() == REST_PAT);
+                let mut elements = Vec::new();
+                for source in sources {
+                    let projected = if source.kind() != TUPLE_EXPR {
+                        None
+                    } else if from_end {
+                        exprs(source)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .nth(parts.len() - 1 - i)
+                    } else {
+                        exprs(source).nth(i)
+                    };
+                    if let Some(element) = projected {
+                        elements.extend(value_leaves(&element));
+                    } else {
+                        elements.push(source.clone());
+                    }
+                }
+                self.tuple_binding_origins(part, &elements, out);
+            }
+        }
+    }
+
     pub fn select_expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
+        let discard = std::mem::take(&mut self.discard_tail);
         let arms: Vec<SyntaxNode> = n.children_of(SELECT_ARM).collect();
         if arms.is_empty() {
             let d = Diagnostic::error("E0902", self.loc(n.trimmed_span()), "`select` needs at least one arm")
                 .label("no arms")
                 .note("a `select` with no arms would wait forever (13.5); add a `recv`, `send`, `after` or `default` arm");
             self.err(d);
-            return self.never_ty();
+            return Ty::Error;
         }
-        let mut result = want.cloned();
+        let mut result = want.filter(|t| !self.is_never(t)).cloned();
         let mut default_seen: Option<Span> = None;
+        let prior_diverged = self.diverged;
+        let mut header_diverges = false;
+        let mut live_assignments: Option<Vec<String>> = None;
+        let mut bodies = Vec::with_capacity(arms.len());
         for arm in arms {
-            self.push_scope();
+            self.diverged = false;
             let kw = arm
                 .first_token()
                 .map(|t| t.text().to_string())
@@ -1200,7 +1395,9 @@ impl Infer<'_> {
                     },
                     _ => None,
                 };
+                self.diverged = false;
                 let t = self.expr(a, elem.as_ref());
+                header_diverges |= self.diverged;
                 arg_tys.push(t);
             }
             let arity = match kw.as_str() {
@@ -1244,7 +1441,7 @@ impl Infer<'_> {
             let expect = |cx: &mut Self, i: usize, what: &str| {
                 if let (Some(a), Some(t)) = (args.get(i), arg_tys.get(i)) {
                     let r = cx.literal_defaults(&cx.resolve(t));
-                    if !matches!(r, Ty::Error | Ty::Var(_)) {
+                    if !matches!(r, Ty::Error | Ty::Var(_)) && !cx.is_never(&r) {
                         let ts = cx.show(&r);
                         let d = Diagnostic::error("E0301", cx.loc(a.trimmed_span()), format!("`{kw}` takes {what}, found `{ts}`"))
                             .label(format!("this is `{ts}`"))
@@ -1289,40 +1486,96 @@ impl Infer<'_> {
                 }
                 _ => {}
             }
-            if kw == "recv" {
-                let item = match arg_tys.first().map(|t| self.resolve(t)) {
-                    Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),
-                    _ => Ty::Error,
-                };
-                if let Some(p) = arm.children().find(|c| crate::pats::is_pattern(c.kind())) {
-                    self.check_pattern(&p, &item);
-                    self.bind_pattern(&p, &item, false, true);
-                }
+            let received = (kw == "recv").then(|| match arg_tys.first().map(|t| self.resolve(t)) {
+                Some(Ty::Named(_, a)) if a.len() == 1 => self.option_of(a[0].clone()),
+                _ => Ty::Error,
+            });
+            bodies.push((arm, received));
+        }
+        if header_diverges {
+            result = None;
+        }
+        for (arm, received) in bodies {
+            self.push_scope();
+            if let (Some(item), Some(p)) = (
+                received,
+                arm.children().find(|c| crate::pats::is_pattern(c.kind())),
+            ) {
+                self.check_pattern(&p, &item);
+                self.bind_pattern(&p, &item, false, true);
             }
             let body = arm
                 .children()
                 .filter(|c| crate::infer::is_expr(c.kind()) && c.kind() != ARG_LIST)
                 .last();
+            self.diverged = false;
+            let before = self.assigned_in_branch.len();
+            self.branch_depth += 1;
             if let Some(b) = body {
-                if args.iter().any(|a| a == &b) {
-                    self.pop_scope();
-                    continue;
-                }
-                let t = self.expr(&b, result.as_ref());
-                match &result {
-                    Some(r) => {
-                        let r = r.clone();
-                        if !self.is_never(&t) && !self.resolve(&r).is_unit() {
-                            self.coerce(&t, &r, crate::call::tail_span(&b));
-                        }
+                self.discard_tail = discard;
+                let t = self.expr(&b, if discard { None } else { result.as_ref() });
+                self.discard_tail = false;
+                if discard {
+                    self.discarded(&b, &t);
+                } else if !self.diverged && !self.is_never(&t) {
+                    if let Some(r) = &result {
+                        self.coerce(&t, r, crate::call::tail_span(&b));
+                    } else {
+                        result = Some(t);
                     }
-                    None => result = Some(t),
+                }
+            }
+            self.branch_depth -= 1;
+            let assigned: Vec<_> = self.assigned_in_branch.drain(before..).collect();
+            if !self.diverged {
+                if let Some(live) = &mut live_assignments {
+                    live.retain(|name| assigned.contains(name));
+                } else {
+                    live_assignments = Some(assigned);
                 }
             }
             self.pop_scope();
         }
-        result.unwrap_or_else(Ty::unit)
+        let diverges = header_diverges || live_assignments.is_none();
+        self.diverged = prior_diverged || diverges;
+        if diverges {
+            self.never_ty()
+        } else {
+            for name in live_assignments.unwrap_or_default() {
+                self.mark_init(&name);
+            }
+            result.unwrap_or_else(Ty::unit)
+        }
     }
+}
+
+/// Expressions that supply the normal result of this branch. Header and
+/// condition expressions do not contribute to its result.
+pub(super) fn value_leaves(e: &SyntaxNode) -> Vec<SyntaxNode> {
+    let tails: Vec<_> = match e.kind() {
+        BLOCK => block_tail(e).into_iter().collect(),
+        PAREN_EXPR => exprs(e).take(1).collect(),
+        IF_EXPR => {
+            let branches: Vec<_> = exprs(e).skip(1).collect();
+            if branches.len() < 2 {
+                Vec::new()
+            } else {
+                branches
+            }
+        }
+        MATCH_EXPR => e
+            .child(MATCH_ARM_LIST)
+            .into_iter()
+            .flat_map(|list| list.children_of(MATCH_ARM).collect::<Vec<_>>())
+            .filter_map(|arm| exprs(&arm).last())
+            .collect(),
+        SELECT_EXPR => e
+            .children_of(SELECT_ARM)
+            .filter_map(|arm| exprs(&arm).last())
+            .collect(),
+        _ => return vec![e.clone()],
+    };
+    tails.iter().flat_map(value_leaves).collect()
 }
 
 /// The variable at the root of a place: `xs` in `xs[0].name`.

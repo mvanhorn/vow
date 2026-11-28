@@ -1,0 +1,9 @@
+// spec: 13.2
+import task
+fn main() uses task {
+    let _ = task.scope(fn(s) { // error: E0903 @13-8:7
+        [1].map(fn(_) -> fn() uses task {
+            return (return fn() uses task { let _ = s.spawn(fn() => 1) })
+        })
+    })
+}
