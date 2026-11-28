@@ -1,0 +1,53 @@
+# Development baseline: one developer machine, not a dedicated runner,
+# and single programs rather than the benchmark suite, so these rows
+# are not scored. Produced by scorecard/baseline/run.py under the
+# timed rule of scorecard/metrics.toml.
+
+[pins]
+vow_commit = "4ef3afb675a8b4b3e511238080d24f31692079e7"
+rustc = "rustc 1.100.1 (20ddd0171 2026-11-25)"
+cargo = "cargo 1.100.1 (3acc79c0c 2026-11-05)"
+go = "go version go1.26.5 darwin/arm64"
+cc = "Apple clang version 21.0.0 (clang-2100.4.1.1)"
+os = "Darwin 27.2 arm64"
+cpu = "Apple M5 Max"
+
+[compile_hello]
+name = "Compile time"
+unit = "seconds"
+workload = "hello world, clean release build with every build cache emptied before each run"
+vow = { median = 0.080, q1 = 0.077, q3 = 0.087 }
+rust = { median = 0.573, q1 = 0.540, q3 = 0.654 }
+go = { median = 5.406, q1 = 4.934, q3 = 5.620 }
+
+[startup]
+name = "Startup time"
+unit = "milliseconds"
+workload = "hello world, release build; each sample is the median of 100 launches"
+vow = { median = 8.183, q1 = 7.716, q3 = 8.923 }
+rust = { median = 8.003, q1 = 7.695, q3 = 9.163 }
+go = { median = 10.340, q1 = 9.500, q3 = 10.848 }
+
+[fib40]
+name = "Runtime"
+unit = "seconds"
+workload = "naive recursive fib(40), release build"
+vow = { median = 0.711, q1 = 0.692, q3 = 0.719 }
+rust = { median = 0.320, q1 = 0.318, q3 = 0.337 }
+go = { median = 0.432, q1 = 0.419, q3 = 0.449 }
+
+[binary_size]
+name = "Binary size"
+unit = "bytes"
+workload = "fib, release build, stripped; none of the three needs a library beyond the OS base install"
+vow = 359096
+rust = 343064
+go = 2384408
+
+[binary_size_hello]
+name = "Binary size"
+unit = "bytes"
+workload = "hello world, release build, stripped; none of the three needs a library beyond the OS base install"
+vow = 342568
+rust = 342920
+go = 2384424
