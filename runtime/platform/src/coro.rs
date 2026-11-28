@@ -49,9 +49,14 @@ const SUSPENDED: u8 = 0;
 const RUNNING: u8 = 1;
 const FINISHED: u8 = 2;
 
+struct Cancellation {
+    requested: AtomicBool,
+    parent: Option<std::sync::Arc<Cancellation>>,
+}
+
 pub struct VowCoro {
     state: AtomicU8,
-    cancelled: AtomicBool,
+    cancellation: std::sync::Arc<Cancellation>,
     imp: imp::Coro,
 }
 
@@ -62,6 +67,38 @@ thread_local! {
 /// Creates a suspended coroutine. It starts running at the first resume.
 #[no_mangle]
 pub unsafe extern "C" fn vow_coro_new(
+    stack_size: usize,
+    entry: Option<VowCoroEntry>,
+    arg: *mut c_void,
+    out: *mut *mut VowCoro,
+) -> VowStatus {
+    new_coroutine(None, stack_size, entry, arg, out)
+}
+
+/// Create a child in the parent's cancellation tree. Ownership of its stack
+/// and its scheduling are independent of the lifetime of the parent handle.
+#[no_mangle]
+pub unsafe extern "C" fn vow_coro_new_child(
+    parent: *mut VowCoro,
+    stack_size: usize,
+    entry: Option<VowCoroEntry>,
+    arg: *mut c_void,
+    out: *mut *mut VowCoro,
+) -> VowStatus {
+    let Some(parent) = parent.as_ref() else {
+        return status(VOW_E_INVALID_INPUT);
+    };
+    new_coroutine(
+        Some(parent.cancellation.clone()),
+        stack_size,
+        entry,
+        arg,
+        out,
+    )
+}
+
+unsafe fn new_coroutine(
+    parent: Option<std::sync::Arc<Cancellation>>,
     stack_size: usize,
     entry: Option<VowCoroEntry>,
     arg: *mut c_void,
@@ -78,7 +115,10 @@ pub unsafe extern "C" fn vow_coro_new(
     };
     let c = Box::into_raw(Box::new(VowCoro {
         state: AtomicU8::new(SUSPENDED),
-        cancelled: AtomicBool::new(false),
+        cancellation: std::sync::Arc::new(Cancellation {
+            requested: AtomicBool::new(false),
+            parent,
+        }),
         imp: imp::Coro::empty(),
     }));
     if let Err(code) = imp::init(c, size, entry, arg) {
@@ -148,7 +188,7 @@ pub extern "C" fn vow_coro_current() -> *mut VowCoro {
 #[no_mangle]
 pub unsafe extern "C" fn vow_coro_cancel(c: *mut VowCoro) {
     if let Some(co) = c.as_ref() {
-        co.cancelled.store(true, Ordering::Release);
+        co.cancellation.requested.store(true, Ordering::Release);
     }
 }
 
@@ -156,8 +196,14 @@ pub unsafe extern "C" fn vow_coro_cancel(c: *mut VowCoro) {
 #[no_mangle]
 pub extern "C" fn vow_coro_cancelled() -> u8 {
     // CURRENT is installed only while resume holds a live coroutine.
-    unsafe { vow_coro_current().as_ref() }.is_some_and(|co| co.cancelled.load(Ordering::Acquire))
-        as u8
+    let mut node = unsafe { vow_coro_current().as_ref() }.map(|co| co.cancellation.as_ref());
+    while let Some(token) = node {
+        if token.requested.load(Ordering::Acquire) {
+            return 1;
+        }
+        node = token.parent.as_deref();
+    }
+    0
 }
 
 /// 1 once the coroutine has returned.

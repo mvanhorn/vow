@@ -138,6 +138,10 @@ typedef uint64_t (*vow_coro_entry)(void *arg, VowCoro *self, uint64_t input);
 #define VOW_CORO_DEFAULT_STACK (256u * 1024u)
 #define VOW_CORO_MAX_STACK (1024u * 1024u * 1024u)
 vow_status vow_coro_new(size_t stack_size, vow_coro_entry entry, void *arg, VowCoro **out);
+/* A child observes cancellation of any ancestor, including a request made
+ * before creation. Cancelling a child leaves its siblings and parent alone.
+ * parent must stay live during this call. */
+vow_status vow_coro_new_child(VowCoro *parent, size_t stack_size, vow_coro_entry entry, void *arg, VowCoro **out);
 vow_status vow_coro_resume(VowCoro *c, uint64_t input, uint64_t *value /* optional */, uint8_t *done /* optional */);
 uint64_t vow_coro_suspend(VowCoro *self, uint64_t value);
 VowCoro *vow_coro_current(void);

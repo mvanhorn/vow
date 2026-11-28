@@ -74,6 +74,13 @@ extern "C" {
         arg: *mut c_void,
         out: *mut *mut VowCoro,
     ) -> i32;
+    fn vow_coro_new_child(
+        parent: *mut VowCoro,
+        stack: usize,
+        entry: Option<extern "C" fn(*mut c_void, *mut VowCoro, u64) -> u64>,
+        arg: *mut c_void,
+        out: *mut *mut VowCoro,
+    ) -> i32;
     fn vow_coro_resume(c: *mut VowCoro, input: u64, value: *mut u64, done: *mut u8) -> i32;
     fn vow_coro_suspend(c: *mut VowCoro, value: u64) -> u64;
     fn vow_coro_current() -> *mut VowCoro;
@@ -419,6 +426,50 @@ fn cancelling_before_first_resume_is_local_to_that_coroutine() {
             assert_eq!((value, done), (u64::from(requested), 1));
             vow_coro_free(coro);
         }
+    }
+}
+
+#[test]
+fn cancellation_follows_ancestry_across_handle_lifetimes() {
+    extern "C" fn observe(_: *mut c_void, _: *mut VowCoro, _: u64) -> u64 {
+        u64::from(unsafe { vow_coro_cancelled() })
+    }
+
+    unsafe {
+        let new_child = |parent| {
+            let mut child = std::ptr::null_mut();
+            assert_eq!(
+                vow_coro_new_child(parent, 0, Some(observe), std::ptr::null_mut(), &mut child),
+                OK
+            );
+            child
+        };
+        let finish = |coro, expected| {
+            let mut value = u64::MAX;
+            let mut done = 0;
+            assert_eq!(vow_coro_resume(coro, 0, &mut value, &mut done), OK);
+            assert_eq!((value, done), (expected, 1));
+            vow_coro_free(coro);
+        };
+        let mut root = std::ptr::null_mut();
+        assert_eq!(
+            vow_coro_new(0, Some(observe), std::ptr::null_mut(), &mut root),
+            OK
+        );
+        let parent = new_child(root);
+        let early = new_child(parent);
+        vow_coro_cancel(parent);
+        let late = new_child(parent);
+        finish(parent, 1);
+        finish(early, 1);
+        finish(late, 1);
+        finish(new_child(root), 0);
+        let child = new_child(root);
+        let grandchild = new_child(child);
+        vow_coro_cancel(root);
+        finish(root, 1);
+        finish(child, 1);
+        finish(grandchild, 1);
     }
 }
 
