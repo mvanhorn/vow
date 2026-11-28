@@ -132,6 +132,16 @@ pub fn lower<'ctx>(
             continue;
         }
         if let Some(path) = early_return(vow_ir::ir::FuncId(i as u32), f, p) {
+            // Keep the hot recursive entry on a fetch boundary as linked
+            // runtime sections change size. The wrapper itself is inlined.
+            if module
+                .get_triple()
+                .as_str()
+                .to_bytes()
+                .starts_with(b"x86_64-unknown-linux-")
+            {
+                value.as_global_value().set_alignment(32);
+            }
             let wrapper =
                 module.add_function(&format!("vow_fast{i}"), sig, Some(Linkage::Internal));
             wrapper.add_attribute(
