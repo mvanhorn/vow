@@ -1,0 +1,6 @@
+// spec: 8.4
+fn leak(g: fn() -> Int uses *) -> [fn() -> Int] {
+    let h = fn(_x: Int) => fn() => g()
+    [1].map(h) // error: E0407 @5-15
+}
+fn main() {}

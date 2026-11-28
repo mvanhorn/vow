@@ -33,3 +33,27 @@ fn aliased[T](x: T, g: fn() uses *) -> T {
 fn iter_fold[I, A](it: I, init: A, f: fn(A, I.Item) -> A uses *) -> A where I: Iterator {
     it.fold(init, fn(acc, x) => f(acc, x))
 }
+fn call_task[T](f: fn() -> T uses task) -> T uses task { f() }
+fn consumed_task[T: Send](x: T) -> T uses task {
+    task.scope(fn(s) { call_task(fn() -> T uses task { s.spawn(fn() => x).join() }) })
+}
+fn call_pure[T](f: fn() -> T) -> T { f() }
+fn consumed_pure[T, G: fn() -> T + Send](g: G) -> T {
+    call_pure(fn() => g())
+}
+fn aliased_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
+    let h = fn(x: T) => f(x)
+    xs.map(h)
+}
+fn sorted_alias[T](xs: [T], f: fn(T) -> Int uses *) -> [T] {
+    let h = fn(x: T) => f(x)
+    xs.sorted_by_key(h)
+}
+fn find_item[I](it: I, f: fn(I.Item) -> Bool uses *) -> I.Item? where I: Iterator {
+    it.find(fn(x) => f(x))
+}
+fn safe_sibling(g: fn() -> Int uses *) -> Int {
+    let pair = ((fn() => g(), 1), 2)
+    let ((_, x), _) = pair
+    x
+}

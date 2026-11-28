@@ -218,11 +218,33 @@ impl Infer<'_> {
                 }
             }
             self.bind_pattern(p, &t, mutable, value.is_some());
-            if let Some(sc) = self.scopes.last_mut() {
-                for (span, scope, star) in components {
-                    if let Some(binding) = sc.iter_mut().skip(before).find(|b| b.span == span) {
-                        binding.captures_scope = scope;
-                        binding.captured_star = star;
+            for (span, scope, star) in components {
+                let Some(index) = self.scopes.last().and_then(|sc| {
+                    sc.iter()
+                        .enumerate()
+                        .skip(before)
+                        .find(|(_, b)| b.span == span)
+                        .map(|(i, _)| i)
+                }) else {
+                    continue;
+                };
+                let ty = &self.scopes.last().unwrap()[index].ty;
+                if !self.data_result_type(ty, false, &mut Vec::new()) {
+                    let binding = &mut self.scopes.last_mut().unwrap()[index];
+                    binding.captures_scope = scope;
+                    binding.captured_star = star;
+                }
+            }
+            if p.kind() == BIND_PAT && !mutable {
+                if let Some(literal) = value.as_ref().and_then(|e| self.callback_literal(e)) {
+                    if let Some(binding) = self
+                        .scopes
+                        .last()
+                        .and_then(|sc| sc.get(before))
+                        .filter(|b| !b.mutable)
+                    {
+                        self.callback_aliases
+                            .insert((binding.span.start, binding.span.end), literal);
                     }
                 }
             }
@@ -1157,14 +1179,13 @@ impl Infer<'_> {
                         }
                         if self.loops[i].discard_break_value {
                             self.discarded(n, &t);
-                        }
-                        match self.loops[i].break_ty.clone() {
-                            Some(p) => {
-                                if !self.unify(&t, &p) {
-                                    self.mismatch(&t, &p, l.span());
-                                }
+                            self.loops[i].break_ty = Some(Ty::unit());
+                        } else if let Some(p) = self.loops[i].break_ty.clone() {
+                            if !self.unify(&t, &p) {
+                                self.mismatch(&t, &p, l.span());
                             }
-                            None => self.loops[i].break_ty = Some(t),
+                        } else {
+                            self.loops[i].break_ty = Some(t);
                         }
                         if !self.loops[i].is_loop {
                             let d = Diagnostic::error(

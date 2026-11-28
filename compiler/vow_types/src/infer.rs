@@ -178,7 +178,8 @@ pub struct Infer<'a> {
     /// expression is checked like a statement.
     pub discard_tail: bool,
     /// Literal callbacks whose returned values supply captures to the call result.
-    pub callback_result_args: std::collections::HashSet<(u32, u32)>,
+    pub callback_result_args: HashMap<(u32, u32), Vec<SyntaxNode>>,
+    pub callback_aliases: HashMap<(u32, u32), SyntaxNode>,
     /// Calls whose inferred result cannot contain a closure or task scope.
     pub plain_call_results: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
@@ -251,6 +252,7 @@ impl<'a> Infer<'a> {
             diverging_values: Default::default(),
             discard_tail: false,
             callback_result_args: Default::default(),
+            callback_aliases: Default::default(),
             plain_call_results: Default::default(),
             rec: None,
         }

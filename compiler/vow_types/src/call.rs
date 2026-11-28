@@ -94,12 +94,7 @@ fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
         }
     }
     let mut values = Vec::new();
-    if let Some(body) = exprs(arg)
-        .next()
-        .map(unparenthesized)
-        .filter(|e| e.kind() == CLOSURE_EXPR)
-        .and_then(|closure| exprs(&closure).last())
-    {
+    if let Some(body) = exprs(arg).last() {
         returns(&body, &mut values);
         values.push(body);
     }
@@ -652,25 +647,6 @@ impl Infer<'_> {
             // the type parameters are known, and only if the callee runs it.
             let charge_arg = is_star && !c.bound_star.contains(&i);
             let pty_r = self.shallow(&pty);
-            // A uses-star parameter cannot escape the callee (8.4). A call
-            // returning a data container can still carry a value the callback
-            // returned. Lazy iterators can retain their callback environment.
-            if let (Ty::Fn(callback), Some(id)) = (&pty_r, c.item) {
-                let sig = fn_sig(self.db, id);
-                let offset = c.params.len().saturating_sub(sig.sig.params.len());
-                let param = i.checked_sub(offset).and_then(|j| sig.sig.params.get(j));
-                let literal = unparenthesized(e.clone()).kind() == CLOSURE_EXPR;
-                let plain_callback_result =
-                    self.data_result_type(&callback.ret, false, &mut Vec::new());
-                if is_star
-                    && param.is_some_and(|p| matches!(p.ty, Ty::Fn(_)))
-                    && (literal || plain_callback_result)
-                    && self.data_result_type(&sig.sig.ret, true, &mut Vec::new())
-                {
-                    let sp = a.span();
-                    self.callback_result_args.insert((sp.start, sp.end));
-                }
-            }
             // A closure passed to a C function pointer must not capture.
             let ffi_fnptr = match &pty_r {
                 Ty::Named(h, a)
@@ -774,6 +750,28 @@ impl Infer<'_> {
                 }
                 t
             };
+            if let (Ty::Fn(callback), Some(id)) = (self.resolve(&at), c.item) {
+                let sig = &fn_sig(self.db, id).sig;
+                let offset = c.params.len().saturating_sub(sig.params.len());
+                if let Some(index) = i.checked_sub(offset).filter(|j| *j < sig.params.len()) {
+                    let declared = &sig.params[index].ty;
+                    let consumed = (is_star
+                        && (matches!(declared, Ty::Fn(_)) || c.bound_star.contains(&i)))
+                        || self.parametric_callback(sig, index);
+                    if consumed && self.data_result_type(&sig.ret, true, &mut Vec::new()) {
+                        let closure = self.callback_literal(&e);
+                        if closure.is_some()
+                            || self.data_result_type(&callback.ret, false, &mut Vec::new())
+                        {
+                            let sp = a.span();
+                            self.callback_result_args.insert(
+                                (sp.start, sp.end),
+                                closure.as_ref().map(callback_results).unwrap_or_default(),
+                            );
+                        }
+                    }
+                }
+            }
             self.star_ok = false;
             if let Some((owner, decl)) = &c.decl {
                 if let Some(d) = decl.get(i) {
@@ -959,8 +957,8 @@ impl Infer<'_> {
                     let body = arg_nodes
                         .first()
                         .and_then(|a| exprs(a).next())
-                        .map(unparenthesized);
-                    if let Some(b) = body.filter(|b| b.kind() == CLOSURE_EXPR) {
+                        .and_then(|e| self.callback_literal(&e));
+                    if let Some(b) = body {
                         let tail = b
                             .children()
                             .filter(|c| crate::infer::is_expr(c.kind()))
@@ -1466,8 +1464,11 @@ impl Infer<'_> {
 
     fn value_unsendable_in(&self, e: &SyntaxNode, strict: bool) -> Option<(String, String)> {
         let span = e.span();
-        if e.kind() == ARG && self.callback_result_args.contains(&(span.start, span.end)) {
-            return callback_results(e)
+        if let Some(results) = (e.kind() == ARG)
+            .then(|| self.callback_result_args.get(&(span.start, span.end)))
+            .flatten()
+        {
+            return results
                 .iter()
                 .find_map(|r| self.value_unsendable_in(r, false));
         }
@@ -1584,6 +1585,48 @@ impl Infer<'_> {
         self.escaping_capture(e, &scope).is_some()
     }
 
+    /// With unconstrained type parameters, a callee cannot turn its callback
+    /// into an arbitrary result type. Check the receiver and every other
+    /// input for higher-order operations that could perform that conversion.
+    fn parametric_callback(&self, sig: &crate::lower::FnSig, index: usize) -> bool {
+        let unconstrained = |g: &crate::lower::Generics| {
+            g.preds.is_empty() && g.eqs.is_empty() && g.params.iter().all(|p| p.bounds.is_empty())
+        };
+        let data = |ty: &Ty| self.data_result_type(ty, true, &mut Vec::new());
+        if !sig.has_body || !unconstrained(&sig.generics) {
+            return false;
+        }
+        if let Some(owner) = sig.owner {
+            if info(self.db, owner).is_none_or(|i| i.kind != ItemKind::Impl) {
+                return false;
+            }
+            let imp = impl_def(self.db, owner);
+            if imp.iface.is_some() || !unconstrained(&imp.generics) || !data(&imp.self_ty) {
+                return false;
+            }
+        }
+        sig.params.iter().enumerate().all(|(j, p)| {
+            if j == index {
+                matches!(&p.ty,Ty::Fn(f) if f.params.iter().all(|a|data(&a.ty)))
+            } else {
+                data(&p.ty)
+            }
+        })
+    }
+
+    pub(super) fn callback_literal(&self, e: &SyntaxNode) -> Option<SyntaxNode> {
+        let e = unparenthesized(e.clone());
+        match e.kind() {
+            CLOSURE_EXPR => Some(e),
+            PATH_EXPR => {
+                let span = e.span();
+                let key = self.use_decl.get(&(span.start, span.end))?;
+                self.callback_aliases.get(key).cloned()
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn data_result_type(
         &self,
         t: &Ty,
@@ -1591,7 +1634,11 @@ impl Infer<'_> {
         visiting: &mut Vec<(ItemId, Ty)>,
     ) -> bool {
         match self.shallow(t) {
-            Ty::Param(..) => rigid_params,
+            Ty::Param(..) | Ty::Assoc(..) => rigid_params,
+            Ty::Var(v) => matches!(
+                self.kinds[v as usize],
+                crate::infer::VarKind::Int | crate::infer::VarKind::Float
+            ),
             Ty::Tuple(items) => items
                 .iter()
                 .all(|t| self.data_result_type(t, rigid_params, visiting)),
@@ -1677,8 +1724,11 @@ impl Infer<'_> {
             if self.plain_call_results.contains(&key) || self.diverging_values.contains(&key) {
                 continue;
             }
-            if leaf.kind() == ARG && self.callback_result_args.contains(&key) {
-                if let Some(name) = callback_results(&leaf)
+            if let Some(results) = (leaf.kind() == ARG)
+                .then(|| self.callback_result_args.get(&key))
+                .flatten()
+            {
+                if let Some(name) = results
                     .iter()
                     .find_map(|r| self.escaping_capture(r, reason))
                 {
