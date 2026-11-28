@@ -1,0 +1,8 @@
+// spec: 15.21
+import io
+fn main() uses io {
+    let bytes = io.read_bytes()
+    print(bytes.len())
+    for b in bytes { print(b.to_int()) }
+    print(io.read_bytes().len())
+}
