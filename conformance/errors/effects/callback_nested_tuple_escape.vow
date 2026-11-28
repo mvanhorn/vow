@@ -1,0 +1,6 @@
+// spec: 8.4, 5.2
+fn nested(g: fn() -> Int uses *) -> fn() -> Int {
+    let ((job @ _, _), ..) = ((fn() => g(), 1), 2)
+    job // error: E0407 @5-8
+}
+fn main() {}

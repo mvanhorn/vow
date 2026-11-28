@@ -181,7 +181,6 @@ pub struct Infer<'a> {
     pub callback_result_args: std::collections::HashSet<(u32, u32)>,
     /// Calls whose inferred result cannot contain a closure or task scope.
     pub plain_call_results: std::collections::HashSet<(u32, u32)>,
-    pub discard_leaves: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
     pub rec: Option<Box<crate::record::Record>>,
 }
@@ -253,7 +252,6 @@ impl<'a> Infer<'a> {
             discard_tail: false,
             callback_result_args: Default::default(),
             plain_call_results: Default::default(),
-            discard_leaves: Default::default(),
             rec: None,
         }
     }

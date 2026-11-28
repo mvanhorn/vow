@@ -212,40 +212,9 @@ impl Infer<'_> {
             let captured_star = value.as_ref().and_then(|v| self.star_capture(v));
             // Keep the origins of tuple components separate across alternative arms.
             let mut components = Vec::new();
-            if p.kind() == TUPLE_PAT {
+            if matches!(p.kind(), TUPLE_PAT | AT_PAT) {
                 if let Some(v) = &value {
-                    let leaves = value_leaves(v);
-                    let parts: Vec<_> = p
-                        .children()
-                        .filter(|n| crate::pats::is_pattern(n.kind()))
-                        .collect();
-                    for (i, part) in parts.iter().enumerate() {
-                        if part.kind() != BIND_PAT {
-                            continue;
-                        }
-                        let Some(name) = ident(part) else { continue };
-                        let mut scope = false;
-                        let mut star = None;
-                        for leaf in &leaves {
-                            let element = (leaf.kind() == TUPLE_EXPR)
-                                .then(|| {
-                                    if parts[..i].iter().any(|part| part.kind() == REST_PAT) {
-                                        exprs(leaf)
-                                            .collect::<Vec<_>>()
-                                            .into_iter()
-                                            .rev()
-                                            .nth(parts.len() - i - 1)
-                                    } else {
-                                        exprs(leaf).nth(i)
-                                    }
-                                })
-                                .flatten();
-                            let source = element.as_ref().unwrap_or(leaf);
-                            scope |= self.captures_scope(source);
-                            star = star.or_else(|| self.star_capture(source));
-                        }
-                        components.push((name.span(), scope, star));
-                    }
+                    self.tuple_binding_origins(p, &value_leaves(v), &mut components);
                 }
             }
             self.bind_pattern(p, &t, mutable, value.is_some());
@@ -975,8 +944,7 @@ impl Infer<'_> {
             broke: false,
             break_scope: false,
             break_star: None,
-            discard_break_value: self.discard_leaves.remove(&(n.span().start, n.span().end))
-                || discard,
+            discard_break_value: discard,
             spawned: Vec::new(),
         });
         self.branch_depth += usize::from(!is_loop);
@@ -1222,17 +1190,16 @@ impl Infer<'_> {
             self.loops[i].broke = true;
             if let Some(v) = &value {
                 if self.loops[i].discard_break_value {
-                    self.mark_discard_leaves(v);
-                }
-                let prev = self.loops[i].break_ty.clone();
-                match prev {
-                    Some(p) => {
-                        self.check(v, &p);
-                    }
-                    None => {
-                        let t = self.expr(v, None);
-                        self.loops[i].break_ty = Some(t);
-                    }
+                    self.discard_tail = true;
+                    let t = self.expr(v, None);
+                    self.discard_tail = false;
+                    self.discarded(v, &t);
+                    self.loops[i].break_ty = Some(Ty::unit());
+                } else if let Some(prev) = self.loops[i].break_ty.clone() {
+                    self.check(v, &prev);
+                } else {
+                    let t = self.expr(v, None);
+                    self.loops[i].break_ty = Some(t);
                 }
                 self.loops[i].break_scope |= self.captures_scope(v);
                 if let Some(name) = self.star_capture(v) {
@@ -1271,10 +1238,51 @@ impl Infer<'_> {
         self.never_ty()
     }
 
-    fn mark_discard_leaves(&mut self, e: &SyntaxNode) {
-        for leaf in value_leaves(e) {
-            let sp = leaf.span();
-            self.discard_leaves.insert((sp.start, sp.end));
+    fn tuple_binding_origins(
+        &self,
+        pattern: &SyntaxNode,
+        sources: &[SyntaxNode],
+        out: &mut Vec<(Span, bool, Option<String>)>,
+    ) {
+        if matches!(pattern.kind(), BIND_PAT | AT_PAT) {
+            if let Some(name) = ident(pattern) {
+                out.push((
+                    name.span(),
+                    sources.iter().any(|v| self.captures_scope(v)),
+                    sources.iter().find_map(|v| self.star_capture(v)),
+                ));
+            }
+        }
+        let parts: Vec<_> = pattern
+            .children()
+            .filter(|n| crate::pats::is_pattern(n.kind()))
+            .collect();
+        for (i, part) in parts.iter().enumerate() {
+            if pattern.kind() == AT_PAT {
+                self.tuple_binding_origins(part, sources, out);
+            } else if pattern.kind() == TUPLE_PAT && part.kind() != REST_PAT {
+                let from_end = parts[..i].iter().any(|p| p.kind() == REST_PAT);
+                let mut elements = Vec::new();
+                for source in sources {
+                    let projected = if source.kind() != TUPLE_EXPR {
+                        None
+                    } else if from_end {
+                        exprs(source)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                            .nth(parts.len() - 1 - i)
+                    } else {
+                        exprs(source).nth(i)
+                    };
+                    if let Some(element) = projected {
+                        elements.extend(value_leaves(&element));
+                    } else {
+                        elements.push(source.clone());
+                    }
+                }
+                self.tuple_binding_origins(part, &elements, out);
+            }
         }
     }
 

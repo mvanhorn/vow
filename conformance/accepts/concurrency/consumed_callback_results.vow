@@ -22,3 +22,14 @@ fn generic_map[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
 fn nested_result[T: Send](x: T) -> T uses task {
     task.scope(fn(s) { task.scope(fn(_inner) { s.spawn(fn() => x).join() }) })
 }
+fn ufcs[T, U](xs: [T], f: fn(T) -> U uses *) -> [U] {
+    List.map(xs, (fn(x) => f(x)))
+}
+fn run_unit[T](x: T, f: fn() uses *) -> T { f(); x }
+fn aliased[T](x: T, g: fn() uses *) -> T {
+    let h = fn() { g() }
+    run_unit(x, h)
+}
+fn iter_fold[I, A](it: I, init: A, f: fn(A, I.Item) -> A uses *) -> A where I: Iterator {
+    it.fold(init, fn(acc, x) => f(acc, x))
+}

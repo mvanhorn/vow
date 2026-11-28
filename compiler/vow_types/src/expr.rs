@@ -111,9 +111,6 @@ impl Infer<'_> {
         }
         self.diverged |= prior_diverged;
         self.rec_expr(n, &t);
-        if self.discard_leaves.remove(&(sp.start, sp.end)) {
-            self.discarded(n, &t);
-        }
         if self.is_never(&t) {
             self.diverged = true;
         }

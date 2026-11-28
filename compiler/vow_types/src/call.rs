@@ -52,27 +52,54 @@ pub struct Callee {
     pub inst: crate::record::Inst,
 }
 
+impl Callee {
+    fn add_receiver_argument(&mut self, ty: Ty, inout: bool) {
+        self.params.insert(0, ("self".into(), ty.clone(), inout));
+        for index in self.star.iter_mut().chain(&mut self.bound_star) {
+            *index += 1;
+        }
+        if let Some((_, declared)) = &mut self.decl {
+            declared.insert(0, ty);
+        }
+    }
+}
+
 /// How a capture of a `uses *` parameter is described (8.4).
 const STAR_PARAM: &str = "a `uses *` parameter";
 /// Why a function value whose closure the checker cannot see is not
 /// sendable (3.8).
 pub const UNKNOWN_FN: &str = "a function value whose captures are not known here";
 
+fn unparenthesized(mut expr: SyntaxNode) -> SyntaxNode {
+    while expr.kind() == PAREN_EXPR {
+        let Some(inner) = exprs(&expr).next() else {
+            break;
+        };
+        expr = inner;
+    }
+    expr
+}
+
 /// Values a callback can return, excluding returns owned by nested closures.
 fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
     fn returns(n: &SyntaxNode, out: &mut Vec<SyntaxNode>) {
-        match n.kind() {
-            CLOSURE_EXPR => {}
-            RETURN_EXPR => out.extend(exprs(n)),
-            _ => {
-                for child in n.children() {
-                    returns(&child, out);
-                }
-            }
+        if n.kind() == CLOSURE_EXPR {
+            return;
+        }
+        if n.kind() == RETURN_EXPR {
+            out.extend(exprs(n));
+        }
+        for child in n.children() {
+            returns(&child, out);
         }
     }
     let mut values = Vec::new();
-    if let Some(body) = exprs(arg).next().and_then(|closure| exprs(&closure).last()) {
+    if let Some(body) = exprs(arg)
+        .next()
+        .map(unparenthesized)
+        .filter(|e| e.kind() == CLOSURE_EXPR)
+        .and_then(|closure| exprs(&closure).last())
+    {
         returns(&body, &mut values);
         values.push(body);
     }
@@ -625,29 +652,23 @@ impl Infer<'_> {
             // the type parameters are known, and only if the callee runs it.
             let charge_arg = is_star && !c.bound_star.contains(&i);
             let pty_r = self.shallow(&pty);
-            // When the signature returns only data and rigid type parameters,
-            // a function-typed parameter can contribute its invocation result.
-            // A lazy iterator, in contrast, may retain the callback itself.
-            if matches!(&pty_r, Ty::Fn(_)) && e.kind() == CLOSURE_EXPR {
-                if let Some(id) = c.item {
-                    let sig = fn_sig(self.db, id);
-                    if sig
-                        .sig
-                        .params
-                        .get(i)
-                        .is_some_and(|p| matches!(p.ty, Ty::Fn(_)))
-                        && sig.sig.params.iter().enumerate().all(|(j, param)| {
-                            if i == j {
-                                matches!(&param.ty, Ty::Fn(f) if f.params.iter().all(|p| self.data_result_type(&p.ty, true, &mut Vec::new()) || matches!(&p.ty, Ty::Named(id, _) if Some(*id) == self.b.scope)))
-                            } else {
-                                self.data_result_type(&param.ty, true, &mut Vec::new())
-                            }
-                        })
-                        && self.data_result_type(&sig.sig.ret, true, &mut Vec::new())
-                    {
-                        let sp = a.span();
-                        self.callback_result_args.insert((sp.start, sp.end));
-                    }
+            // A uses-star parameter cannot escape the callee (8.4). A call
+            // returning a data container can still carry a value the callback
+            // returned. Lazy iterators can retain their callback environment.
+            if let (Ty::Fn(callback), Some(id)) = (&pty_r, c.item) {
+                let sig = fn_sig(self.db, id);
+                let offset = c.params.len().saturating_sub(sig.sig.params.len());
+                let param = i.checked_sub(offset).and_then(|j| sig.sig.params.get(j));
+                let literal = unparenthesized(e.clone()).kind() == CLOSURE_EXPR;
+                let plain_callback_result =
+                    self.data_result_type(&callback.ret, false, &mut Vec::new());
+                if is_star
+                    && param.is_some_and(|p| matches!(p.ty, Ty::Fn(_)))
+                    && (literal || plain_callback_result)
+                    && self.data_result_type(&sig.sig.ret, true, &mut Vec::new())
+                {
+                    let sp = a.span();
+                    self.callback_result_args.insert((sp.start, sp.end));
                 }
             }
             // A closure passed to a C function pointer must not capture.
@@ -935,7 +956,10 @@ impl Infer<'_> {
                 });
                 // A closure the body returns that captures the scope.
                 if !leaks {
-                    let body = arg_nodes.first().and_then(|a| exprs(a).next());
+                    let body = arg_nodes
+                        .first()
+                        .and_then(|a| exprs(a).next())
+                        .map(unparenthesized);
                     if let Some(b) = body.filter(|b| b.kind() == CLOSURE_EXPR) {
                         let tail = b
                             .children()
@@ -1311,7 +1335,7 @@ impl Infer<'_> {
             self_ty: self_ty.clone(),
         };
         let mut c = self.callee_of(item, Some(&m), explicit);
-        c.params.insert(0, ("self".into(), self_ty.clone(), inout));
+        c.add_receiver_argument(self_ty.clone(), inout);
         c.self_inout = None;
         c.name = format!("{iname}.{name}");
         let t = self.call(c, args, span, None, want);
@@ -1696,7 +1720,7 @@ impl Infer<'_> {
     fn returns_scope(&self, e: &SyntaxNode) -> bool {
         match e.kind() {
             CLOSURE_EXPR => false,
-            RETURN_EXPR => exprs(e).any(|v| self.captures_scope(&v)),
+            RETURN_EXPR => exprs(e).any(|v| self.captures_scope(&v) || self.returns_scope(&v)),
             _ => e.children().any(|c| self.returns_scope(&c)),
         }
     }
@@ -1912,7 +1936,7 @@ impl Infer<'_> {
                     // An `inout self` receiver is an `inout` argument here
                     // (3.4).
                     let inout = fn_sig(self.db, m.item).sig.self_param == Some(true);
-                    c.params.insert(0, ("self".into(), r.clone(), inout));
+                    c.add_receiver_argument(r.clone(), inout);
                     c.inst.self_arg = true;
                 }
                 c.name = format!("{}.{name}", self.show(&r));
