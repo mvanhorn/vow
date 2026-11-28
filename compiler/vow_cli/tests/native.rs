@@ -657,3 +657,39 @@ fn native_list_mutations_preserve_aliases_and_transfer_owned_elements() {
         );
     }
 }
+
+#[cfg(feature = "llvm")]
+#[test]
+fn native_returned_closures_own_captures_and_return_aggregates() {
+    if !native() {
+        return;
+    }
+    let src = file(
+        r#"struct Reply { text: Str, count: Int }
+fn make(prefix: Str) -> fn(Str) -> Reply {
+    let head = "{prefix}:"
+    fn(s) => Reply { text: "{head}{s}", count: s.len() }
+}
+fn main() uses io {
+    let jobs = [make("one"), make("two")]
+    let f = jobs[1]
+    let value = f("🐉")
+    print(value.text)
+    print(value.count)
+    let _ = f("discard")
+}"#,
+    );
+    for backend in ["interp", "cranelift", "llvm"] {
+        let run = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend, src.to_str().unwrap()])
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{backend}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, "two:🐉\n4\n".as_bytes(), "{backend}");
+    }
+}

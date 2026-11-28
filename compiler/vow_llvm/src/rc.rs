@@ -192,3 +192,126 @@ pub(crate) fn visitor<'ctx>(
     b.build_return(None).map_err(|e| e.to_string())?;
     Ok(f.as_global_value().as_pointer_value())
 }
+
+/// Allocate an RC cell whose descriptor visits the fields of its payload.
+pub(crate) fn boxed<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    b: &Builder<'ctx>,
+    types: &Types,
+    inner: TyId,
+    value: BasicValueEnum<'ctx>,
+) -> Result<PointerValue<'ctx>, String> {
+    let ptr = ctx.ptr_type(Default::default());
+    let word = ctx.i64_type();
+    let name = format!("vow_cell_type_{}", inner.0);
+    let desc = if let Some(g) = module.get_global(&name) {
+        g
+    } else {
+        let visits = visitor(ctx, module, types, inner)?;
+        let pair = ctx.struct_type(&[ptr.into(), ptr.into()], false);
+        let g = module.add_global(pair, None, &name);
+        g.set_initializer(&pair.const_named_struct(&[visits.into(), ptr.const_null().into()]));
+        g.set_constant(true);
+        g.set_linkage(Linkage::Internal);
+        g
+    };
+    let alloc = module.get_function("vow_rt_alloc").unwrap_or_else(|| {
+        module.add_function(
+            "vow_rt_alloc",
+            ptr.fn_type(&[ptr.into(), word.into()], false),
+            None,
+        )
+    });
+    let size = vow_ir::layout::Layouts::default().get(types, inner).size;
+    let cell = b
+        .build_call(
+            alloc,
+            &[
+                desc.as_pointer_value().into(),
+                word.const_int(u64::from(size), false).into(),
+            ],
+            "box",
+        )
+        .map_err(|e| e.to_string())?
+        .try_as_basic_value()
+        .basic()
+        .unwrap()
+        .into_pointer_value();
+    b.build_store(crate::abi::offset(ctx, b, cell, 16)?, value)
+        .map_err(|e| e.to_string())?;
+    Ok(cell)
+}
+
+pub(crate) fn make_unique<'ctx>(
+    ctx: &'ctx Context,
+    module: &Module<'ctx>,
+    b: &Builder<'ctx>,
+    types: &Types,
+    inner: TyId,
+    slot: PointerValue<'ctx>,
+) -> Result<(), String> {
+    let ptr = ctx.ptr_type(Default::default());
+    let cell = b
+        .build_load(ptr, slot, "owner")
+        .map_err(|e| e.to_string())?
+        .into_pointer_value();
+    let int = ctx.i32_type();
+    let f = b
+        .get_insert_block()
+        .and_then(|bb| bb.get_parent())
+        .ok_or("box outside function")?;
+    let check = ctx.append_basic_block(f, "check_unique");
+    let copy = ctx.append_basic_block(f, "copy_shared");
+    let done = ctx.append_basic_block(f, "unique");
+    let present = b
+        .build_is_not_null(cell, "present")
+        .map_err(|e| e.to_string())?;
+    b.build_conditional_branch(present, check, done)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(check);
+    let query = module.get_function("vow_rt_is_unique").unwrap_or_else(|| {
+        module.add_function("vow_rt_is_unique", int.fn_type(&[ptr.into()], false), None)
+    });
+    let unique = b
+        .build_call(query, &[cell.into()], "unique_count")
+        .map_err(|e| e.to_string())?
+        .try_as_basic_value()
+        .basic()
+        .unwrap()
+        .into_int_value();
+    let shared = b
+        .build_int_compare(
+            inkwell::IntPredicate::EQ,
+            unique,
+            int.const_zero(),
+            "shared",
+        )
+        .map_err(|e| e.to_string())?;
+    b.build_conditional_branch(shared, copy, done)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(copy);
+    let value = b
+        .build_load(
+            storage(ctx, types, inner)?,
+            crate::abi::offset(ctx, b, cell, 16)?,
+            "payload",
+        )
+        .map_err(|e| e.to_string())?;
+    adjust(ctx, module, b, types, inner, value, true)?;
+    let fresh = boxed(ctx, module, b, types, inner, value)?;
+    b.build_store(slot, fresh).map_err(|e| e.to_string())?;
+    let drop = module.get_function("vow_rt_drop").unwrap_or_else(|| {
+        module.add_function(
+            "vow_rt_drop",
+            ctx.void_type().fn_type(&[ptr.into()], false),
+            None,
+        )
+    });
+    b.build_call(drop, &[cell.into()], "")
+        .map_err(|e| e.to_string())?;
+    b.build_unconditional_branch(done)
+        .map_err(|e| e.to_string())?;
+    b.position_at_end(done);
+    Ok(())
+}

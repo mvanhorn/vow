@@ -95,7 +95,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             .build_unconditional_branch(blocks[0])
             .map_err(|e| e.to_string())?;
         let read = |op: &Operand| operand(ctx, module, p, &builder, &slots, op);
-        let address = |place: &Place| {
+        let address = |place: &Place, write: bool| {
             let mut ty = f.local_ty(place.local);
             let mut addr = slots[place.local.0 as usize].map(|(_, ptr)| ptr);
             for proj in &place.proj {
@@ -133,6 +133,18 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                         }
                         ty = elem;
                     }
+                    (Type::Box(inner), Proj::Deref) => {
+                        let slot = addr.ok_or("missing box slot")?;
+                        if write {
+                            crate::rc::make_unique(ctx, module, &builder, &p.types, *inner, slot)?;
+                        }
+                        let cell = builder
+                            .build_load(ctx.ptr_type(Default::default()), slot, "box")
+                            .map_err(|e| e.to_string())?
+                            .into_pointer_value();
+                        addr = Some(crate::abi::offset(ctx, &builder, cell, 16)?);
+                        ty = *inner;
+                    }
                     _ => return Err(unsupported(f, proj)),
                 }
             }
@@ -147,32 +159,63 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             alloc.position_before(&entry.get_terminator().unwrap());
             alloc.build_alloca(ty, name).map_err(|e| e.to_string())
         };
-        let call = |id: vow_ir::ir::FuncId, args: &[Arg]| {
-            let name = format!("vow_f{}", id.0);
-            let callee = module
-                .get_function(&name)
-                .ok_or_else(|| format!("missing definition for {name}"))?;
+        let op_ty = |o: &Operand| match o {
+            Operand::Copy(l) | Operand::Move(l) => f.local_ty(*l),
+            Operand::Const(_, ty) => *ty,
+        };
+        let call = |target: &Callee, args: &[Arg]| {
+            let (params, ret, code, env) = match target {
+                Callee::Func(id) => {
+                    let fun = p.func(*id);
+                    let params = fun
+                        .params
+                        .iter()
+                        .map(|(l, m)| (fun.local_ty(*l), *m == ParamMode::Inout))
+                        .collect::<Vec<_>>();
+                    let code = module
+                        .get_function(&format!("vow_f{}", id.0))
+                        .ok_or("missing callee")?
+                        .as_global_value()
+                        .as_pointer_value();
+                    (params, fun.ret, code, None)
+                }
+                Callee::Value(o) => {
+                    let Type::Fn { params, ret } = p.types.get(op_ty(o)) else {
+                        return Err("expected callable value".into());
+                    };
+                    let value = read(o)?.ok_or("missing closure")?.into_struct_value();
+                    let code = builder
+                        .build_extract_value(value, 0, "code")
+                        .map_err(|e| e.to_string())?
+                        .into_pointer_value();
+                    let env = builder
+                        .build_extract_value(value, 1, "environment")
+                        .map_err(|e| e.to_string())?;
+                    (params.clone(), *ret, code, Some(env))
+                }
+                Callee::Intrinsic(_) => return Err("expected user function".into()),
+            };
+            let sig = signature(ctx, &p.types, &params, ret, env.is_some())?;
             let mut values = Vec::new();
-            let signature = p.func(id);
-            if signature.params.len() != args.len() {
+            if params.len() != args.len() {
                 return Err("wrong argument count".into());
             }
-            let output = if matches!(passing(ctx, &p.types, signature.ret)?, Passing::Indirect) {
-                let ty = storage(ctx, &p.types, signature.ret)?;
+            let output = if matches!(passing(ctx, &p.types, ret)?, Passing::Indirect) {
+                let ty = storage(ctx, &p.types, ret)?;
                 let addr = scratch(ty, "call_result")?;
                 values.push(addr.into());
                 Some((ty, addr))
             } else {
                 None
             };
-            for (arg, (param, _)) in args.iter().zip(&signature.params) {
+            if let Some(env) = env {
+                values.push(env.into());
+            }
+            for (arg, (param, _)) in args.iter().zip(&params) {
                 match arg {
                     Arg::Val(op) | Arg::Borrow(op) => {
                         if let Some(v) = read(op)? {
-                            if matches!(
-                                passing(ctx, &p.types, signature.local_ty(*param))?,
-                                Passing::Indirect
-                            ) {
+                            if matches!(passing(ctx, &p.types, *param)?, Passing::Indirect) {
                                 let addr = scratch(v.get_type(), "call_arg")?;
                                 builder.build_store(addr, v).map_err(|e| e.to_string())?;
                                 values.push(addr.into());
@@ -182,7 +225,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                         }
                     }
                     Arg::Inout(place) => {
-                        let ptr = address(place)?
+                        let ptr = address(place, true)?
                             .1
                             .unwrap_or_else(|| ctx.ptr_type(Default::default()).const_null());
                         values.push(ptr.into());
@@ -190,7 +233,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 }
             }
             let result = builder
-                .build_call(callee, &values, "call")
+                .build_indirect_call(sig, code, &values, "call")
                 .map(|v| v.try_as_basic_value().basic())
                 .map_err(|e| e.to_string())?;
             match output {
@@ -201,18 +244,66 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 None => Ok(result),
             }
         };
-        let intrinsic = |op, args: &[Arg], result| {
+        let intrinsic = |op, args: &[Arg], result: Option<vow_ir::ir::TyId>| {
             let arg = |i: usize| match args.get(i) {
                 Some(Arg::Borrow(v) | Arg::Val(v)) => {
                     read(v)?.ok_or_else(|| format!("missing value for {op:?}"))
                 }
-                Some(Arg::Inout(p)) => address(p)?
+                Some(Arg::Inout(p)) => address(p, true)?
                     .1
                     .map(Into::into)
                     .ok_or_else(|| format!("missing address for {op:?}")),
                 None => Err(format!("missing argument {i} to {op:?}")),
             };
             use vow_ir::ir::Intrinsic;
+            if matches!(
+                op,
+                Intrinsic::BoxNew | Intrinsic::BoxGet | Intrinsic::BoxUnique
+            ) {
+                let first = args.first().ok_or("missing box operand")?;
+                let t = match first {
+                    Arg::Val(o) | Arg::Borrow(o) => op_ty(o),
+                    Arg::Inout(p) => address(p, false)?.0,
+                };
+                if op == Intrinsic::BoxNew {
+                    let ty = storage(ctx, &p.types, t)?;
+                    let v = if matches!(passing(ctx, &p.types, t)?, Passing::Omitted) {
+                        ty.const_zero()
+                    } else {
+                        arg(0)?
+                    };
+                    if result.is_none() {
+                        crate::rc::adjust(ctx, module, &builder, &p.types, t, v, false)?;
+                        return Ok(None);
+                    }
+                    return crate::rc::boxed(ctx, module, &builder, &p.types, t, v)
+                        .map(|cell| Some(cell.into()));
+                }
+                let Type::Box(inner) = p.types.get(t) else {
+                    return Err("expected box".into());
+                };
+                if op == Intrinsic::BoxUnique {
+                    crate::rc::make_unique(
+                        ctx,
+                        module,
+                        &builder,
+                        &p.types,
+                        *inner,
+                        arg(0)?.into_pointer_value(),
+                    )?;
+                    return Ok(None);
+                }
+                if result.is_none() || matches!(passing(ctx, &p.types, *inner)?, Passing::Omitted) {
+                    return Ok(None);
+                }
+                let cell = arg(0)?.into_pointer_value();
+                let at = crate::abi::offset(ctx, &builder, cell, 16)?;
+                let value = builder
+                    .build_load(storage(ctx, &p.types, *inner)?, at, "boxed_value")
+                    .map_err(|e| e.to_string())?;
+                crate::rc::adjust(ctx, module, &builder, &p.types, *inner, value, true)?;
+                return Ok(Some(value));
+            }
             if op == Intrinsic::ListNew {
                 let Some(dest) = result else {
                     // A fresh empty list with no users owns no element values.
@@ -252,7 +343,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                 let operand = arg(0)?.into_pointer_value();
                 let (list_ty, cell, slot) = match &args[0] {
                     Arg::Inout(place) => (
-                        address(place)?.0,
+                        address(place, false)?.0,
                         builder
                             .build_load(ptr, operand, "list")
                             .map_err(|e| e.to_string())?
@@ -288,7 +379,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
             for stmt in &block.stmts {
                 match &stmt.kind {
                     StmtKind::Assign(place, rhs) => {
-                        let (dest, ptr) = address(place)?;
+                        let (dest, ptr) = address(place, true)?;
                         let value = match rhs {
                             Rvalue::Call(
                                 Callee::Intrinsic(
@@ -361,16 +452,63 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                             Rvalue::Call(Callee::Intrinsic(op), args) => {
                                 intrinsic(*op, args, Some(dest))?
                             }
-                            Rvalue::Call(Callee::Func(id), args) => call(*id, args)?,
+                            Rvalue::Call(target, args) => call(target, args)?,
                             Rvalue::Use(op) => read(op)?,
                             Rvalue::Read(src) => {
-                                let (ty, ptr) = address(src)?;
+                                let (ty, ptr) = address(src, false)?;
                                 ptr.map(|addr| {
                                     builder
                                         .build_load(storage(ctx, &p.types, ty)?, addr, "read")
                                         .map_err(|e| e.to_string())
                                 })
                                 .transpose()?
+                            }
+                            Rvalue::Closure(id, captures) => {
+                                let code = module
+                                    .get_function(&format!("vow_f{}", id.0))
+                                    .ok_or("missing closure body")?
+                                    .as_global_value()
+                                    .as_pointer_value();
+                                let env = if captures.is_empty() {
+                                    ctx.ptr_type(Default::default()).const_null()
+                                } else {
+                                    let fun = p.func(*id);
+                                    let Type::Box(inner) =
+                                        p.types.get(fun.local_ty(fun.params[0].0))
+                                    else {
+                                        return Err("expected boxed closure environment".into());
+                                    };
+                                    let ty = storage(ctx, &p.types, *inner)?.into_struct_type();
+                                    let mut env = ty.const_zero();
+                                    for (i, o) in captures.iter().enumerate() {
+                                        if let Some(v) = read(o)? {
+                                            env = builder
+                                                .build_insert_value(env, v, i as u32, "capture")
+                                                .map_err(|e| e.to_string())?
+                                                .into_struct_value();
+                                        }
+                                    }
+                                    crate::rc::boxed(
+                                        ctx,
+                                        module,
+                                        &builder,
+                                        &p.types,
+                                        *inner,
+                                        env.into(),
+                                    )?
+                                };
+                                let ty = storage(ctx, &p.types, dest)?.into_struct_type();
+                                let value = builder
+                                    .build_insert_value(ty.const_zero(), code, 0, "closure_code")
+                                    .map_err(|e| e.to_string())?
+                                    .into_struct_value();
+                                Some(
+                                    builder
+                                        .build_insert_value(value, env, 1, "closure")
+                                        .map_err(|e| e.to_string())?
+                                        .into_struct_value()
+                                        .into(),
+                                )
                             }
                             Rvalue::Variant(index, fields) => {
                                 let ty = storage(ctx, &p.types, dest)?;
@@ -405,7 +543,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                 )
                             }
                             Rvalue::Tag(place) => {
-                                let ptr = address(place)?.1.ok_or("missing enum tag")?;
+                                let ptr = address(place, false)?.1.ok_or("missing enum tag")?;
                                 let tag = builder
                                     .build_load(ctx.i32_type(), ptr, "tag")
                                     .map_err(|e| e.to_string())?
@@ -502,7 +640,6 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                                     read(rhs)?,
                                 )?)
                             }
-                            other => return Err(unsupported(f, other)),
                         };
                         if let Some(v) = value {
                             let ty = storage(ctx, &p.types, dest)?;
@@ -516,17 +653,17 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                     StmtKind::Eval(Rvalue::Call(Callee::Intrinsic(op), args)) => {
                         intrinsic(*op, args, None)?;
                     }
-                    StmtKind::Eval(Rvalue::Call(Callee::Func(id), args)) => {
-                        if let Some(v) = call(*id, args)? {
-                            crate::rc::adjust(
-                                ctx,
-                                module,
-                                &builder,
-                                &p.types,
-                                p.func(*id).ret,
-                                v,
-                                false,
-                            )?;
+                    StmtKind::Eval(Rvalue::Call(target, args)) => {
+                        if let Some(v) = call(target, args)? {
+                            let ret = match target {
+                                Callee::Func(id) => p.func(*id).ret,
+                                Callee::Value(o) => match p.types.get(op_ty(o)) {
+                                    Type::Fn { ret, .. } => *ret,
+                                    _ => return Err("expected closure".into()),
+                                },
+                                _ => unreachable!(),
+                            };
+                            crate::rc::adjust(ctx, module, &builder, &p.types, ret, v, false)?;
                         }
                     }
                     StmtKind::Dup(l) | StmtKind::Drop(l) => {
@@ -546,7 +683,7 @@ pub fn lower<'ctx>(ctx: &'ctx Context, module: &Module<'ctx>, p: &Program) -> Re
                         }
                     }
                     StmtKind::DropPlace(place) => {
-                        let (ty, ptr) = address(place)?;
+                        let (ty, ptr) = address(place, true)?;
                         if p.types.managed(ty) {
                             let v = builder
                                 .build_load(
