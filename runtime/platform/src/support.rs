@@ -38,6 +38,9 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 #[path = "../../../compiler/vow_ir/src/fmt.rs"]
 mod fmt;
 
+#[path = "../../../compiler/vow_ir/src/text_file.rs"]
+mod text_file;
+
 /// Visits the cells held by one element: `visit` is called once for each.
 pub type VowElemVisit = extern "C" fn(elem: *mut c_void, visit: VowVisit);
 
@@ -428,6 +431,54 @@ fn new_str(b: &[u8]) -> StrValue {
 }
 
 static PROGRAM_ARGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+#[repr(C)]
+pub struct ByteFileResult {
+    status: i64,
+    bytes: *mut VowCell,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_fs_bytes(
+    op: i64,
+    path: *const u8,
+    path_len: u64,
+    input: *mut VowCell,
+    out: *mut ByteFileResult,
+) {
+    let path = std::str::from_utf8(bytes(path, path_len)).expect("Vow Str is UTF-8");
+    let list = &*payload(input);
+    let input = bytes(list.data, list.len);
+    let (status, value) = crate::blocking::run(|| text_file::execute_bytes(op != 0, path, input));
+    out.write(ByteFileResult {
+        status,
+        bytes: bytes_list(&value),
+    });
+}
+
+#[repr(C)]
+pub struct TextFileResult {
+    status: i64,
+    value: StrValue,
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_fs_text(
+    op: i64,
+    path: *const u8,
+    path_len: u64,
+    text: *const u8,
+    text_len: u64,
+    out: *mut TextFileResult,
+) {
+    let path = std::str::from_utf8(bytes(path, path_len)).expect("Vow Str is UTF-8");
+    let text = bytes(text, text_len);
+    let (status, value) = crate::blocking::run(|| text_file::execute(op, path, text));
+    out.write(TextFileResult {
+        status,
+        value: new_str(value.as_bytes()),
+    });
+}
 
 /// Capture the process arguments before user code runs. On Windows the
 /// CRT's narrow argv can lose Unicode, so read the original wide arguments.
