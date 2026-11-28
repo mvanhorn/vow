@@ -428,3 +428,40 @@ fn change_query_traces_typed_calls_and_returns_exact_identifier_edits() {
     .unwrap();
     assert_ne!(code(&query("total")), 0);
 }
+
+#[test]
+fn api_reports_embedded_public_signatures_and_effects() {
+    let env = vow(&["api", "env"]);
+    assert_eq!(code(&env), 0);
+    let env = String::from_utf8(env.stdout).unwrap();
+    assert!(env.contains("pub fn args() -> [Str] uses env"));
+    assert!(env.contains("pub enum EnvError\n    NotFound(Str)"));
+
+    let proc = vow(&["api", "proc"]);
+    assert!(String::from_utf8(proc.stdout)
+        .unwrap()
+        .contains("pub fn exit(code: Int) -> Never uses proc"));
+    let text = vow(&["api", "prelude", "Str"]);
+    let text = String::from_utf8(text.stdout).unwrap();
+    assert!(text.contains("impl Str\n"));
+    assert!(text.contains("    pub fn bytes(self) -> [Byte]\n"));
+    assert!(!text.contains("__") && !text.contains("impl StrBuilder"));
+    let byte = vow(&["api", "prelude", "Byte"]);
+    assert_eq!(
+        String::from_utf8(byte.stdout).unwrap().trim(),
+        "pub type Byte = UInt8"
+    );
+    let path = vow(&["api", "path"]);
+    assert!(!String::from_utf8(path.stdout)
+        .unwrap()
+        .contains("PathParts"));
+}
+
+#[test]
+fn api_names_unknown_modules_and_types() {
+    let missing = vow(&["api", "unknown"]);
+    assert_eq!(code(&missing), 2);
+    let message = String::from_utf8(missing.stderr).unwrap();
+    assert!(message.contains("unknown standard module") && message.contains("prelude"));
+    assert_eq!(code(&vow(&["api", "env", "Unknown"])), 2);
+}
