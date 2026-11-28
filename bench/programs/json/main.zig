@@ -4,7 +4,7 @@ extern "c" fn printf(fmt: [*:0]const u8, ...) c_int;
 pub fn main(init: std.process.Init) !void {
     const alloc = std.heap.c_allocator;
     var buf: [8192]u8 = undefined;
-    var stdin = std.Io.File.stdin().reader(init.io, &buf);
+    var stdin = std.Io.File.stdin().readerStreaming(init.io, &buf);
     const input = try stdin.interface.allocRemaining(alloc, .unlimited);
     defer alloc.free(input);
     var total: i64 = 0;
