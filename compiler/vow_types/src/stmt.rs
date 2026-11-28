@@ -1157,6 +1157,7 @@ impl Infer<'_> {
         }
         let mut result = want.cloned();
         let mut default_seen: Option<Span> = None;
+        let mut all_diverge = true;
         for arm in arms {
             self.push_scope();
             let kw = arm
@@ -1308,20 +1309,25 @@ impl Infer<'_> {
                     self.pop_scope();
                     continue;
                 }
+                self.diverged = false;
                 let t = self.expr(&b, result.as_ref());
-                match &result {
-                    Some(r) => {
-                        let r = r.clone();
-                        if !self.is_never(&t) && !self.resolve(&r).is_unit() {
-                            self.coerce(&t, &r, crate::call::tail_span(&b));
-                        }
+                if !self.diverged && !self.is_never(&t) {
+                    all_diverge = false;
+                    if let Some(r) = &result {
+                        self.coerce(&t, r, crate::call::tail_span(&b));
+                    } else {
+                        result = Some(t);
                     }
-                    None => result = Some(t),
                 }
             }
             self.pop_scope();
         }
-        result.unwrap_or_else(Ty::unit)
+        self.diverged = all_diverge;
+        if all_diverge {
+            self.never_ty()
+        } else {
+            result.unwrap_or_else(Ty::unit)
+        }
     }
 }
 
