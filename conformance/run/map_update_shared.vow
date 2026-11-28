@@ -34,6 +34,15 @@ fn main() uses io {
     print(sum)
     print(old[1024])
     indexed_update()
+    var words: Map[Str, Int] = {}
+    for i in 0..8 {
+        let key = "word" + (i % 2).to_str()
+        words[key] = words.get_or(key, 0) + 1
+    }
+    let saved = words
+    words["word0"] = 9
+    print(saved["word0"])
+    print(words.get_or("word" + 1.to_str(), 0))
 }
 
 fn resize(inout m: Map[Int, Int]) -> Int {

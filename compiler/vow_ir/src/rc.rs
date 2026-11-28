@@ -29,7 +29,51 @@ enum Use {
 
 type LiveSet = Vec<bool>;
 
+// The prelude's string-key probe reads built-in hash and equality and returns
+// only a slot. Direct callers keep both inputs live through the call. Preserve
+// the owned entry for indirect calls, which use the declared convention.
+fn borrow_string_map_lookups(p: &mut Program) {
+    let mut workers = std::collections::HashMap::new();
+    for i in 0..p.funcs.len() {
+        let f = &p.funcs[i];
+        if f.user
+            || f.env
+            || f.name != "__map_find"
+            || f.params.len() != 2
+            || f.params.iter().any(|(_, mode)| *mode != ParamMode::Owned)
+            || !matches!(p.types.get(f.local_ty(f.params[1].0)), Type::Str)
+        {
+            continue;
+        }
+        let mut worker = f.clone();
+        for (_, mode) in &mut worker.params {
+            *mode = ParamMode::Borrowed;
+        }
+        workers.insert(FuncId(i as u32), FuncId(p.funcs.len() as u32));
+        p.funcs.push(worker);
+    }
+    if workers.is_empty() {
+        return;
+    }
+    for f in &mut p.funcs {
+        for s in f.blocks.iter_mut().flat_map(|b| &mut b.stmts) {
+            let StmtKind::Assign(_, Rvalue::Call(Callee::Func(id), args)) = &mut s.kind else {
+                continue;
+            };
+            if let Some(worker) = workers.get(id) {
+                *id = *worker;
+                for a in args {
+                    if let Arg::Val(o) = a {
+                        *a = Arg::Borrow(o.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn run(p: &mut Program) {
+    borrow_string_map_lookups(p);
     let types = std::mem::take(&mut p.types);
     let owned_entries = p.funcs.len();
     for i in 0..owned_entries {
