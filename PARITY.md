@@ -25,12 +25,12 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 
 | Capability | Rust | Go | Spec | Evidence |
 | --- | --- | --- | --- | --- |
-| Generic functions and types | yes | yes | 7.1 | |
-| Interface bounds and where clauses | traits | constraints | 7.2 | |
-| Default methods | yes | no | 7.5 | |
-| Associated types | yes | no | 7.6 | |
-| Operator overloading | `std::ops` | no | 7.7 | |
-| Dynamic dispatch | `dyn Trait` | interfaces | 7.10 | |
+| Generic functions and types | yes | yes | 7.1 | [Generic functions, structs and methods](conformance/run/generics.vow) run with integer and string instantiations. |
+| Interface bounds and where clauses | traits | constraints | 7.2 | [Satisfied bounds and where clauses](conformance/accepts/generics/generics_rules_satisfied.vow) type-check. An [unsatisfied where clause](conformance/errors/generics/where_bound_unsatisfied.vow) produces E0307. |
+| Default methods | yes | no | 7.5 | [Inherited and overridden methods](conformance/run/default_methods_and_associated_types.vow) produce different descriptions for two implementations. |
+| Associated types | yes | no | 7.6 | [A generic container client](conformance/run/default_methods_and_associated_types.vow) returns the first item as the implementation’s declared type. |
+| Operator overloading | `std::ops` | no | 7.7 | [The Money addition operator](conformance/run/builtin_interfaces.vow) adds two user-defined values through their Add implementation. |
+| Dynamic dispatch | `dyn Trait` | interfaces | 7.10 | [A heterogeneous list](conformance/run/any_types.vow) calls the concrete area method for each of two shapes through the same interface. |
 | Zero-cost iterators and adapters | `Iterator` | `iter.Seq` | 7.9, 7.11 | |
 | Generic collections without boxing in release builds | yes | yes | 7.11 | |
 
