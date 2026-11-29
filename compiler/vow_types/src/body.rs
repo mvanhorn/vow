@@ -400,29 +400,44 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool
     out
 }
 
+impl Infer<'_> {
+    /// Discharge known projections until no further receiver types become known.
+    fn apply_index_projections(&mut self) {
+        let mut pending = std::mem::take(&mut self.pending_index_results);
+        loop {
+            let previous = pending.len();
+            pending.retain(|(span, projection, inferred)| {
+                let actual = self.normalize(&self.resolve(projection));
+                if actual.has_unknowns() {
+                    return true;
+                }
+                if !self.unify_index_types(&actual, inferred) {
+                    self.mismatch(&actual, inferred, *span);
+                }
+                false
+            });
+            if pending.is_empty() || pending.len() == previous {
+                break;
+            }
+        }
+        self.pending_index_results = pending;
+    }
+
+    pub(crate) fn dispatch_type(&mut self, ty: &Ty) -> Ty {
+        if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_index_results.is_empty() {
+            self.apply_index_projections();
+        }
+        self.resolve(ty)
+    }
+}
+
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
-    // A resolved projection can constrain a literal or another projection.
-    // Apply these constraints before choosing default numeric types.
-    let mut pending = std::mem::take(&mut cx.pending_index_results);
-    loop {
-        let previous = pending.len();
-        pending.retain(|(span, projection, inferred)| {
-            let actual = cx.normalize(&cx.resolve(projection));
-            if actual.has_unknowns() {
-                return true;
-            }
-            if !cx.unify_index_types(&actual, inferred) {
-                cx.mismatch(&actual, inferred, *span);
-            }
-            false
-        });
-        if pending.is_empty() || pending.len() == previous {
-            break;
-        }
-    }
+    cx.apply_index_projections();
     cx.default_literals();
+    cx.apply_index_projections();
+    let pending = std::mem::take(&mut cx.pending_index_results);
     for (span, projection, inferred) in pending {
         let actual = cx.normalize(&cx.resolve(&projection));
         if !cx.unify_index_types(&actual, &inferred) {

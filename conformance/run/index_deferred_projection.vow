@@ -4,16 +4,50 @@ struct Row[T] { values: [T] }
 impl Source for Row[Int] { type Item = Int; fn value(self) -> Int { 41 } }
 impl Source for Row[Int32] { type Item = Int32; fn value(self) -> Int32 { 7 } }
 impl Source for Row[Str] { type Item = Str; fn value(self) -> Str { "text" } }
+struct Record { values: [Int] }
+struct FieldKey {}
+struct FunctionKey {}
+fn increment(x: Int) -> Int { x + 1 }
+impl Source for Row[FieldKey] {
+    type Item = Record
+    fn value(self) -> Record { Record { values: [23] } }
+}
+impl Source for Row[FunctionKey] {
+    type Item = fn(Int) -> Int
+    fn value(self) -> fn(Int) -> Int { increment }
+}
+impl Source for Row[Bool] {
+    type Item = [Int]
+    fn value(self) -> [Int] { [25] }
+}
 struct Reader {}
 impl[T: Source] Index[T] for Reader {
     type Output = T.Item
     fn index(self, key: T) -> T.Item { key.value() }
+}
+struct Outer[T] { values: [T] }
+impl Source for Outer[Int] {
+    type Item = Row[Str]
+    fn value(self) -> Row[Str] { Row { values: ["outer"] } }
+}
+fn reverse_chain() -> Str? {
+    var inner = None
+    let outer = Outer { values: [1] }
+    var result = None
+    var i = 0
+    while i < 2 {
+        if let Some(x) = inner { result = Some(Reader {}[x]) }
+        inner = Some(Reader {}[outer])
+        i += 1
+    }
+    result
 }
 fn main() uses io {
     let words = Row { values: [] }
     let word = Reader {}[words]
     let _: Row[Str] = words
     print(word)
+    print(word.len())
     let numbers = Row { values: [] }
     let number = Reader {}[numbers]
     let _: Row[Int] = numbers
@@ -23,4 +57,17 @@ fn main() uses io {
     let sum = n + 1
     let _: Row[Int32] = narrow
     print(sum)
+    print(reverse_chain())
+    let records = Row { values: [] }
+    let record = Reader {}[records]
+    let _: Row[FieldKey] = records
+    print(record.values[0])
+    let callbacks = Row { values: [] }
+    let callback = Reader {}[callbacks]
+    let _: Row[FunctionKey] = callbacks
+    print(callback(23))
+    let lists = Row { values: [] }
+    let list = Reader {}[lists]
+    let _: Row[Bool] = lists
+    print(list[0])
 }
