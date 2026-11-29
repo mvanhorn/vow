@@ -158,6 +158,37 @@ impl Ty {
         }
     }
 
+    /// Interface arguments ignore function parameter labels and the written
+    /// order of associated bindings. Effects and parameter modes matter.
+    pub fn same_argument(&self, other: &Ty) -> bool {
+        fn same_args(left: &[Ty], right: &[Ty]) -> bool {
+            left.len() == right.len() && left.iter().zip(right).all(|(a, b)| a.same_argument(b))
+        }
+        match (self, other) {
+            (Ty::Named(a, xs), Ty::Named(b, ys)) => a == b && same_args(xs, ys),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => same_args(xs, ys),
+            (Ty::Fn(a), Ty::Fn(b)) => {
+                a.effects == b.effects
+                    && a.star == b.star
+                    && a.ret.same_argument(&b.ret)
+                    && a.params.len() == b.params.len()
+                    && a.params
+                        .iter()
+                        .zip(&b.params)
+                        .all(|(x, y)| x.inout == y.inout && x.ty.same_argument(&y.ty))
+            }
+            (Ty::Any(a, xs), Ty::Any(b, ys)) => {
+                a == b
+                    && xs.len() == ys.len()
+                    && xs
+                        .iter()
+                        .all(|(name, x)| ys.iter().any(|(n, y)| name == n && x.same_argument(y)))
+            }
+            (Ty::Assoc(x, a, m), Ty::Assoc(y, b, n)) => a == b && m == n && x.same_argument(y),
+            _ => self == other,
+        }
+    }
+
     pub fn walk(&self, f: &mut dyn FnMut(&Ty)) {
         f(self);
         match self {

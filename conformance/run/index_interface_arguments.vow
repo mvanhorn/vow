@@ -1,0 +1,28 @@
+// spec: 7.6, 7.7
+interface Marker[T] {}
+struct Witness {}
+impl Marker[fn(left: Int) -> Int] for Witness {}
+struct Lookup {}
+impl[K: Marker[fn(right: Int) -> Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 7 }
+}
+fn declared[K: Marker[fn(other: Int) -> Int]](key: K) -> Int {
+    Lookup {}[key]
+}
+interface Types {
+    type First
+    type Second
+}
+struct Bindings {}
+impl Marker[any Types[First = Int, Second = Str]] for Bindings {}
+struct BoundLookup {}
+impl[K: Marker[any Types[Second = Str, First = Int]]] Index[K] for BoundLookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 9 }
+}
+fn main() uses io {
+    print(Lookup {}[Witness {}])
+    print(declared(Witness {}))
+    print(BoundLookup {}[Bindings {}])
+}

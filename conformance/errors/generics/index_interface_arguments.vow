@@ -1,0 +1,12 @@
+// spec: 7.6, 7.7
+interface Marker[T] {}
+struct Noisy {}
+impl Marker[fn(value: Int) -> Int uses io] for Noisy {}
+struct Lookup {}
+impl[K: Marker[fn(other: Int) -> Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 7 }
+}
+fn main() {
+    let _ = Lookup {}[Noisy {}] // error: E0307 @13-32
+}

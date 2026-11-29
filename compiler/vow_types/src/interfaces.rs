@@ -106,7 +106,7 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                 subst.resize(i + 1, None);
             }
             match &subst[i] {
-                Some(prev) => prev == ty || prev.has_unknowns() || ty.has_unknowns(),
+                Some(prev) => prev.same_argument(ty) || prev.has_unknowns() || ty.has_unknowns(),
                 None => {
                     subst[i] = Some(ty.clone());
                     true
@@ -373,7 +373,7 @@ impl Env<'_> {
                 && iargs
                     .iter()
                     .zip(args)
-                    .all(|(p, t)| inst(p, imp, &subst) == *t)
+                    .all(|(p, t)| inst(p, imp, &subst).same_argument(t))
                 && self.bounds_hold(d, &subst, 0)
         })
     }
@@ -388,7 +388,8 @@ impl Env<'_> {
         path: &mut Vec<ItemId>,
     ) -> bool {
         if current == target {
-            return actual == expected;
+            return actual.len() == expected.len()
+                && actual.iter().zip(expected).all(|(a, b)| a.same_argument(b));
         }
         if path.contains(&current) {
             return false;
