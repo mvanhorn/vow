@@ -15,3 +15,9 @@ fn wrong() {
     let _: Int = result
 }
 fn main() {}
+fn unsupported_operator() {
+    let words = Row { values: [] }
+    let word = Reader {}[words]
+    let _: Row[Str] = words
+    let _ = word - word // error: E0307 @13-24
+}

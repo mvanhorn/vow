@@ -8,6 +8,9 @@ impl[T: Marker[Int]] Outer[Int] for Boxed[T] {}
 struct Callable[T] { value: T }
 impl[F: fn(Int) -> Int] Outer[Int] for Callable[F] {}
 fn twice(x: Int) -> Int { x + x }
+struct Producer[T, F] { items: T, next: F }
+impl[T: Iterable, F: fn() -> T.Item] Outer[Int] for Producer[T, F] {}
+fn one() -> Int { 1 }
 struct Reader {}
 impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
@@ -16,4 +19,5 @@ impl[K: Outer[Int]] Index[K] for Reader {
 fn main() uses io {
     print(Reader {}[Boxed { value: Number {} }])
     print(Reader {}[Callable { value: twice }])
+    print(Reader {}[Producer { items: [1], next: one }])
 }

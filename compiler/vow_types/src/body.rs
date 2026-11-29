@@ -410,6 +410,12 @@ fn finish(mut cx: Infer) -> Checked {
             cx.mismatch(&actual, &inferred, span);
         }
     }
+    for (span, ty, op, text) in std::mem::take(&mut cx.pending_operators) {
+        let ty = cx.resolve(&ty);
+        if !matches!(ty, Ty::Var(_)) && !cx.is_never(&ty) {
+            cx.check_operator(span, &ty, op, &text);
+        }
+    }
     // E0102: integer literals out of range of their type.
     for (span, text, neg, t) in std::mem::take(&mut cx.int_literals) {
         let r = cx.resolve(&t);

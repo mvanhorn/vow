@@ -459,16 +459,35 @@ impl Env<'_> {
                     let (Ty::Fn(actual), Ty::Fn(expected)) = (&found, &want) else {
                         return false;
                     };
-                    actual.ret.same_argument(&expected.ret)
+                    let same = |a: &Ty, b: &Ty| {
+                        self.resolve_projections(a, depth)
+                            .same_argument(&self.resolve_projections(b, depth))
+                    };
+                    same(&actual.ret, &expected.ret)
                         && actual.params.len() == expected.params.len()
                         && actual
                             .params
                             .iter()
                             .zip(&expected.params)
-                            .all(|(a, b)| a.inout == b.inout && a.ty.same_argument(&b.ty))
+                            .all(|(a, b)| a.inout == b.inout && same(&a.ty, &b.ty))
                 }
             })
         })
+    }
+
+    fn resolve_projections(&self, ty: &Ty, depth: u32) -> Ty {
+        if depth >= 64 {
+            return ty.clone();
+        }
+        let ty = ty.map_children(&|child| self.resolve_projections(child, depth + 1));
+        if let Ty::Assoc(base, iface, name) = &ty {
+            if let Some(resolved) = self.assoc_at(base, *iface, name, depth + 1) {
+                if resolved != ty {
+                    return self.resolve_projections(&resolved, depth + 1);
+                }
+            }
+        }
+        ty
     }
 
     fn implements_direct(&self, _i: ItemId, _iface: ItemId) -> bool {
@@ -815,6 +834,10 @@ impl Env<'_> {
 
     /// The type bound to `name` by `ty`'s implementation of `iface`.
     pub fn assoc(&self, ty: &Ty, iface: ItemId, name: &str) -> Option<Ty> {
+        self.assoc_at(ty, iface, name, 0)
+    }
+
+    fn assoc_at(&self, ty: &Ty, iface: ItemId, name: &str, depth: u32) -> Option<Ty> {
         match ty {
             Ty::Named(head, _) => {
                 let idx = impl_index(self.db, Workspace::get(self.db));
@@ -826,7 +849,7 @@ impl Env<'_> {
                     }
                     let mut subst = Vec::new();
                     if !match_ty(&d.self_ty, ty, imp, &mut subst)
-                        || !self.bounds_hold(imp, d, &subst, 0)
+                        || !self.bounds_hold(imp, d, &subst, depth)
                     {
                         continue;
                     }

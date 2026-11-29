@@ -2993,7 +2993,11 @@ impl Infer<'_> {
     /// type parameter has only through a bound.
     pub fn check_operator(&mut self, span: Span, t: &Ty, op: SyntaxKind, text: &str) -> bool {
         let t = self.resolve(t);
-        if matches!(t, Ty::Var(_) | Ty::Error) {
+        if matches!(t, Ty::Var(_)) {
+            self.pending_operators.push((span, t, op, text.to_owned()));
+            return true;
+        }
+        if matches!(t, Ty::Error) {
             return true;
         }
         let bits = matches!(op, AMP | PIPE | CARET | SHL | SHR);
