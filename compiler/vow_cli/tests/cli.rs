@@ -430,6 +430,44 @@ fn change_query_traces_typed_calls_and_returns_exact_identifier_edits() {
 }
 
 #[test]
+fn batched_change_query_returns_each_shared_caller_once_with_exact_source() {
+    let source = "// café\nfn left() -> Int { 1 }\nfn right() -> Int { 2 }\nfn main() uses io { print(left() + right()) }\n";
+    let path = file("main.vow", source);
+    let args = [
+        "query",
+        "change",
+        "--symbol",
+        "main::main::left",
+        "--symbol",
+        "main::main::right",
+        path.to_str().unwrap(),
+    ];
+    let plain = json(&vow(&args));
+    let mut args = args.to_vec();
+    args.push("--include-source");
+    let mut rich = json(&vow(&args));
+    assert_eq!(
+        rich["targets"],
+        serde_json::json!(["main::main::left", "main::main::right"])
+    );
+    let nodes = rich["nodes"].as_array_mut().unwrap();
+    assert_eq!(nodes.len(), 3);
+    for node in nodes {
+        let range = &node["byte_range"];
+        let expected =
+            &source[range[0].as_u64().unwrap() as usize..range[1].as_u64().unwrap() as usize];
+        assert_eq!(
+            node.as_object_mut().unwrap().remove("source").unwrap(),
+            expected
+        );
+    }
+    assert_eq!(plain, rich);
+    assert_eq!(plain["calls"].as_array().unwrap().len(), 2);
+    args.extend(["--rename-to", "replacement"]);
+    assert_eq!(code(&vow(&args)), 2);
+}
+
+#[test]
 fn api_reports_embedded_public_signatures_and_effects() {
     let env = vow(&["api", "env"]);
     assert_eq!(code(&env), 0);
