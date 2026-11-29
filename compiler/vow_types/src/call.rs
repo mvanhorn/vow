@@ -10,7 +10,7 @@ use vow_hir::ItemId;
 use vow_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::expr::Res;
-use crate::infer::{exprs, ident, ClosureCx, Infer};
+use crate::infer::{exprs, ident, ClosureCx, IndexEffectSource, Infer};
 use crate::interfaces::{impl_index, MethodRef};
 use crate::lower::{adt_def, fn_sig, impl_def, info, interface_def, with_supers, Bound};
 use crate::ty::{Effects, FnTy, ParamTy, Ty};
@@ -1148,10 +1148,24 @@ impl Infer<'_> {
         out
     }
 
-    /// Charge inferred callback effects while the owning closure is still active.
-    pub fn finish_index_callbacks(&mut self, start: usize) {
-        for (span, subject, want, contract) in self.pending_index_callbacks.split_off(start) {
+    /// Charge inferred index effects while the owning closure is still active.
+    pub fn finish_index_effects(&mut self, start: usize) {
+        for (span, subject, source, contract) in self.pending_index_effects.split_off(start) {
             let subject = self.normalize(&self.resolve(&subject));
+            let want = match source {
+                IndexEffectSource::Callback(want) => want,
+                IndexEffectSource::Interface(iface) => {
+                    if subject.has_unknowns() {
+                        self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the index implementation's effects before leaving this body"));
+                    } else {
+                        let need = self.instance_effects(&subject, iface, 0);
+                        let saved = std::mem::replace(&mut self.contract, contract);
+                        self.perform(need, span, "index");
+                        self.contract = saved;
+                    }
+                    continue;
+                }
+            };
             let found = self.fn_bound(&subject).map(Ty::Fn).unwrap_or(subject);
             let want = self.normalize(&self.resolve(&want));
             let Ty::Fn(callback) = &found else {
@@ -2546,7 +2560,7 @@ impl Infer<'_> {
                             let diag_start = self.diags.len();
                             let bounds_start = self.pending_bounds.len();
                             let args_start = self.pending_index_args.len();
-                            let callbacks_start = self.pending_index_callbacks.len();
+                            let index_effects_start = self.pending_index_effects.len();
                             let span = n.trimmed_span();
                             for (lhs, rhs) in &generics.eqs {
                                 let lhs = self.normalize(&self.resolve(&subst(lhs)));
@@ -2566,8 +2580,17 @@ impl Infer<'_> {
                                 match bound {
                                     Bound::Iface { iface, args, assoc } => {
                                         self.require(&subject, *iface, span, None);
-                                        effects = effects
-                                            .union(self.instance_effects(&subject, *iface, 0));
+                                        if subject.has_unknowns() {
+                                            self.pending_index_effects.push((
+                                                span,
+                                                subject.clone(),
+                                                IndexEffectSource::Interface(*iface),
+                                                self.contract,
+                                            ));
+                                        } else {
+                                            effects = effects
+                                                .union(self.instance_effects(&subject, *iface, 0));
+                                        }
                                         if !args.is_empty() {
                                             let args: Vec<_> = args
                                                 .iter()
@@ -2623,10 +2646,10 @@ impl Infer<'_> {
                                         let want = self
                                             .normalize(&self.resolve(&subst(&Ty::Fn(f.clone()))));
                                         if matches!(callable, Ty::Var(_)) {
-                                            self.pending_index_callbacks.push((
+                                            self.pending_index_effects.push((
                                                 span,
                                                 callable,
-                                                want,
+                                                IndexEffectSource::Callback(want),
                                                 self.contract,
                                             ));
                                             continue;
@@ -2648,7 +2671,7 @@ impl Infer<'_> {
                                 rejected = self.diags.split_off(diag_start);
                                 self.pending_bounds.truncate(bounds_start);
                                 self.pending_index_args.truncate(args_start);
-                                self.pending_index_callbacks.truncate(callbacks_start);
+                                self.pending_index_effects.truncate(index_effects_start);
                                 (self.vars, self.kinds) = saved;
                                 continue;
                             }
@@ -3266,7 +3289,7 @@ impl Infer<'_> {
                 self.err(d);
             }
         }
-        let callbacks_start = self.pending_index_callbacks.len();
+        let index_effects_start = self.pending_index_effects.len();
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_div = self.diverged;
         let body = n
@@ -3285,7 +3308,7 @@ impl Infer<'_> {
         self.diverged = saved_div;
         self.loops = saved_loops;
         self.pop_scope();
-        self.finish_index_callbacks(callbacks_start);
+        self.finish_index_effects(index_effects_start);
         let cx = self.closures.pop().unwrap();
         // `?` returns from the closure, so the closure must return a
         // `Result` or an option (10.3).
