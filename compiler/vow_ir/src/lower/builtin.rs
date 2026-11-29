@@ -44,6 +44,7 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__convert" => (Convert, &[]),
         "__wrap" => (Wrap, &[]),
         "__write" => (Write, &[1]),
+        "__read_stdin_line" => (ReadStdinLine, &[]),
         "__read_stdin" => (ReadStdin, &[]),
         "__panic" => (Panic, &[]),
         "__exit" => (Exit, &[]),

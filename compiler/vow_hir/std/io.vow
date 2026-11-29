@@ -1,7 +1,17 @@
 // io (spec 15.21): operations of the io effect.
 
 // The next line without its newline, or None at the end of input.
-pub fn read_line() -> Str? uses io
+// Replace malformed UTF-8 with the Unicode replacement character.
+pub fn read_line() -> Str? uses io {
+    let raw = __read_stdin_line()
+    if raw == "" { return None }
+    if let Some(line) = raw.strip_suffix("\n") {
+        if let Some(text) = line.strip_suffix("\r") { return Some(text) }
+        return Some(line)
+    }
+    Some(raw)
+}
+fn __read_stdin_line() -> Str uses io
 pub fn read_all() -> Str uses io
 // Split as Str.lines().
 pub fn read_lines() -> [Str] uses io
