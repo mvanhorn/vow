@@ -331,12 +331,21 @@ impl Env<'_> {
             return self.implements(ty, iface);
         }
         let Ty::Named(head, _) = ty else {
+            let declared = match ty {
+                Ty::Assoc(_, owner, name) => crate::lower::interface_assoc_decls(self.db, *owner)
+                    .iter()
+                    .find(|d| d.name.as_str() == name.as_ref())
+                    .map(|d| d.bounds.as_slice())
+                    .unwrap_or_default(),
+                _ => &[],
+            };
             return self
                 .params
                 .iter()
                 .filter(|p| &p.ty == ty)
                 .flat_map(|p| &p.bounds)
                 .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                .chain(declared)
                 .any(|bound| match bound {
                     Bound::Iface {
                         iface: i,

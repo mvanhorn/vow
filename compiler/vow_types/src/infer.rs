@@ -360,35 +360,49 @@ impl<'a> Infer<'a> {
 
     /// `t` with every bound variable replaced.
     pub fn resolve(&self, t: &Ty) -> Ty {
+        self.resolve_with_path(t, &mut Vec::new())
+    }
+
+    fn resolve_with_path(&self, t: &Ty, path: &mut Vec<Ty>) -> Ty {
         match self.shallow(t) {
-            Ty::Named(id, a) => Ty::Named(id, a.iter().map(|x| self.resolve(x)).collect()),
-            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.resolve(x)).collect()),
+            Ty::Named(id, a) => Ty::Named(
+                id,
+                a.iter().map(|x| self.resolve_with_path(x, path)).collect(),
+            ),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.resolve_with_path(x, path)).collect()),
             Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
                 params: f
                     .params
                     .iter()
                     .map(|p| ParamTy {
-                        ty: self.resolve(&p.ty),
+                        ty: self.resolve_with_path(&p.ty, path),
                         inout: p.inout,
                         label: p.label.clone(),
                     })
                     .collect(),
-                ret: self.resolve(&f.ret),
+                ret: self.resolve_with_path(&f.ret, path),
                 effects: f.effects,
                 star: f.star,
             })),
             Ty::Any(i, bs) => Ty::Any(
                 i,
                 bs.iter()
-                    .map(|(n, t)| (n.clone(), self.resolve(t)))
+                    .map(|(n, t)| (n.clone(), self.resolve_with_path(t, path)))
                     .collect(),
             ),
             Ty::Assoc(t, i, n) => {
-                let base = self.resolve(&t);
-                match self.env().assoc(&base, i, &n) {
-                    Some(x) => self.resolve(&x),
-                    None => Ty::Assoc(Arc::new(base), i, n),
+                let base = self.resolve_with_path(&t, path);
+                let projection = Ty::Assoc(Arc::new(base.clone()), i, n.clone());
+                if path.contains(&projection) || path.len() >= 64 {
+                    return projection;
                 }
+                let Some(value) = self.env().assoc(&base, i, &n) else {
+                    return projection;
+                };
+                path.push(projection);
+                let result = self.resolve_with_path(&value, path);
+                path.pop();
+                result
             }
             t => t,
         }
