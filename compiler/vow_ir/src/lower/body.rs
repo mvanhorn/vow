@@ -1224,6 +1224,30 @@ impl<'l, 'a> FnCx<'l, 'a> {
 
     fn expr_inner(&mut self, n: &SyntaxNode, ty: TyId) -> Operand {
         let loc = self.loc_of(n);
+        if self.is_never(ty) && matches!(n.kind(), TUPLE_EXPR | STRUCT_LIT | LIST_EXPR) {
+            // Evaluate the prefix for its effects. No aggregate ever needs a layout.
+            if n.kind() == STRUCT_LIT {
+                for field in n
+                    .children()
+                    .filter(|f| matches!(f.kind(), STRUCT_LIT_FIELD | STRUCT_BASE))
+                {
+                    if let Some(value) = exprs(&field).next() {
+                        self.expr(&value);
+                    }
+                    if self.dead() {
+                        break;
+                    }
+                }
+            } else {
+                for value in exprs(n) {
+                    self.expr(&value);
+                    if self.dead() {
+                        break;
+                    }
+                }
+            }
+            return self.unit_const();
+        }
         match n.kind() {
             LITERAL => self.literal(n, ty),
             STRING => self.string(n),

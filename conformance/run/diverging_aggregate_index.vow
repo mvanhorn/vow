@@ -1,0 +1,20 @@
+// spec: 4.14, 7.7
+struct Echo {}
+struct Key[T] { a: Int, b: T? }
+struct Phantom[T] {}
+impl Index[Int] for Echo { type Output = Int; fn index(self, key: Int) -> Int { key } }
+fn f1(e: Echo) -> Int { e[(return 42, None)] }
+fn f2(e: Echo) -> Int { e[(return 42, Ok(1))] }
+fn f3(e: Echo) -> Int { e[Key { a: return 42, b: None }] }
+fn f4(e: Echo) -> Int { e[(return 42, Phantom {})] }
+fn f5(e: Echo) -> Int { e[{(return 42, None): 1}] }
+fn mark(n: Int) -> Int uses io { print(n); n }
+fn prefix(e: Echo) -> Int uses io { e[(mark(1), [return 9], mark(2), None)] }
+fn main() uses io {
+    print(prefix(Echo {}))
+    print(f1(Echo {}))
+    print(f2(Echo {}))
+    print(f3(Echo {}))
+    print(f4(Echo {}))
+    print(f5(Echo {}))
+}

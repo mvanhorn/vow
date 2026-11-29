@@ -88,6 +88,12 @@ impl Infer<'_> {
             self.discard_tail = false;
         }
         let t = self.expr_inner(n, want);
+        // An eager aggregate cannot produce a value if one of its operands exits.
+        let t = if self.diverged && matches!(n.kind(), TUPLE_EXPR | STRUCT_LIT | LIST_EXPR) {
+            self.never_ty()
+        } else {
+            t
+        };
         let sp = n.span();
         if let Some(lp) = self.discarded_break_leaves.remove(&(sp.start, sp.end)) {
             self.discarded_at(n, &t, Some(&lp));
