@@ -465,3 +465,37 @@ fn api_names_unknown_modules_and_types() {
     assert!(message.contains("unknown standard module") && message.contains("prelude"));
     assert_eq!(code(&vow(&["api", "env", "Unknown"])), 2);
 }
+
+#[test]
+fn api_member_lookup_returns_exact_declaration_with_its_owner() {
+    for (module, ty, member, expected) in [
+        (
+            "prelude",
+            "Str",
+            "parse_int",
+            "impl Str\n    pub fn parse_int(self) -> Int?\n",
+        ),
+        (
+            "task",
+            "Scope",
+            "spawn",
+            "impl Scope\n    pub fn spawn[T](self, f: fn() -> T uses *) -> Task[T] uses task\n",
+        ),
+        (
+            "env",
+            "EnvError",
+            "NotFound",
+            "pub enum EnvError\n    NotFound(Str)\n",
+        ),
+    ] {
+        let out = vow(&["api", module, ty, member]);
+        assert_eq!(code(&out), 0);
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+    }
+    let missing = vow(&["api", "prelude", "Str", "parse"]);
+    assert_eq!(code(&missing), 2);
+    assert!(missing.stdout.is_empty());
+    assert!(String::from_utf8(missing.stderr)
+        .unwrap()
+        .contains("unknown public member"));
+}

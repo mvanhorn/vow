@@ -36,7 +36,7 @@ Commands:
   fmt       format source files
   fix       apply safe fixes
   explain   explain a diagnostic code
-  api       show a standard library module or type: vow api MODULE [TYPE]
+  api       show a standard library module, type or member: vow api MODULE [TYPE [MEMBER]]
   query     answer questions about a program
   help      print this message
 

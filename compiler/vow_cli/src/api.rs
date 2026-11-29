@@ -9,10 +9,11 @@ use vow_types::lower::{is_type_node, segments};
 use super::usage;
 
 pub(super) fn run(args: &[String]) -> ExitCode {
-    let (module, filter) = match args {
-        [module] => (module, None),
-        [module, ty] => (module, Some(ty.as_str())),
-        _ => return usage("expected vow api MODULE [TYPE]"),
+    let (module, filter, member) = match args {
+        [module] => (module, None, None),
+        [module, ty] => (module, Some(ty.as_str()), None),
+        [module, ty, member] => (module, Some(ty.as_str()), Some(member.as_str())),
+        _ => return usage("expected vow api MODULE [TYPE [MEMBER]]"),
     };
     let files = vow_hir::std_files();
     let Some((_, source)) = files.iter().find(|(name, _)| name == module) else {
@@ -29,7 +30,7 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         ));
     }
     let root = SyntaxNode::new_root(parsed.green);
-    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<SyntaxNode>> = BTreeMap::new();
     let mut private = BTreeSet::new();
     for node in root.children() {
         let Some(name) = name_token(&node) else {
@@ -38,16 +39,13 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         match node.kind() {
             STRUCT | ENUM | TYPE_ALIAS | INTERFACE => {
                 if visibility(&node) == Vis::Pub {
-                    groups
-                        .entry(name.text().into())
-                        .or_default()
-                        .push(declaration(&node));
+                    groups.entry(name.text().into()).or_default().push(node);
                 } else {
                     private.insert(name.text().to_owned());
                 }
             }
             FN | CONST if visibility(&node) == Vis::Pub => {
-                groups.entry(String::new()).or_default().push(header(&node));
+                groups.entry(String::new()).or_default().push(node);
             }
             _ => {}
         }
@@ -62,21 +60,32 @@ pub(super) fn run(args: &[String]) -> ExitCode {
         if names.iter().any(|n| private.contains(n)) {
             continue;
         }
-        groups
-            .entry(target.clone())
-            .or_default()
-            .push(declaration(&node));
+        groups.entry(target.clone()).or_default().push(node);
     }
     if let Some(ty) = filter {
-        let Some(lines) = groups.get(ty).filter(|_| !ty.is_empty()) else {
+        let Some(nodes) = groups.get(ty).filter(|_| !ty.is_empty()) else {
             return usage(&format!(
                 "unknown public type `{ty}` in standard module `{module}`"
             ));
         };
-        println!("{}", lines.join("\n"));
+        let mut found = false;
+        for node in nodes {
+            if let Some(output) = declaration(node, member) {
+                println!("{output}");
+                found = true;
+            }
+        }
+        if !found {
+            return usage(&format!(
+                "unknown public member `{}` on `{module}.{ty}`",
+                member.unwrap_or_default()
+            ));
+        }
     } else {
-        for lines in groups.values() {
-            println!("{}", lines.join("\n"));
+        for node in groups.values().flatten() {
+            if let Some(output) = declaration(node, None) {
+                println!("{output}");
+            }
         }
     }
     ExitCode::SUCCESS
@@ -104,7 +113,7 @@ fn header(node: &SyntaxNode) -> String {
     line
 }
 
-fn declaration(node: &SyntaxNode) -> String {
+fn declaration(node: &SyntaxNode, filter: Option<&str>) -> Option<String> {
     let mut lines = vec![header(node)];
     for list in node
         .children()
@@ -117,10 +126,12 @@ fn declaration(node: &SyntaxNode) -> String {
                 FIELD | FN | CONST => visibility(&member) == Vis::Pub,
                 _ => false,
             };
-            if visible {
+            if visible
+                && filter.is_none_or(|name| name_token(&member).is_some_and(|t| t.text() == name))
+            {
                 lines.push(format!("    {}", header(&member)));
             }
         }
     }
-    lines.join("\n")
+    (filter.is_none() || lines.len() > 1).then(|| lines.join("\n"))
 }
