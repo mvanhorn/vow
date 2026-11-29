@@ -518,7 +518,9 @@ impl Env<'_> {
             subst
                 .get(k)
                 .and_then(Option::as_ref)
-                .is_none_or(|arg| gp.bounds.iter().all(|bd| holds(arg, bd)))
+                .map_or(gp.bounds.is_empty(), |arg| {
+                    gp.bounds.iter().all(|bd| holds(arg, bd))
+                })
         }) && d
             .generics
             .preds

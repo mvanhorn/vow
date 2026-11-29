@@ -14,12 +14,15 @@ struct MarkedItems[T] { items: T }
 impl[T: Iterable] Outer[Int] for MarkedItems[T] where T.Item: Marker[Int] {}
 struct BoundItems[T] { items: T }
 impl[T: Iterable[Item = Int]] Outer[Int] for BoundItems[T] {}
+struct Unwitnessed {}
+impl[U: Marker[Int]] Outer[Int] for Unwitnessed {}
 struct Reader {}
 impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
     fn index(self, key: K) -> Int { 7 }
 }
 fn main() {
+    let _ = Reader {}[Unwitnessed {}] // error: E0307 @13-38
     let _ = Reader {}[Boxed { value: Word {} }] // error: E0307 @13-48
     let _ = Reader {}[Callable { value: "oops" }] // error: E0307 @13-50
     let _ = Reader {}[IntItems { items: ["x"] }] // error: E0307 @13-49
