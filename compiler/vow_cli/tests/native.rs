@@ -784,3 +784,38 @@ fn native_float_to_int_checks_truncated_value_at_signed_limits() {
         );
     }
 }
+
+#[test]
+fn binary_stdout_preserves_every_byte_without_a_newline() {
+    if !native() {
+        return;
+    }
+    let src = r#"import io
+fn main() uses io {
+    var bytes: [Byte] = []
+    io.write_bytes(bytes)
+    for i in 0..256 { bytes.push(i.to_uint8()) }
+    io.write_bytes(bytes)
+    io.write_bytes(bytes)
+}"#;
+    let expected: Vec<_> = (0..=255u8).cycle().take(512).collect();
+    let source = file(src);
+    let backends = ["cranelift", "interp"];
+    for backend in backends
+        .into_iter()
+        .chain(cfg!(feature = "llvm").then_some("llvm"))
+    {
+        let output = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend])
+            .arg(&source)
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected);
+    }
+}
