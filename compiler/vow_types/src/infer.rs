@@ -486,14 +486,30 @@ impl<'a> Infer<'a> {
 
     /// Makes `a` and `b` the same type. False when they cannot be.
     pub fn unify(&mut self, a: &Ty, b: &Ty) -> bool {
-        self.unify_inner(a, b, true)
+        self.unify_inner(a, b, true, &mut None)
     }
 
     // A diverging operand can stand in a value expression. Function signatures
     // describe actual callable values, so their parameter and return types unify exactly.
-    fn unify_inner(&mut self, a: &Ty, b: &Ty, bottom: bool) -> bool {
+    fn unify_inner(
+        &mut self,
+        a: &Ty,
+        b: &Ty,
+        bottom: bool,
+        deferred: &mut Option<Vec<(Ty, Ty)>>,
+    ) -> bool {
         let a = self.shallow(a);
         let b = self.shallow(b);
+        if let Some(pairs) = deferred {
+            // Compare projections after their sibling constraints have bound
+            // the receiver. Never bind a variable to an unchecked projection.
+            if (matches!(a, Ty::Assoc(..) | Ty::Var(_)) || matches!(b, Ty::Assoc(..) | Ty::Var(_)))
+                && (Self::has_open_projection(&a) || Self::has_open_projection(&b))
+            {
+                pairs.push((a, b));
+                return true;
+            }
+        }
         if bottom && (self.is_never(&a) || self.is_never(&b)) {
             return true;
         }
@@ -504,9 +520,9 @@ impl<'a> Infer<'a> {
             (Ty::Named(x, xs), Ty::Named(y, ys)) => {
                 if x == y && xs.len() == ys.len() {
                     let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
-                    pairs
-                        .iter()
-                        .fold(true, |ok, (p, q)| self.unify_inner(p, q, bottom) && ok)
+                    pairs.iter().fold(true, |ok, (p, q)| {
+                        self.unify_inner(p, q, bottom, deferred) && ok
+                    })
                 } else {
                     false
                 }
@@ -516,9 +532,9 @@ impl<'a> Infer<'a> {
                     return false;
                 }
                 let pairs: Vec<(Ty, Ty)> = xs.iter().cloned().zip(ys.iter().cloned()).collect();
-                pairs
-                    .iter()
-                    .fold(true, |ok, (p, q)| self.unify_inner(p, q, bottom) && ok)
+                pairs.iter().fold(true, |ok, (p, q)| {
+                    self.unify_inner(p, q, bottom, deferred) && ok
+                })
             }
             (Ty::Fn(f), Ty::Fn(g)) => {
                 if f.params.len() != g.params.len() {
@@ -529,9 +545,9 @@ impl<'a> Infer<'a> {
                 let mut ok = f.star || g.star || f.effects == g.effects;
                 for (p, q) in f.params.iter().zip(g.params.iter()) {
                     ok &= p.inout == q.inout;
-                    ok &= self.unify_inner(&p.ty, &q.ty, false);
+                    ok &= self.unify_inner(&p.ty, &q.ty, false, deferred);
                 }
-                ok & self.unify_inner(&f.ret, &g.ret, false)
+                ok & self.unify_inner(&f.ret, &g.ret, false, deferred)
             }
             (Ty::Param(..), Ty::Param(..)) => a == b,
             // `any I[Item = A]` and `any I[Item = B]` are the same type only
@@ -550,9 +566,9 @@ impl<'a> Infer<'a> {
                 let Some(pairs) = pairs else {
                     return false;
                 };
-                pairs
-                    .iter()
-                    .fold(true, |ok, (p, q)| self.unify_inner(p, q, bottom) && ok)
+                pairs.iter().fold(true, |ok, (p, q)| {
+                    self.unify_inner(p, q, bottom, deferred) && ok
+                })
             }
             (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => {
                 let ra = self.where_eq(&self.resolve(&a));
@@ -565,9 +581,11 @@ impl<'a> Infer<'a> {
                     _ if open(&ra) || open(&rb) => bottom || ra == rb,
                     (Ty::Assoc(..), Ty::Assoc(..)) => ra == rb,
                     (Ty::Assoc(..), Ty::Var(_) | Ty::Error)
-                    | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => self.unify_inner(&ra, &rb, bottom),
+                    | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => {
+                        self.unify_inner(&ra, &rb, bottom, deferred)
+                    }
                     (Ty::Assoc(..), _) | (_, Ty::Assoc(..)) => false,
-                    _ => self.unify_inner(&ra, &rb, bottom),
+                    _ => self.unify_inner(&ra, &rb, bottom, deferred),
                 }
             }
             _ => false,
@@ -750,12 +768,37 @@ impl<'a> Infer<'a> {
         t.clone()
     }
 
-    pub fn unify_index_types(&mut self, a: &Ty, b: &Ty) -> bool {
+    fn has_open_projection(ty: &Ty) -> bool {
         let mut open = false;
-        for ty in [a, b] {
-            ty.walk(&mut |t| open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns()));
+        ty.walk(&mut |t| open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns()));
+        open
+    }
+
+    pub fn unify_index_types(&mut self, a: &Ty, b: &Ty) -> bool {
+        if !Self::has_open_projection(a) && !Self::has_open_projection(b) {
+            return self.unify_inner(a, b, false, &mut None);
         }
-        !open && self.unify_inner(a, b, false)
+        let saved = (self.vars.clone(), self.kinds.clone());
+        let mut deferred = Some(Vec::new());
+        let mut ok = self.unify_inner(a, b, false, &mut deferred);
+        let mut pairs = deferred.unwrap_or_default();
+        while ok && !pairs.is_empty() {
+            let count = pairs.len();
+            pairs.retain(|(a, b)| {
+                let a = self.normalize(&self.resolve(a));
+                let b = self.normalize(&self.resolve(b));
+                if Self::has_open_projection(&a) || Self::has_open_projection(&b) {
+                    return true;
+                }
+                ok &= self.unify_inner(&a, &b, false, &mut None);
+                false
+            });
+            ok &= pairs.len() < count;
+        }
+        if !ok {
+            (self.vars, self.kinds) = saved;
+        }
+        ok
     }
 
     pub fn unify_probe(&mut self, a: &Ty, b: &Ty) -> bool {

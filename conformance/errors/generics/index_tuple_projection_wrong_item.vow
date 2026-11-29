@@ -1,0 +1,18 @@
+// spec: 7.6, 7.7
+interface Source { type Item }
+struct IntSrc { value: Int }
+impl Source for IntSrc { type Item = Int }
+struct Reader {}
+impl[K: Source] Index[(K, K.Item)] for Reader {
+    type Output = Int
+    fn index(self, key: (K, K.Item)) -> Int { 41 }
+}
+struct Reverse {}
+impl[K: Source] Index[(K.Item, K)] for Reverse {
+    type Output = Int
+    fn index(self, key: (K.Item, K)) -> Int { 42 }
+}
+fn main() {
+    let _ = Reader {}[(IntSrc { value: 1 }, "wrong")] // error: E0318 @13-54
+    let _ = Reverse {}[("wrong", IntSrc { value: 1 })] // error: E0318 @13-55
+}
