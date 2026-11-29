@@ -1,0 +1,6 @@
+// spec: 7.7
+fn negate[T](x: T) -> T {
+    -x // error: E0307 @5-7
+}
+
+fn main() {}

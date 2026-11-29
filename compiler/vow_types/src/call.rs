@@ -2682,7 +2682,7 @@ impl Infer<'_> {
                 }
                 let t = self.expr(&e, want);
                 let r = self.resolve(&t);
-                if let Ty::Named(h, _) = &r {
+                let builtin_numeric = if let Ty::Named(h, _) = &r {
                     if self.b.int_kind(*h).is_some_and(|k| !k.signed) {
                         let tn = self.b.display_name(self.db, *h);
                         let text = e.text().trim().to_string();
@@ -2692,13 +2692,15 @@ impl Infer<'_> {
                         self.err(d);
                         return Ty::Error;
                     }
-                    let numeric = self.b.int_kind(*h).is_some_and(|k| k.signed)
+                    self.b.int_kind(*h).is_some_and(|k| k.signed)
                         || self.b.is_float(*h)
-                        || crate::interfaces::is_ffi_int(self.db, &self.b, *h);
-                    if !numeric {
-                        if let Some(neg) = self.b.neg {
-                            self.require(&r, neg, n.trimmed_span(), None);
-                        }
+                        || crate::interfaces::is_ffi_int(self.db, &self.b, *h)
+                } else {
+                    false
+                };
+                if !builtin_numeric {
+                    if let Some(neg) = self.b.neg {
+                        self.require(&r, neg, n.trimmed_span(), None);
                     }
                 }
                 t
