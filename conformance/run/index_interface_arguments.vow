@@ -34,8 +34,18 @@ impl[T: Source, K: Marker[any Types[First = T.Item, Second = Str]]] Index[K] for
 fn projected[S: Source](source: S) -> Int {
     Table { source: source }[Wrap { value: source }]
 }
+impl Marker[Int] for IntSource {}
+struct IntLookup {}
+impl[K: Marker[Int]] Index[K] for IntLookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 13 }
+}
+fn where_lookup[K: Source](key: K) -> Int where K: Marker[K.Item], K.Item == Int {
+    IntLookup {}[key]
+}
 fn main() uses io {
     print(BoundLookup {}[Wrap { value: IntSource {} }])
+    print(where_lookup(IntSource {}))
     print(projected(IntSource {}))
     print(Lookup {}[Witness {}])
     print(declared(Witness {}))

@@ -375,7 +375,7 @@ impl Env<'_> {
                         iface: i,
                         args: actual,
                         ..
-                    } => self.bound_has_args(*i, actual, ty, iface, args, &mut Vec::new()),
+                    } => self.bound_has_args(*i, actual, ty, (iface, args), &mut Vec::new(), depth),
                     Bound::Fn(_) => false,
                 });
         };
@@ -413,13 +413,17 @@ impl Env<'_> {
         current: ItemId,
         actual: &[Ty],
         subject: &Ty,
-        target: ItemId,
-        expected: &[Ty],
+        required: (ItemId, &[Ty]),
         path: &mut Vec<ItemId>,
+        depth: u32,
     ) -> bool {
+        let (target, expected) = required;
         if current == target {
             return actual.len() == expected.len()
-                && actual.iter().zip(expected).all(|(a, b)| a.same_argument(b));
+                && actual.iter().zip(expected).all(|(a, b)| {
+                    self.resolve_projections(a, depth)
+                        .same_argument(&self.resolve_projections(b, depth))
+                });
         }
         if path.contains(&current) {
             return false;
@@ -444,7 +448,7 @@ impl Env<'_> {
                     })
                 })
                 .collect();
-            self.bound_has_args(*iface, &args, subject, target, expected, path)
+            self.bound_has_args(*iface, &args, subject, required, path, depth + 1)
         });
         path.pop();
         found
