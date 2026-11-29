@@ -2,6 +2,7 @@
 interface Source { type Item; fn value(self) -> Self.Item }
 struct Row[T] { values: [T] }
 impl Source for Row[Int] { type Item = Int; fn value(self) -> Int { 41 } }
+impl Source for Row[Int32] { type Item = Int32; fn value(self) -> Int32 { 7 } }
 impl Source for Row[Str] { type Item = Str; fn value(self) -> Str { "text" } }
 struct Reader {}
 impl[T: Source] Index[T] for Reader {
@@ -17,4 +18,9 @@ fn main() uses io {
     let number = Reader {}[numbers]
     let _: Row[Int] = numbers
     print(number + 1)
+    let narrow = Row { values: [] }
+    let n = Reader {}[narrow]
+    let sum = n + 1
+    let _: Row[Int32] = narrow
+    print(sum)
 }

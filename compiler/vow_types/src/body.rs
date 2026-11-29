@@ -403,8 +403,27 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
+    // A resolved projection can constrain a literal or another projection.
+    // Apply these constraints before choosing default numeric types.
+    let mut pending = std::mem::take(&mut cx.pending_index_results);
+    loop {
+        let previous = pending.len();
+        pending.retain(|(span, projection, inferred)| {
+            let actual = cx.normalize(&cx.resolve(projection));
+            if actual.has_unknowns() {
+                return true;
+            }
+            if !cx.unify_index_types(&actual, inferred) {
+                cx.mismatch(&actual, inferred, *span);
+            }
+            false
+        });
+        if pending.is_empty() || pending.len() == previous {
+            break;
+        }
+    }
     cx.default_literals();
-    for (span, projection, inferred) in std::mem::take(&mut cx.pending_index_results) {
+    for (span, projection, inferred) in pending {
         let actual = cx.normalize(&cx.resolve(&projection));
         if !cx.unify_index_types(&actual, &inferred) {
             cx.mismatch(&actual, &inferred, span);
