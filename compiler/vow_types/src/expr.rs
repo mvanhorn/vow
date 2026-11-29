@@ -819,14 +819,20 @@ impl Infer<'_> {
             }
             _ => (self.fresh(), self.fresh()),
         };
-        for en in entries {
+        let mut first_entry_diverges = false;
+        for (i, en) in entries.into_iter().enumerate() {
             let es: Vec<SyntaxNode> = exprs(&en).collect();
             if let Some(ke) = es.first() {
-                self.check(ke, &k);
+                let ty = self.check(ke, &k);
+                first_entry_diverges |= i == 0 && self.is_never(&ty);
             }
             if let Some(ve) = es.get(1) {
-                self.check(ve, &v);
+                let ty = self.check(ve, &v);
+                first_entry_diverges |= i == 0 && self.is_never(&ty);
             }
+        }
+        if first_entry_diverges {
+            return self.never_ty();
         }
         if let Some(h) = &self.b.hash {
             let h = *h;

@@ -130,14 +130,24 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                     .all(|(x, y)| match_ty(x, y, owner, subst))
         }
         (Ty::Fn(f), Ty::Fn(g)) => {
-            f.params.len() == g.params.len()
+            f.effects == g.effects
+                && f.star == g.star
+                && f.params.len() == g.params.len()
                 && f.params
                     .iter()
                     .zip(g.params.iter())
-                    .all(|(x, y)| match_ty(&x.ty, &y.ty, owner, subst))
+                    .all(|(x, y)| x.inout == y.inout && match_ty(&x.ty, &y.ty, owner, subst))
                 && match_ty(&f.ret, &g.ret, owner, subst)
         }
-        (Ty::Any(a, _), Ty::Any(b, _)) => a == b,
+        (Ty::Any(a, xs), Ty::Any(b, ys)) => {
+            a == b
+                && xs.len() == ys.len()
+                && xs.iter().all(|(name, x)| {
+                    ys.iter()
+                        .find(|(n, _)| n == name)
+                        .is_some_and(|(_, y)| match_ty(x, y, owner, subst))
+                })
+        }
         (Ty::Param(..), Ty::Param(..)) => pat == ty,
         _ => false,
     }

@@ -1201,6 +1201,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
     // ----- Expressions -----
 
     pub fn expr(&mut self, n: &SyntaxNode) -> Operand {
+        if self.dead() {
+            return self.unit_const();
+        }
         let ty = self.node_ty(n);
         let v = self.expr_inner(n, ty);
         let sp = n.trimmed_span();
@@ -2370,10 +2373,13 @@ impl<'l, 'a> FnCx<'l, 'a> {
             return self.unit_const();
         };
         let op = op.kind();
+        let av = self.expr(a);
+        if self.dead() {
+            return self.unit_const();
+        }
         // Short-circuit operators.
         if matches!(op, AMP2 | PIPE2) {
             let res = self.temp(ty);
-            let av = self.expr(a);
             let rhs = self.new_block();
             let short = self.new_block();
             let done = self.new_block();
@@ -2388,14 +2394,18 @@ impl<'l, 'a> FnCx<'l, 'a> {
             self.goto_(done);
             self.cur = rhs;
             let bv = self.expr(b);
-            self.assign(res, Rvalue::Use(bv), loc);
-            self.goto_(done);
+            if !self.dead() {
+                self.assign(res, Rvalue::Use(bv), loc);
+                self.goto_(done);
+            }
             self.cur = done;
             return Operand::Copy(res);
         }
         let at = self.node_vty(a);
-        let av = self.expr(a);
         let bv = self.expr(b);
+        if self.dead() {
+            return self.unit_const();
+        }
         self.binary_values(op, &at, av, bv, loc)
     }
 
@@ -2511,6 +2521,15 @@ impl<'l, 'a> FnCx<'l, 'a> {
     }
 
     fn map_expr(&mut self, n: &SyntaxNode, ty: TyId, loc: u32) -> Operand {
+        if self.is_never(ty) {
+            // The first entry diverges before an insertion can occur.
+            if let Some(entry) = n.children_of(MAP_ENTRY).next() {
+                for operand in exprs(&entry) {
+                    self.expr(&operand);
+                }
+            }
+            return self.unit_const();
+        }
         let vt = self.node_vty(n);
         let res = self.temp(ty);
         let newf = self.method_func(&vt, "default");
@@ -2522,6 +2541,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             if let (Some(k), Some(v)) = (kv.first(), kv.get(1)) {
                 let k = self.expr(k);
                 let v = self.expr(v);
+                if self.dead() {
+                    return self.unit_const();
+                }
                 self.call_method_named(
                     &vt,
                     "insert",
