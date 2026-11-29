@@ -1,0 +1,11 @@
+// spec: 4.8, 7.3
+interface Act[T] { fn act(self, key: T) -> Int uses * }
+struct Multi { n: Int }
+impl Act[Str] for Multi {
+    fn act(self, key: Str) -> Int { let _ = key; self.n }
+}
+impl Act[Int] for Multi {
+    fn act(self, key: Int) -> Int uses io { print("leak-iface-call"); self.n + key }
+}
+fn pure_leak() -> Int { Act.act(Multi { n: 7 }, 1) } // error: E0404 @25-51
+fn main() { let _ = pure_leak() }

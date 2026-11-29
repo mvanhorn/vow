@@ -28,6 +28,12 @@ pub enum VarKind {
 }
 
 pub enum IndexEffectSource {
+    Qualified {
+        iface: ItemId,
+        owner: ItemId,
+        args: Vec<Ty>,
+        name: String,
+    },
     Callback(Ty),
     Interface(ItemId, Vec<Ty>),
 }

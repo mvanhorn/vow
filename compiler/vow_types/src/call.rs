@@ -1246,27 +1246,47 @@ impl Infer<'_> {
         out
     }
 
+    fn resolve_instance_inputs(&mut self, subject: &Ty, args: &[Ty]) -> (Ty, Vec<Ty>) {
+        // Commit literal defaults before selecting the implementation and its effects.
+        for ty in std::iter::once(subject).chain(args) {
+            let ty = self.normalize(&self.resolve(ty));
+            let defaulted = self.literal_defaults(&ty);
+            if defaulted != ty {
+                self.unify_index_types(&ty, &defaulted);
+            }
+        }
+        (
+            self.normalize(&self.resolve(subject)),
+            args.iter()
+                .map(|ty| self.normalize(&self.resolve(ty)))
+                .collect(),
+        )
+    }
+
     /// Charge inferred index effects while the owning closure is still active.
     pub fn finish_index_effects(&mut self, start: usize) {
         for (span, subject, source, contract) in self.pending_index_effects.split_off(start) {
             let subject = self.normalize(&self.resolve(&subject));
             let want = match source {
+                IndexEffectSource::Qualified {
+                    iface,
+                    owner,
+                    args,
+                    name,
+                } => {
+                    let (st, args) = self.resolve_instance_inputs(&subject, &args);
+                    if st.has_unknowns() || args.iter().any(Ty::has_unknowns) {
+                        self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the qualified interface implementation before leaving this body"));
+                    } else if !st.has_error() {
+                        let saved = std::mem::replace(&mut self.contract, contract);
+                        self.check_qualified_instance(&st, iface, owner, &args, &name, span);
+                        self.contract = saved;
+                    }
+                    continue;
+                }
                 IndexEffectSource::Callback(want) => want,
                 IndexEffectSource::Interface(iface, args) => {
-                    // Fix the same literal types that select the implementation's effects.
-                    // Later inference must not silently dispatch to a different implementation.
-                    for ty in std::iter::once(&subject).chain(&args) {
-                        let ty = self.normalize(&self.resolve(ty));
-                        let defaulted = self.literal_defaults(&ty);
-                        if defaulted != ty {
-                            self.unify_index_types(&ty, &defaulted);
-                        }
-                    }
-                    let subject = self.normalize(&self.resolve(&subject));
-                    let args: Vec<_> = args
-                        .iter()
-                        .map(|a| self.normalize(&self.resolve(a)))
-                        .collect();
+                    let (subject, args) = self.resolve_instance_inputs(&subject, &args);
                     if subject.has_unknowns() || args.iter().any(Ty::has_unknowns) {
                         self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the index implementation's effects before leaving this body"));
                     } else {
@@ -1600,39 +1620,68 @@ impl Infer<'_> {
         c.self_inout = None;
         c.name = format!("{iname}.{name}");
         let t = self.call(c, args, span, None, want);
-        let st = self.resolve(&self_ty);
-        if !st.has_unknowns() && !st.has_error() {
-            let owner_args: Vec<_> = m.owner_args.iter().map(|ty| self.resolve(ty)).collect();
-            let missing = if self.env().missing(&st, iface, 0).is_some() {
-                Some(iname.clone())
-            } else if !owner_args.is_empty()
-                && owner_args
-                    .iter()
-                    .all(|ty| !ty.has_unknowns() && !ty.has_error())
-                && !self.env().implements_with_args(&st, owner, &owner_args)
-            {
-                let owner_name = self.b.display_name(self.db, owner);
-                let args = owner_args
-                    .iter()
-                    .map(|ty| self.show(ty))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                Some(format!("{owner_name}[{args}]"))
-            } else {
-                None
-            };
-            if let Some(required) = missing {
-                let ts = self.show(&st);
-                let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{required}`"))
-                    .label(format!("`{iname}.{name}` requires `{required}`"))
-                    .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
-                self.err(d);
-            } else {
-                let need = self.instance_effects_at(&st, owner, &owner_args, &mut Vec::new());
-                self.perform(need, span, &format!("{iname}.{name}"));
-            }
+        let st = self.normalize(&self.resolve(&self_ty));
+        let owner_args: Vec<_> = m
+            .owner_args
+            .iter()
+            .map(|ty| self.normalize(&self.resolve(ty)))
+            .collect();
+        if st.has_unknowns() || owner_args.iter().any(Ty::has_unknowns) {
+            self.pending_index_effects.push((
+                span,
+                st,
+                IndexEffectSource::Qualified {
+                    iface,
+                    owner,
+                    args: owner_args,
+                    name: name.to_owned(),
+                },
+                self.contract,
+            ));
+        } else if !st.has_error() {
+            self.check_qualified_instance(&st, iface, owner, &owner_args, name, span);
         }
         t
+    }
+
+    fn check_qualified_instance(
+        &mut self,
+        st: &Ty,
+        iface: ItemId,
+        owner: ItemId,
+        owner_args: &[Ty],
+        name: &str,
+        span: Span,
+    ) {
+        let iname = self.b.display_name(self.db, iface);
+        let missing = if self.env().missing(st, iface, 0).is_some() {
+            Some(iname.clone())
+        } else if !owner_args.is_empty()
+            && owner_args
+                .iter()
+                .all(|ty| !ty.has_unknowns() && !ty.has_error())
+            && !self.env().implements_with_args(st, owner, owner_args)
+        {
+            let owner_name = self.b.display_name(self.db, owner);
+            let args = owner_args
+                .iter()
+                .map(|ty| self.show(ty))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(format!("{owner_name}[{args}]"))
+        } else {
+            None
+        };
+        if let Some(required) = missing {
+            let ts = self.show(st);
+            let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{required}`"))
+                    .label(format!("`{iname}.{name}` requires `{required}`"))
+                    .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
+            self.err(d);
+        } else {
+            let need = self.instance_effects_at(st, owner, owner_args, &mut Vec::new());
+            self.perform(need, span, &format!("{iname}.{name}"));
+        }
     }
 
     /// `s.spawn(f)`: `f` and everything it captures must be sendable, and
