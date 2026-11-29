@@ -437,7 +437,7 @@ impl Env<'_> {
                     }
                 }
             }
-            return self
+            let declared_match = self
                 .params
                 .iter()
                 .filter(|p| &p.ty == ty)
@@ -452,6 +452,9 @@ impl Env<'_> {
                     } => self.bound_has_args(*i, actual, ty, (iface, args), &mut Vec::new(), depth),
                     Bound::Fn(_) => false,
                 });
+            return declared_match
+                || (matches!(ty, Ty::Param(..))
+                    && self.blanket_with_args(ty, iface, args, depth).is_some());
         };
         self.impl_with_args(*head, ty, iface, args, depth).is_some()
     }
@@ -465,7 +468,29 @@ impl Env<'_> {
         depth: u32,
     ) -> Option<(ItemId, Vec<Option<Ty>>)> {
         let idx = impl_index(self.db, Workspace::get(self.db));
-        idx.with_blanket(head).into_iter().find_map(|imp| {
+        self.match_impl_args(idx.with_blanket(head).into_iter(), ty, iface, args, depth)
+    }
+
+    pub(crate) fn blanket_with_args(
+        &self,
+        ty: &Ty,
+        iface: ItemId,
+        args: &[Ty],
+        depth: u32,
+    ) -> Option<(ItemId, Vec<Option<Ty>>)> {
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        self.match_impl_args(idx.blanket.iter().copied(), ty, iface, args, depth)
+    }
+
+    fn match_impl_args(
+        &self,
+        mut candidates: impl Iterator<Item = ItemId>,
+        ty: &Ty,
+        iface: ItemId,
+        args: &[Ty],
+        depth: u32,
+    ) -> Option<(ItemId, Vec<Option<Ty>>)> {
+        candidates.find_map(|imp| {
             let d = impl_def(self.db, imp);
             let (i, iargs) = d.iface.as_ref()?;
             let mut subst = Vec::new();

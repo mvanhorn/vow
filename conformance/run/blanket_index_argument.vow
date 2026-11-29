@@ -1,0 +1,15 @@
+// spec: 7.4, 7.6, 7.7
+interface Source {}
+interface Marker[T] { fn mark(self) -> T }
+impl[T: Source] Marker[Int] for T {
+    fn mark(self) -> Int { 17 }
+}
+struct Row { id: Int }
+impl Source for Row {}
+struct Lookup {}
+impl[K: Marker[Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.mark() }
+}
+fn lookup[K: Source](value: K) -> Int { Lookup {}[value] }
+fn main() uses io { print(lookup(Row { id: 1 })) }

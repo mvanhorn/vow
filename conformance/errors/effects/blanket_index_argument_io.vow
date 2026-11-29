@@ -1,0 +1,18 @@
+// spec: 7.4, 7.6, 7.7
+interface Source {}
+interface Marker[T] { fn mark(self) -> T uses * }
+impl[T: Source] Marker[Int] for T {
+    fn mark(self) -> Int uses io { print(1); 17 }
+}
+struct Row { id: Int }
+impl Source for Row {}
+struct Lookup {}
+impl[K: Marker[Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.mark() }
+}
+fn lookup[K: Source](value: K) -> Int {
+    Lookup {}[value] // error: E0404 @5-21
+}
+fn allowed[K: Source](value: K) -> Int uses io { Lookup {}[value] }
+fn main() uses io { print(lookup(Row { id: 1 })) }

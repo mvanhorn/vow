@@ -1136,16 +1136,16 @@ impl Infer<'_> {
             }
             return out;
         }
-        let Ty::Named(h, args) = &r else {
-            return Effects::NONE;
-        };
         path.push((r.clone(), iface, required.to_vec()));
         let mut out = Effects::NONE;
         for i in with_supers(self.db, iface) {
-            let selected = if i == iface && !required.is_empty() {
-                self.env().impl_with_args(*h, &r, i, required, 0)
-            } else {
-                self.env().explicit_impl(*h, args, i, 0)
+            let selected = match &r {
+                Ty::Named(h, _) if i == iface && !required.is_empty() => {
+                    self.env().impl_with_args(*h, &r, i, required, 0)
+                }
+                Ty::Named(h, args) => self.env().explicit_impl(*h, args, i, 0),
+                Ty::Param(..) if i == iface => self.env().blanket_with_args(&r, i, required, 0),
+                _ => None,
             };
             let Some((imp, subst)) = selected else {
                 continue;
