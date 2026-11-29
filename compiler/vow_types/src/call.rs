@@ -714,6 +714,7 @@ impl Infer<'_> {
                 self.expr(&e, None);
                 continue;
             };
+            let pty = self.defer_result_projections(self.resolve(&pty), e.trimmed_span());
             if let Some(l) = &label {
                 if !pname.is_empty() && l.text() != pname {
                     let d = Diagnostic::error(
@@ -956,7 +957,15 @@ impl Infer<'_> {
             .map(|id| fn_sig(self.db, id).sig.generics.eqs.len())
             .unwrap_or(0);
         for (k, (a, b)) in c.eqs.iter().enumerate() {
-            let (a, b) = (self.normalize(a), self.normalize(b));
+            let (a, b) = if k < where_eqs {
+                (
+                    self.defer_result_projections(self.resolve(a), span),
+                    self.defer_result_projections(self.resolve(b), span),
+                )
+            } else {
+                (a.clone(), b.clone())
+            };
+            let (a, b) = (self.normalize(&a), self.normalize(&b));
             if !self.unify(&a, &b) && k < where_eqs {
                 // A `where A.Item == T` clause that the arguments break (7.6).
                 let (ra, rb) = (self.resolve(&a), self.resolve(&b));

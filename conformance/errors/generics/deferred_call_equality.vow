@@ -1,0 +1,12 @@
+// spec: 6.2, 7.6
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 7 } }
+impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+fn only_int[T: Source](x: T) -> Int where T.Item == Int { x.item() + 1 }
+fn main() uses io {
+    let row = Row { values: [] }
+    let n = only_int(row) // error: E0301 @13-26
+    let _: Row[Str] = row
+    print(n)
+}

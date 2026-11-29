@@ -1,0 +1,12 @@
+// spec: 6.2, 7.6
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 7 } }
+impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+fn take[T: Source](x: T, y: T.Item) -> T.Item { let _ = x; y }
+fn main() uses io {
+    let row = Row { values: [] }
+    let n = take(row, "wrong") // error: E0301 @23-30
+    let _: Row[Int] = row
+    print(n + 1)
+}
