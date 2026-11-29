@@ -1,0 +1,16 @@
+// spec: 7.6, 8.5
+struct Box[F] { key: F }
+struct Runner[F] { stored: F }
+interface Run[F] { fn run(self, key: F) -> Int uses * }
+impl[F: fn(Int) -> Int] Run[F] for Runner[F] {
+    fn run(self, key: F) -> Int {
+        let boxed = Box { key }
+        let f = boxed.key
+        f(1)
+    }
+}
+fn through[F, R: Run[F]](r: R, callback: F) -> Int { r.run(callback) }
+fn noisy(x: Int) -> Int uses io { print(x); x }
+fn main() {
+    let _ = through(Runner { stored: noisy }, noisy) // error: E0404 @13-53
+}

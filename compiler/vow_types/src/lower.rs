@@ -1254,8 +1254,13 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
     }
     let used: std::collections::HashSet<String> = n
         .descendants()
-        .filter(|d| matches!(d.kind(), PATH_EXPR | SELF_EXPR))
-        .map(|d| d.text().trim().to_string())
+        .filter_map(|d| match d.kind() {
+            PATH_EXPR | SELF_EXPR => Some(d.text().trim().to_string()),
+            STRUCT_LIT_FIELD if crate::infer::exprs(&d).next().is_none() => {
+                crate::infer::ident(&d).map(|name| name.text().to_string())
+            }
+            _ => None,
+        })
         .collect();
     let mut out = Vec::new();
     for (name, t) in &binds {
