@@ -1,0 +1,18 @@
+// spec: 4.3, 4.4, 7.2, 7.7
+import ffi
+
+fn negate[T](x: T) -> T {
+    -x // error: E0307 @5-7
+}
+
+fn bounded[T: Neg](x: T) -> T { -x }
+
+fn main() {
+    let x = 5
+    let _: UInt8 = -x // error: E0303 @20-21
+    let u: UInt32 = 3
+    let _ = bounded(u) // error: E0307 @13-23
+    let _ = -true // error: E0307 @13-18
+    let c: ffi.CUInt = 2
+    let _ = -c // error: E0303 @13-14
+}

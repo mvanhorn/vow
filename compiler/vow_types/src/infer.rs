@@ -137,6 +137,7 @@ pub struct Infer<'a> {
     /// Bounds whose types were not known when the call was checked.
     pub pending_bounds: Vec<(Span, Ty, ItemId, Option<String>)>,
     /// Comparisons whose operand types were not yet known.
+    pub pending_negation: Vec<(SyntaxNode, Ty)>,
     pub pending_compare: Vec<(Span, Ty, ItemId, bool)>,
     /// Integer literals, checked against their type at the end (E0102).
     pub int_literals: Vec<(Span, String, bool, Ty)>,
@@ -233,6 +234,7 @@ impl<'a> Infer<'a> {
             reported: Vec::new(),
             diverged: false,
             pending_bounds: Vec::new(),
+            pending_negation: Vec::new(),
             pending_compare: Vec::new(),
             int_literals: Vec::new(),
             star_ok: false,
