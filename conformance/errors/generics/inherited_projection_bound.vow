@@ -1,0 +1,11 @@
+// spec: 7.6
+interface Read[T] { fn read(self) -> T }
+interface Source[A] { type Item: Read[A] }
+interface StrSourceIface: Source[Str] {}
+struct Lookup {}
+impl[K: Read[Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.read() }
+}
+fn via_sub[S: StrSourceIface](key: S.Item) -> Int { Lookup {}[key] } // error: E0307 @53-67
+fn main() {}

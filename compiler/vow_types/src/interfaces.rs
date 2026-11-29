@@ -442,43 +442,52 @@ impl Env<'_> {
                     else {
                         continue;
                     };
-                    if source != owner {
-                        continue;
-                    }
-                    for requirement in declared {
-                        let Bound::Iface {
-                            iface: required,
-                            args: declared_args,
-                            ..
-                        } = requirement
-                        else {
-                            continue;
-                        };
-                        let actual: Vec<_> = declared_args
-                            .iter()
-                            .map(|arg| {
-                                arg.subst(&|id, index| {
-                                    if id != *owner {
-                                        return None;
-                                    }
-                                    if index == u32::MAX {
-                                        Some(base.as_ref().clone())
-                                    } else {
-                                        inputs.get(index as usize).cloned()
-                                    }
-                                })
-                            })
-                            .collect();
-                        if self.bound_has_args(
-                            *required,
-                            &actual,
-                            ty,
-                            (iface, args),
+                    if self
+                        .find_bound_args(
+                            *source,
+                            inputs,
+                            base,
+                            *owner,
                             &mut Vec::new(),
-                            depth,
-                        ) {
-                            return true;
-                        }
+                            &|inputs| {
+                                declared.iter().any(|requirement| {
+                                    let Bound::Iface {
+                                        iface: required,
+                                        args: declared_args,
+                                        ..
+                                    } = requirement
+                                    else {
+                                        return false;
+                                    };
+                                    let actual: Vec<_> = declared_args
+                                        .iter()
+                                        .map(|arg| {
+                                            arg.subst(&|id, index| {
+                                                if id != *owner {
+                                                    return None;
+                                                }
+                                                if index == u32::MAX {
+                                                    Some(base.as_ref().clone())
+                                                } else {
+                                                    inputs.get(index as usize).cloned()
+                                                }
+                                            })
+                                        })
+                                        .collect();
+                                    self.bound_has_args(
+                                        *required,
+                                        &actual,
+                                        ty,
+                                        (iface, args),
+                                        &mut Vec::new(),
+                                        depth,
+                                    )
+                                })
+                            },
+                        )
+                        .is_some()
+                    {
+                        return true;
                     }
                 }
             }
