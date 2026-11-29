@@ -2620,13 +2620,6 @@ impl Infer<'_> {
                             result.walk(&mut |t| {
                                 open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns())
                             });
-                            if open {
-                                self.err(Diagnostic::error(
-                                    "E0301",
-                                    self.loc(span),
-                                    "cannot infer the index result associated type",
-                                ));
-                            }
                             if self.diags.len() > diag_start {
                                 rejected = self.diags.split_off(diag_start);
                                 self.pending_bounds.truncate(bounds_start);
@@ -2650,6 +2643,12 @@ impl Infer<'_> {
                             if let Some(rec) = &mut self.rec {
                                 rec.index_methods
                                     .insert(crate::record::key(n), method.clone());
+                            }
+                            if open {
+                                let inferred = self.fresh();
+                                self.pending_index_results
+                                    .push((span, result, inferred.clone()));
+                                return inferred;
                             }
                             return result;
                         }

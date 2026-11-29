@@ -404,6 +404,12 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
     cx.default_literals();
+    for (span, projection, inferred) in std::mem::take(&mut cx.pending_index_results) {
+        let actual = cx.normalize(&cx.resolve(&projection));
+        if !cx.unify_index_types(&actual, &inferred) {
+            cx.mismatch(&actual, &inferred, span);
+        }
+    }
     // E0102: integer literals out of range of their type.
     for (span, text, neg, t) in std::mem::take(&mut cx.int_literals) {
         let r = cx.resolve(&t);

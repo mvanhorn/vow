@@ -792,6 +792,12 @@ impl Env<'_> {
                     {
                         continue;
                     }
+                    // Matching tolerates unknowns for candidate discovery. A
+                    // projection may use a generic impl that preserves those
+                    // variables, but cannot assume a concrete specialization.
+                    if ty.has_unknowns() && !inst(&d.self_ty, imp, &subst).same_argument(ty) {
+                        return None;
+                    }
                     if let Some((_, t)) = d.assoc.iter().find(|(n, _)| &**n == name) {
                         return Some(inst(t, imp, &subst));
                     }
