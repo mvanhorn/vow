@@ -1252,16 +1252,8 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
             pattern_binds(&pat, &p.ty, &mut binds);
         }
     }
-    let used: std::collections::HashSet<String> = n
-        .descendants()
-        .filter_map(|d| match d.kind() {
-            PATH_EXPR | SELF_EXPR => Some(d.text().trim().to_string()),
-            STRUCT_LIT_FIELD if crate::infer::exprs(&d).next().is_none() => {
-                crate::infer::ident(&d).map(|name| name.text().to_string())
-            }
-            _ => None,
-        })
-        .collect();
+    let mut used = std::collections::HashSet::new();
+    collect_parameter_uses(&n, &mut Vec::new(), &mut used);
     let mut out = Vec::new();
     for (name, t) in &binds {
         if used.contains(name) {
@@ -1274,6 +1266,44 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
     }
     out.sort();
     Arc::new(out)
+}
+
+/// Local let bindings take effect after their initializer and else block,
+/// and disappear on leaving the declaring block.
+fn collect_parameter_uses(
+    node: &SyntaxNode,
+    locals: &mut Vec<String>,
+    used: &mut std::collections::HashSet<String>,
+) {
+    let name = match node.kind() {
+        PATH_EXPR | SELF_EXPR => Some(node.text().trim().to_string()),
+        STRUCT_LIT_FIELD if crate::infer::exprs(node).next().is_none() => {
+            crate::infer::ident(node).map(|name| name.text().to_string())
+        }
+        _ => None,
+    };
+    if let Some(name) = name {
+        if !locals.contains(&name) {
+            used.insert(name);
+        }
+    }
+    let start = locals.len();
+    for child in node.children() {
+        collect_parameter_uses(&child, locals, used);
+        if node.kind() == BLOCK && child.kind() == LET_STMT {
+            if let Some(pattern) = child.children().find(|c| crate::pats::is_pattern(c.kind())) {
+                for binding in pattern
+                    .descendants()
+                    .filter(|p| matches!(p.kind(), BIND_PAT | AT_PAT | REST_PAT))
+                {
+                    if let Some(name) = crate::infer::ident(&binding) {
+                        locals.push(name.text().to_string());
+                    }
+                }
+            }
+        }
+    }
+    locals.truncate(start);
 }
 
 /// The names a parameter pattern binds, each with the part of `t` it holds.

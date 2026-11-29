@@ -16,4 +16,11 @@ fn noisy(x: Int) -> Int uses io {
     x
 }
 fn pure_read() -> Int { Reader {}[Callable { value: noisy }] }
-fn main() uses io { print(pure_read()) }
+struct Box[T] { key: T }
+fn ignore[F: fn(Int) -> Int](key: F) -> Int {
+    let key = 7
+    let boxed = Box { key }
+    boxed.key
+}
+fn pure_shadow() -> Int { ignore(noisy) }
+fn main() uses io { print(pure_read()); print(pure_shadow()) }

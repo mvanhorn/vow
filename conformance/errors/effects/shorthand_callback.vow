@@ -11,6 +11,16 @@ impl[F: fn(Int) -> Int] Run[F] for Runner[F] {
 }
 fn through[F, R: Run[F]](r: R, callback: F) -> Int { r.run(callback) }
 fn noisy(x: Int) -> Int uses io { print(x); x }
+fn before_shadow[F: fn(Int) -> Int](key: F) -> Int {
+    let key = key(1)
+    key
+}
+fn after_block[F: fn(Int) -> Int](key: F) -> Int {
+    if true { let key = 7; let _ = Box { key } }
+    key(1)
+}
 fn main() {
+    let _ = before_shadow(noisy) // error: E0404 @13-33
+    let _ = after_block(noisy) // error: E0404 @13-31
     let _ = through(Runner { stored: noisy }, noisy) // error: E0404 @13-53
 }
