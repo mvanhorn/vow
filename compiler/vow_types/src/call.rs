@@ -1595,14 +1595,21 @@ impl Infer<'_> {
         let t = self.call(c, args, span, None, want);
         let st = self.resolve(&self_ty);
         if !st.has_unknowns() && !st.has_error() {
-            if self.env().missing(&st, iface, 0).is_some() {
+            let owner_args: Vec<_> = m.owner_args.iter().map(|ty| self.resolve(ty)).collect();
+            let owner_known = !owner_args.is_empty()
+                && owner_args
+                    .iter()
+                    .all(|ty| !ty.has_unknowns() && !ty.has_error());
+            if self.env().missing(&st, iface, 0).is_some()
+                || (owner_known && !self.env().implements_with_args(&st, owner, &owner_args))
+            {
                 let ts = self.show(&st);
                 let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{iname}`"))
                     .label(format!("`{iname}.{name}` needs a `{iname}`"))
                     .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
                 self.err(d);
             } else {
-                let need = self.instance_effects(&st, owner);
+                let need = self.instance_effects_at(&st, owner, &owner_args, &mut Vec::new());
                 self.perform(need, span, &format!("{iname}.{name}"));
             }
         }

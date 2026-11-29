@@ -1,0 +1,7 @@
+// spec: 4.8, 7.3
+interface Read[T] { fn read(self) -> T }
+struct Number { n: Int }
+impl Read[Int] for Number { fn read(self) -> Int { self.n } }
+fn right() -> Int { Read.read(Number { n: 7 }) }
+fn wrong() -> Str { Read.read(Number { n: 7 }) } // error: E0307 @21-47
+fn main() {}
