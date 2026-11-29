@@ -347,6 +347,7 @@ pub enum Intrinsic {
     Write,
     /// () -> Str: all of standard input
     ReadStdin,
+    ReadStdinLine,
     /// (msg owned) -> Never
     Panic,
     /// (code) -> Never

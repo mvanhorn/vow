@@ -486,19 +486,18 @@ pub(crate) fn lower<'ctx>(
             b.build_load(repr, slot, "string")
                 .map_err(|e| e.to_string())?
         }
-        Intrinsic::ReadStdin => {
+        Intrinsic::ReadStdin | Intrinsic::ReadStdinLine => {
+            let name = if op == Intrinsic::ReadStdinLine {
+                "vow_read_stdin_line"
+            } else {
+                "vow_read_stdin_all"
+            };
             let p = ctx.ptr_type(Default::default());
             let ty = ctx.struct_type(&[p.into(), p.into(), word.into()], false);
             let out = scratch(ty.into(), "stdin_buffer")?;
-            let fun = module
-                .get_function("vow_read_stdin_all")
-                .unwrap_or_else(|| {
-                    module.add_function(
-                        "vow_read_stdin_all",
-                        ctx.void_type().fn_type(&[ptr], false),
-                        None,
-                    )
-                });
+            let fun = module.get_function(name).unwrap_or_else(|| {
+                module.add_function(name, ctx.void_type().fn_type(&[ptr], false), None)
+            });
             b.build_call(fun, &[out.into()], "")
                 .map_err(|e| e.to_string())?;
             b.build_load(ty, out, "stdin").map_err(|e| e.to_string())?
@@ -577,6 +576,7 @@ pub(crate) fn lower<'ctx>(
                 | Intrinsic::FloatFixed
                 | Intrinsic::StrCase
                 | Intrinsic::ReadStdin
+                | Intrinsic::ReadStdinLine
                 | Intrinsic::StrFromBytes
                 | Intrinsic::StrBytes
         )

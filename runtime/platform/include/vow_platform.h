@@ -385,6 +385,7 @@ void vow_float_to_str(double x, uint8_t is32, vow_str_value *out);
 void vow_float_fixed(double x, int64_t digits, vow_str_value *out);
 double vow_str_to_float(const uint8_t *p, uint64_t len, uint8_t *ok);
 double vow_float_math(uint32_t op, double x, double y);
+void vow_read_stdin_line(vow_str_value *out);
 void vow_read_stdin_all(vow_str_value *out);
 /* Traces: the compiler embeds a table mapping code ranges to source
  * locations, and generated code keeps frame pointers. */
