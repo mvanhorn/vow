@@ -1,0 +1,11 @@
+// spec: 4.7, 7.2, 7.7
+struct Echo {}
+impl[K: Ord] Index[K] for Echo {
+    type Output = K
+    fn index(self, key: K) -> K { key }
+}
+fn main() {
+    let e = Echo {}
+    let _: Str = e[123] // error: E0301 @18-24
+    let _ = e[{"x": 1}] // error: E0318 @13-24
+}

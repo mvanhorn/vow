@@ -294,7 +294,7 @@ impl Infer<'_> {
     pub fn normalize(&self, t: &Ty) -> Ty {
         match t {
             Ty::Assoc(base, iface, name) => {
-                let b = self.resolve(base);
+                let b = self.normalize(&self.resolve(base));
                 self.env()
                     .assoc(&b, *iface, name)
                     .unwrap_or_else(|| self.where_eq(&Ty::Assoc(Arc::new(b), *iface, name.clone())))
@@ -2449,13 +2449,18 @@ impl Infer<'_> {
             _ => {
                 let s = self.show(&r);
                 let t = self.expr(idx, None);
-                let candidates = self.env().index_methods(&r);
+                let actual_key = self.literal_defaults(&self.resolve(&t));
+                let candidates = self.env().index_methods(&r, &actual_key);
                 if !candidates.is_empty() {
-                    for (key, output, _) in &candidates {
-                        let key = self.normalize(key);
+                    for (key, output, method) in &candidates {
+                        let key = self.normalize(&self.resolve(key));
                         if self.unify_probe(&t, &key) {
                             self.unify(&t, &key);
-                            return self.normalize(output);
+                            if let Some(rec) = &mut self.rec {
+                                rec.index_methods
+                                    .insert(crate::record::key(n), method.clone());
+                            }
+                            return self.normalize(&self.resolve(output));
                         }
                     }
                     let ts = self.show(&t);

@@ -492,7 +492,7 @@ pub struct MethodRef {
 
 impl Env<'_> {
     /// Key, output and method from each applicable Index implementation.
-    pub fn index_methods(&self, ty: &Ty) -> Vec<(Ty, Ty, MethodRef)> {
+    pub fn index_methods(&self, ty: &Ty, actual_key: &Ty) -> Vec<(Ty, Ty, MethodRef)> {
         let (Ty::Named(head, _), Some(index)) = (ty, self.b.index) else {
             return Vec::new();
         };
@@ -506,7 +506,7 @@ impl Env<'_> {
                 continue;
             }
             let mut sub = Vec::new();
-            if !match_ty(&d.self_ty, ty, imp, &mut sub) || !self.bounds_hold(d, &sub, 0) {
+            if !match_ty(&d.self_ty, ty, imp, &mut sub) {
                 continue;
             }
             if let (Some(key), Some((_, output)), Some((_, item))) = (
@@ -514,6 +514,16 @@ impl Env<'_> {
                 d.assoc.iter().find(|(n, _)| n.as_ref() == "Output"),
                 d.methods.iter().find(|(n, _)| n == "index"),
             ) {
+                let complete = |sub: &[Option<Ty>]| {
+                    sub.len() == d.generics.params.len() && sub.iter().all(Option::is_some)
+                };
+                if !complete(&sub) && (!match_ty(key, actual_key, imp, &mut sub) || !complete(&sub))
+                {
+                    continue;
+                }
+                if !self.bounds_hold(d, &sub, 0) {
+                    continue;
+                }
                 candidates.push((
                     inst(key, imp, &sub),
                     inst(output, imp, &sub),

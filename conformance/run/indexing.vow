@@ -22,7 +22,39 @@ impl[T: Iterable] Index[T.Item] for Holder[T] {
     fn index(self, key: T.Item) -> T.Item { key }
 }
 
+struct Wrap[T] { inner: T }
+impl[T: Iterable] Iterable for Wrap[T] {
+    type Item = T.Item
+    type Iter = T.Iter
+    fn iter(self) -> T.Iter { self.inner.iter() }
+}
+
+struct Echo {}
+impl[K: Ord] Index[K] for Echo {
+    type Output = K
+    fn index(self, key: K) -> K { key }
+}
+
+struct Apply {}
+impl Index[fn(a: Int) -> Int] for Apply {
+    type Output = Int
+    fn index(self, key: fn(a: Int) -> Int) -> Int { key(3) }
+}
+
+fn twice(b: Int) -> Int { b * 2 }
+
+fn stopped(xs: [Int]) -> Int {
+    xs[return 42]
+}
+
 fn main() uses io {
+    let wrapped = Holder { items: Wrap { inner: [1, 2] } }
+    print(wrapped[9] + 1)
+    print(stopped([1]))
+    let apply = Apply {}
+    print(apply[twice])
+    let echo = Echo {}
+    print(echo["ok"])
     let holder = Holder { items: [1, 2] }
     print(holder[9])
     let scale = Scale { factor: 3 }

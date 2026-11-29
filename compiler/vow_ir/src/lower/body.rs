@@ -2159,7 +2159,13 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let bt = self.node_vty(base);
         let kt = self.node_vty(k);
         let bv = self.expr(base);
+        if self.dead() {
+            return self.unit_const();
+        }
         let kv = self.expr(k);
+        if self.dead() {
+            return self.unit_const();
+        }
         let b = self.l.b.clone();
         if self.l.is_head(&bt, b.list) && self.l.is_head(&kt, b.int) {
             return self.call_intr(
@@ -2187,16 +2193,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 return self.call_fn(f, vec![Arg::Val(bv), Arg::Val(kv)], ty, loc);
             }
         }
-        let methods = self.l.env().index_methods(&bt);
-        if let Some((_, _, method)) = methods
-            .into_iter()
-            .find(|(key, _, _)| self.l.normalize(key) == kt)
-        {
+        if self.l.is_head(&bt, b.map) {
+            return self.call_method_named(&bt, "index", vec![Arg::Val(bv), Arg::Val(kv)], loc);
+        }
+        if let Some(method) = self.rec.rec.index_methods.get(&key(n)).cloned() {
+            let args: Vec<_> = method.owner_args.iter().map(|t| self.concrete(t)).collect();
             let sub = Subst {
                 self_ty: Some(bt),
                 ..Default::default()
             }
-            .with(method.owner, &method.owner_args);
+            .with(method.owner, &args);
             let f = self.l.func(method.item, sub);
             return self.call_fn(f, vec![Arg::Val(bv), Arg::Val(kv)], ty, loc);
         }
