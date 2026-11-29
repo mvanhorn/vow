@@ -11,7 +11,7 @@ use vow_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::expr::Res;
 use crate::infer::{exprs, ident, ClosureCx, IndexEffectSource, Infer};
-use crate::interfaces::{impl_index, MethodRef};
+use crate::interfaces::{impl_index, inst, MethodRef};
 use crate::lower::{adt_def, fn_sig, impl_def, info, interface_def, with_supers, Bound};
 use crate::ty::{Effects, FnTy, ParamTy, Ty};
 
@@ -1013,7 +1013,7 @@ impl Infer<'_> {
             }
             self.require(&t, *iface, span, why);
             // The instantiated operations' effects (8.5).
-            need = need.union(self.instance_effects(&t, *iface, 0));
+            need = need.union(self.instance_effects(&t, *iface));
         }
         // The functions the callee's bounded type parameters stand for (8.5).
         for &k in &c.forwarded {
@@ -1103,10 +1103,17 @@ impl Infer<'_> {
     /// method's own for a default method and for `any I`. A type parameter
     /// forwards them on to its own instantiation. For `Iterable`, the effects
     /// of the iterator it returns are included.
-    pub fn instance_effects(&self, t: &Ty, iface: ItemId, depth: u32) -> Effects {
-        let r = self.resolve(t);
-        if depth > 4 {
+    pub fn instance_effects(&self, t: &Ty, iface: ItemId) -> Effects {
+        self.instance_effects_at(t, iface, &mut Vec::new())
+    }
+
+    fn instance_effects_at(&self, t: &Ty, iface: ItemId, path: &mut Vec<(Ty, ItemId)>) -> Effects {
+        let r = self.normalize(&self.resolve(t));
+        if path.iter().any(|(ty, i)| ty == &r && *i == iface) {
             return Effects::NONE;
+        }
+        if path.len() >= 64 {
+            return Effects::ALL;
         }
         if let Ty::Any(..) = &r {
             let mut out = Effects::NONE;
@@ -1123,12 +1130,32 @@ impl Infer<'_> {
         let Ty::Named(h, args) = &r else {
             return Effects::NONE;
         };
+        path.push((r.clone(), iface));
         let mut out = Effects::NONE;
         for i in with_supers(self.db, iface) {
-            let Some((imp, _)) = self.env().explicit_impl(*h, args, i, 0) else {
+            let Some((imp, subst)) = self.env().explicit_impl(*h, args, i, 0) else {
                 continue;
             };
             let d = impl_def(self.db, imp);
+            for (subject, bound) in d
+                .generics
+                .params
+                .iter()
+                .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b)))
+                .chain(d.generics.preds.iter().map(|(t, b)| (t, b)))
+            {
+                let actual = self.normalize(&inst(subject, imp, &subst));
+                match bound {
+                    Bound::Iface { iface, .. } => {
+                        out = out.union(self.instance_effects_at(&actual, *iface, path));
+                    }
+                    Bound::Fn(_) => {
+                        if let Ty::Fn(f) = self.fn_bound(&actual).map(Ty::Fn).unwrap_or(actual) {
+                            out = out.union(f.effects);
+                        }
+                    }
+                }
+            }
             for (mname, iid) in &interface_def(self.db, i).methods {
                 if let Some((_, m)) = d.methods.iter().find(|(n, _)| n == mname) {
                     out = out.union(fn_sig(self.db, *m).sig.effects);
@@ -1141,10 +1168,11 @@ impl Infer<'_> {
             }
             if Some(i) == self.b.iterable {
                 if let (Some(it), Some(itr)) = (self.env().assoc(&r, i, "Iter"), self.b.iterator) {
-                    out = out.union(self.instance_effects(&it, itr, depth + 1));
+                    out = out.union(self.instance_effects_at(&it, itr, path));
                 }
             }
         }
+        path.pop();
         out
     }
 
@@ -1165,7 +1193,7 @@ impl Infer<'_> {
                     if subject.has_unknowns() {
                         self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the index implementation's effects before leaving this body"));
                     } else {
-                        let need = self.instance_effects(&subject, iface, 0);
+                        let need = self.instance_effects(&subject, iface);
                         let saved = std::mem::replace(&mut self.contract, contract);
                         self.perform(need, span, "index");
                         self.contract = saved;
@@ -1503,7 +1531,7 @@ impl Infer<'_> {
                     .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
                 self.err(d);
             } else {
-                let need = self.instance_effects(&st, owner, 0);
+                let need = self.instance_effects(&st, owner);
                 self.perform(need, span, &format!("{iname}.{name}"));
             }
         }
@@ -2596,7 +2624,7 @@ impl Infer<'_> {
                                             ));
                                         } else {
                                             effects = effects
-                                                .union(self.instance_effects(&subject, *iface, 0));
+                                                .union(self.instance_effects(&subject, *iface));
                                         }
                                         if !args.is_empty() {
                                             let args: Vec<_> = args
