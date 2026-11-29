@@ -34,6 +34,12 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 | Zero-cost iterators and adapters | `Iterator` | `iter.Seq` | 7.9, 7.11 | |
 | Generic collections without boxing in release builds | yes | yes | 7.11 | |
 
+Chapter 7 runtime fixtures currently run on Cranelift and the interpreter. LLVM still marks this chapter as expected failures. The rows above remain open.
+
+[Generic instantiation](conformance/run/generics.vow) covers functions, structs and methods. [Container and shape clients](conformance/run/default_methods_and_associated_types.vow) exercise a where-constrained associated type, an inherited method and an override. An [unsatisfied bound](conformance/errors/generics/where_bound_unsatisfied.vow) must produce E0307.
+
+[Money addition](conformance/run/builtin_interfaces.vow) and [by-value interface dispatch](conformance/run/any_types.vow) cover narrower cases. Generic indexing, mutable interface receivers and formatting interface values still need runtime coverage.
+
 ## Language core
 
 | Capability | Rust | Go | Spec | Evidence |
