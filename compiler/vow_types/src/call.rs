@@ -1596,16 +1596,28 @@ impl Infer<'_> {
         let st = self.resolve(&self_ty);
         if !st.has_unknowns() && !st.has_error() {
             let owner_args: Vec<_> = m.owner_args.iter().map(|ty| self.resolve(ty)).collect();
-            let owner_known = !owner_args.is_empty()
+            let missing = if self.env().missing(&st, iface, 0).is_some() {
+                Some(iname.clone())
+            } else if !owner_args.is_empty()
                 && owner_args
                     .iter()
-                    .all(|ty| !ty.has_unknowns() && !ty.has_error());
-            if self.env().missing(&st, iface, 0).is_some()
-                || (owner_known && !self.env().implements_with_args(&st, owner, &owner_args))
+                    .all(|ty| !ty.has_unknowns() && !ty.has_error())
+                && !self.env().implements_with_args(&st, owner, &owner_args)
             {
+                let owner_name = self.b.display_name(self.db, owner);
+                let args = owner_args
+                    .iter()
+                    .map(|ty| self.show(ty))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Some(format!("{owner_name}[{args}]"))
+            } else {
+                None
+            };
+            if let Some(required) = missing {
                 let ts = self.show(&st);
-                let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{iname}`"))
-                    .label(format!("`{iname}.{name}` needs a `{iname}`"))
+                let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{required}`"))
+                    .label(format!("`{iname}.{name}` requires `{required}`"))
                     .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
                 self.err(d);
             } else {
