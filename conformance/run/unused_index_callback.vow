@@ -22,5 +22,11 @@ fn ignore[F: fn(Int) -> Int](key: F) -> Int {
     let boxed = Box { key }
     boxed.key
 }
+fn destructure[F: fn(Int) -> Int](key: F) -> Int {
+    let Box { key } = Box { key: 8 }
+    let boxed = Box { key }
+    boxed.key
+}
+fn pure_pattern() -> Int { destructure(noisy) }
 fn pure_shadow() -> Int { ignore(noisy) }
-fn main() uses io { print(pure_read()); print(pure_shadow()) }
+fn main() uses io { print(pure_read()); print(pure_shadow()); print(pure_pattern()) }

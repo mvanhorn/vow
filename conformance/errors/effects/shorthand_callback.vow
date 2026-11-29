@@ -19,7 +19,12 @@ fn after_block[F: fn(Int) -> Int](key: F) -> Int {
     if true { let key = 7; let _ = Box { key } }
     key(1)
 }
+fn renamed_field[F: fn(Int) -> Int](key: F) -> Int {
+    let Box { key: other } = Box { key: 1 }
+    key(other)
+}
 fn main() {
+    let _ = renamed_field(noisy) // error: E0404 @13-33
     let _ = before_shadow(noisy) // error: E0404 @13-33
     let _ = after_block(noisy) // error: E0404 @13-31
     let _ = through(Runner { stored: noisy }, noisy) // error: E0404 @13-53

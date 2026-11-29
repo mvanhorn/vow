@@ -1292,10 +1292,11 @@ fn collect_parameter_uses(
         collect_parameter_uses(&child, locals, used);
         if node.kind() == BLOCK && child.kind() == LET_STMT {
             if let Some(pattern) = child.children().find(|c| crate::pats::is_pattern(c.kind())) {
-                for binding in pattern
-                    .descendants()
-                    .filter(|p| matches!(p.kind(), BIND_PAT | AT_PAT | REST_PAT))
-                {
+                for binding in pattern.descendants().filter(|p| {
+                    matches!(p.kind(), BIND_PAT | AT_PAT | REST_PAT)
+                        || (p.kind() == STRUCT_PAT_FIELD
+                            && !p.children().any(|c| crate::pats::is_pattern(c.kind())))
+                }) {
                     if let Some(name) = crate::infer::ident(&binding) {
                         locals.push(name.text().to_string());
                     }
