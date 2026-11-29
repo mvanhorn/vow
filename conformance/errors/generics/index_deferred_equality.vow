@@ -1,0 +1,21 @@
+// spec: 7.6, 7.7
+interface Source { type Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int }
+impl Source for Row[Str] { type Item = Str }
+struct WhereReader {}
+impl[K: Source] Index[K] for WhereReader where K.Item == Int {
+    type Output = Int
+    fn index(self, key: K) -> Int { 11 }
+}
+struct BoundReader {}
+impl[K: Source[Item = Int]] Index[K] for BoundReader {
+    type Output = Int
+    fn index(self, key: K) -> Int { 12 }
+}
+fn main() uses io {
+    let row = Row { values: [] }
+    print(WhereReader {}[row]) // error: E0301 @11-30
+    print(BoundReader {}[row]) // error: E0301 @11-30
+    let _: Row[Str] = row
+}

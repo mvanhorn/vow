@@ -1112,6 +1112,21 @@ impl Infer<'_> {
         result
     }
 
+    fn check_index_equality(&mut self, lhs: Ty, rhs: Ty, span: Span, unique: bool) {
+        // An unresolved equality cannot choose between competing impls.
+        let (lhs, rhs) = if unique {
+            (
+                self.defer_result_projections(lhs, span),
+                self.defer_result_projections(rhs, span),
+            )
+        } else {
+            (lhs, rhs)
+        };
+        if !self.unify_index_types(&lhs, &rhs) {
+            self.mismatch(&lhs, &rhs, span);
+        }
+    }
+
     /// The effects of the operations a generic function may perform through
     /// a bound `t: iface`, once `t` is known (8.5): the implementation's
     /// declared effects for each method of the interface, or the interface
@@ -2663,15 +2678,14 @@ impl Infer<'_> {
                         if self.unify_index_types(widened.as_ref().unwrap_or(&actual_key), &key) {
                             let diag_start = self.diags.len();
                             let bounds_start = self.pending_bounds.len();
+                            let projections_start = self.pending_projections.len();
                             let args_start = self.pending_index_args.len();
                             let index_effects_start = self.pending_index_effects.len();
                             let span = n.trimmed_span();
                             for (lhs, rhs) in &generics.eqs {
                                 let lhs = self.normalize(&self.resolve(&subst(lhs)));
                                 let rhs = self.normalize(&self.resolve(&subst(rhs)));
-                                if !self.unify_index_types(&lhs, &rhs) {
-                                    self.mismatch(&lhs, &rhs, span);
-                                }
+                                self.check_index_equality(lhs, rhs, span, candidates.len() == 1);
                             }
                             let mut effects = fn_sig(self.db, method.item).sig.effects;
                             for (subject, bound) in generics
@@ -2742,9 +2756,12 @@ impl Infer<'_> {
                                                 name.clone(),
                                             ));
                                             let want = self.normalize(&self.resolve(&subst(ty)));
-                                            if !self.unify_index_types(&projection, &want) {
-                                                self.mismatch(&projection, &want, span);
-                                            }
+                                            self.check_index_equality(
+                                                projection,
+                                                want,
+                                                span,
+                                                candidates.len() == 1,
+                                            );
                                         }
                                     }
                                     Bound::Fn(f) => {
@@ -2778,6 +2795,7 @@ impl Infer<'_> {
                             if self.diags.len() > diag_start {
                                 rejected = self.diags.split_off(diag_start);
                                 self.pending_bounds.truncate(bounds_start);
+                                self.pending_projections.truncate(projections_start);
                                 self.pending_index_args.truncate(args_start);
                                 self.pending_index_effects.truncate(index_effects_start);
                                 (self.vars, self.kinds) = saved;
