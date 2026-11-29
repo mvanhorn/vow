@@ -35,6 +35,7 @@ fn projected[S: Source](source: S) -> Int {
     Table { source: source }[Wrap { value: source }]
 }
 fn main() uses io {
+    print(BoundLookup {}[Wrap { value: IntSource {} }])
     print(projected(IntSource {}))
     print(Lookup {}[Witness {}])
     print(declared(Witness {}))

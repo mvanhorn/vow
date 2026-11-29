@@ -390,14 +390,20 @@ impl Env<'_> {
                 return false;
             }
             iargs.len() == args.len()
-                && iargs
-                    .iter()
-                    .zip(args)
-                    .all(|(p, t)| match_ty(p, t, imp, &mut subst))
-                && iargs
-                    .iter()
-                    .zip(args)
-                    .all(|(p, t)| inst(p, imp, &subst).same_argument(t))
+                && iargs.iter().zip(args).all(|(p, t)| {
+                    let partially_bound = p.subst(&|owner, i| {
+                        (owner == imp)
+                            .then(|| subst.get(i as usize).cloned().flatten())
+                            .flatten()
+                    });
+                    let pattern = self.resolve_projections(&partially_bound, depth);
+                    let actual = self.resolve_projections(t, depth);
+                    match_ty(&pattern, &actual, imp, &mut subst)
+                })
+                && iargs.iter().zip(args).all(|(p, t)| {
+                    self.resolve_projections(&inst(p, imp, &subst), depth)
+                        .same_argument(&self.resolve_projections(t, depth))
+                })
                 && self.bounds_hold(imp, d, &subst, depth)
         })
     }
