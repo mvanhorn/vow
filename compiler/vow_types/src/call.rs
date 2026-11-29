@@ -1148,6 +1148,26 @@ impl Infer<'_> {
         out
     }
 
+    /// Charge inferred callback effects while the owning closure is still active.
+    pub fn finish_index_callbacks(&mut self, start: usize) {
+        for (span, subject, want, contract) in self.pending_index_callbacks.split_off(start) {
+            let subject = self.normalize(&self.resolve(&subject));
+            let found = self.fn_bound(&subject).map(Ty::Fn).unwrap_or(subject);
+            let want = self.normalize(&self.resolve(&want));
+            let Ty::Fn(callback) = &found else {
+                self.mismatch(&found, &want, span);
+                continue;
+            };
+            let saved = std::mem::replace(&mut self.contract, contract);
+            self.perform(callback.effects, span, "index");
+            self.contract = saved;
+            let actual = Self::widened_fn(&found, &want).unwrap_or(found);
+            if !self.unify_index_types(&actual, &want) {
+                self.mismatch(&actual, &want, span);
+            }
+        }
+    }
+
     pub fn is_std_item(&self, id: ItemId) -> bool {
         vow_hir::items::is_std_path(id.file(self.db).path(self.db))
     }
@@ -2526,6 +2546,7 @@ impl Infer<'_> {
                             let diag_start = self.diags.len();
                             let bounds_start = self.pending_bounds.len();
                             let args_start = self.pending_index_args.len();
+                            let callbacks_start = self.pending_index_callbacks.len();
                             let span = n.trimmed_span();
                             for (lhs, rhs) in &generics.eqs {
                                 let lhs = self.normalize(&self.resolve(&subst(lhs)));
@@ -2601,6 +2622,15 @@ impl Infer<'_> {
                                         }
                                         let want = self
                                             .normalize(&self.resolve(&subst(&Ty::Fn(f.clone()))));
+                                        if matches!(callable, Ty::Var(_)) {
+                                            self.pending_index_callbacks.push((
+                                                span,
+                                                callable,
+                                                want,
+                                                self.contract,
+                                            ));
+                                            continue;
+                                        }
                                         let actual =
                                             Self::widened_fn(&callable, &want).unwrap_or(callable);
                                         if !self.unify_index_types(&actual, &want) {
@@ -2618,6 +2648,7 @@ impl Infer<'_> {
                                 rejected = self.diags.split_off(diag_start);
                                 self.pending_bounds.truncate(bounds_start);
                                 self.pending_index_args.truncate(args_start);
+                                self.pending_index_callbacks.truncate(callbacks_start);
                                 (self.vars, self.kinds) = saved;
                                 continue;
                             }
@@ -3235,6 +3266,7 @@ impl Infer<'_> {
                 self.err(d);
             }
         }
+        let callbacks_start = self.pending_index_callbacks.len();
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_div = self.diverged;
         let body = n
@@ -3253,6 +3285,7 @@ impl Infer<'_> {
         self.diverged = saved_div;
         self.loops = saved_loops;
         self.pop_scope();
+        self.finish_index_callbacks(callbacks_start);
         let cx = self.closures.pop().unwrap();
         // `?` returns from the closure, so the closure must return a
         // `Result` or an option (10.3).

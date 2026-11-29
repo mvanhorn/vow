@@ -429,6 +429,7 @@ fn finish(mut cx: Infer) -> Checked {
             cx.mismatch(&actual, &inferred, span);
         }
     }
+    cx.finish_index_callbacks(0);
     for (span, ty, op, text) in std::mem::take(&mut cx.pending_operators) {
         let ty = cx.resolve(&ty);
         if !matches!(ty, Ty::Var(_)) && !cx.is_never(&ty) {
