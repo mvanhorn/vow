@@ -2432,6 +2432,11 @@ impl Infer<'_> {
         Ty::Error
     }
 
+    fn index_operand_diverges(&self, operand: &SyntaxNode, ty: &Ty) -> bool {
+        let span = operand.span();
+        self.diverging_values.contains(&(span.start, span.end)) || self.is_never(ty)
+    }
+
     pub fn index_expr(&mut self, n: &SyntaxNode) -> Ty {
         let es: Vec<SyntaxNode> = exprs(n).collect();
         if n.child(TYPE_ARGS).is_some() {
@@ -2452,11 +2457,7 @@ impl Infer<'_> {
         } else {
             r
         };
-        if self
-            .diverging_values
-            .contains(&(base.trimmed_span().start, base.trimmed_span().end))
-            || self.is_never(&r)
-        {
+        if self.index_operand_diverges(base, &r) {
             self.expr(idx, None);
             return self.never_ty();
         }
@@ -2464,6 +2465,9 @@ impl Infer<'_> {
             Ty::Named(h, a) if Some(*h) == self.b.list => {
                 let it = self.int_ty();
                 let xt = self.expr(idx, Some(&it));
+                if self.index_operand_diverges(idx, &xt) {
+                    return self.never_ty();
+                }
                 if let Ty::Named(rh, _) = self.resolve(&xt) {
                     if Some(rh) == self.b.range {
                         self.check(idx, &Ty::Named(rh, vec![it].into()));
@@ -2474,7 +2478,11 @@ impl Infer<'_> {
                 a[0].clone()
             }
             Ty::Named(h, a) if Some(*h) == self.b.map => {
-                self.check(idx, &a[0]);
+                let key = self.expr(idx, Some(&a[0]));
+                if self.index_operand_diverges(idx, &key) {
+                    return self.never_ty();
+                }
+                self.coerce(&key, &a[0], idx.trimmed_span());
                 a[1].clone()
             }
             Ty::Error | Ty::Var(_) => {
@@ -2496,11 +2504,7 @@ impl Infer<'_> {
                     .clone()
                     .unwrap_or_else(|| self.expr(idx, None));
                 let actual_key = self.normalize(&self.resolve(&t));
-                if self
-                    .diverging_values
-                    .contains(&(idx.trimmed_span().start, idx.trimmed_span().end))
-                    || self.is_never(&actual_key)
-                {
+                if self.index_operand_diverges(idx, &actual_key) {
                     return self.never_ty();
                 }
                 let candidates = self.env().index_methods(&r);

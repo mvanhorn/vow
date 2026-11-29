@@ -1,0 +1,25 @@
+// spec: 4.7, 7.7
+struct Echo {}
+struct Key { value: Int }
+
+impl Index[Int] for Echo {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+
+fn identity(x: Int) -> Int { x }
+fn list_literal(p: Echo) -> Int { p[[return 41]] }
+fn struct_literal(p: Echo) -> Int { p[Key { value: return 42 }] }
+fn call_argument(p: Echo) -> Int { p[identity(return 43)] }
+fn binary_operand(p: Echo) -> Int { p[1 + (return 44)] }
+fn list_key(xs: [Str]) -> Int { xs[(0, return 45)] }
+fn map_key(xs: Map[Str, Str]) -> Int { xs[(0, return 46)] }
+
+fn main() uses io {
+    print(list_literal(Echo {}))
+    print(struct_literal(Echo {}))
+    print(call_argument(Echo {}))
+    print(binary_operand(Echo {}))
+    print(list_key(["x"]))
+    print(map_key({"x": "y"}))
+}

@@ -777,8 +777,11 @@ impl Infer<'_> {
             Some(Ty::Named(h, a)) if Some(h) == self.b.list && a.len() == 1 => a[0].clone(),
             _ => self.fresh(),
         };
-        for e in exprs(n).collect::<Vec<_>>() {
+        let elements = exprs(n).collect::<Vec<_>>();
+        let mut only_never = !elements.is_empty();
+        for e in elements {
             let t = self.expr(&e, Some(&elem));
+            only_never &= self.is_never(&t);
             let w = self.shallow(&elem);
             if let Ty::Any(..) = w {
                 self.coerce(&t, &w, e.trimmed_span());
@@ -793,6 +796,9 @@ impl Infer<'_> {
                 .label(format!("this is `{ts}`"));
                 self.err(d);
             }
+        }
+        if only_never && matches!(self.resolve(&elem), Ty::Var(_)) {
+            return self.list_of(self.never_ty());
         }
         self.list_of(elem)
     }
