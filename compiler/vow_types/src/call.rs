@@ -2762,13 +2762,13 @@ impl Infer<'_> {
                         }
                         let key = self.normalize(&self.resolve(&subst(key)));
                         let projections_start = self.pending_projections.len();
-                        let key = if candidates.len() == 1 {
-                            self.defer_result_projections(key, n.trimmed_span())
-                        } else {
-                            key
-                        };
                         let widened = Self::widened_fn(&actual_key, &key);
-                        if self.unify_index_types(widened.as_ref().unwrap_or(&actual_key), &key) {
+                        let unique = (candidates.len() == 1).then(|| n.trimmed_span());
+                        if self.match_index_key(
+                            widened.as_ref().unwrap_or(&actual_key),
+                            &key,
+                            unique,
+                        ) {
                             let diag_start = self.diags.len();
                             let bounds_start = self.pending_bounds.len();
                             let args_start = self.pending_index_args.len();
