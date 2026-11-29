@@ -149,6 +149,7 @@ pub struct Env<'a> {
     pub b: &'a Builtins,
     pub params: &'a [GenericParam],
     pub preds: &'a [(Ty, Bound)],
+    pub eqs: &'a [(Ty, Ty)],
 }
 
 thread_local! {
@@ -501,7 +502,12 @@ impl Env<'_> {
         }
         let ty = ty.map_children(&|child| self.resolve_projections(child, depth + 1));
         if let Ty::Assoc(base, iface, name) = &ty {
-            if let Some(resolved) = self.assoc_at(base, *iface, name, depth + 1) {
+            if let Some(resolved) = self.assoc_at(base, *iface, name, depth + 1).or_else(|| {
+                self.eqs
+                    .iter()
+                    .find(|(lhs, _)| lhs == &ty)
+                    .map(|(_, rhs)| rhs.clone())
+            }) {
                 if resolved != ty {
                     return self.resolve_projections(&resolved, depth + 1);
                 }

@@ -333,6 +333,7 @@ impl<'a> Infer<'a> {
             b: &self.b,
             params: &self.generics,
             preds: &self.preds,
+            eqs: &self.assoc_eqs,
         }
     }
 

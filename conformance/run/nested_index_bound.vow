@@ -22,7 +22,11 @@ impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
     fn index(self, key: K) -> Int { 7 }
 }
+fn read[T: Iterable](items: T) -> Int where T.Item == Int {
+    Reader {}[IntItems { items: items }]
+}
 fn main() uses io {
+    print(read([1]))
     print(Reader {}[Boxed { value: Number {} }])
     print(Reader {}[Callable { value: twice }])
     print(Reader {}[Producer { items: [1], next: one }])

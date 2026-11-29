@@ -195,6 +195,7 @@ impl<'a> Lowerer<'a> {
             b: &self.b,
             params: &[],
             preds: &[],
+            eqs: &[],
         }
     }
 

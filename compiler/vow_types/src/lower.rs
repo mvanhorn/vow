@@ -705,6 +705,7 @@ impl<'a> Lower<'a> {
                         b: &self.b,
                         params: &self.params,
                         preds: &[],
+                        eqs: &[],
                     };
                     let idx =
                         crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
