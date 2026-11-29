@@ -139,6 +139,7 @@ pub struct Infer<'a> {
     pub pending_index_results: Vec<(Span, Ty, Ty)>,
     pub pending_bounds: Vec<(Span, Ty, ItemId, Option<String>)>,
     /// Comparisons whose operand types were not yet known.
+    pub pending_negation: Vec<(SyntaxNode, Ty)>,
     pub pending_compare: Vec<(Span, Ty, ItemId, bool)>,
     pub pending_operators: Vec<(Span, Ty, SyntaxKind, String)>,
     /// Integer literals, checked against their type at the end (E0102).
@@ -238,6 +239,7 @@ impl<'a> Infer<'a> {
             pending_index_args: Vec::new(),
             pending_index_results: Vec::new(),
             pending_bounds: Vec::new(),
+            pending_negation: Vec::new(),
             pending_compare: Vec::new(),
             pending_operators: Vec::new(),
             int_literals: Vec::new(),

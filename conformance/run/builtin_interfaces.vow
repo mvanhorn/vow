@@ -9,6 +9,12 @@ impl Add for Money {
     }
 }
 
+impl Neg for Money {
+    fn neg(self) -> Money { Money { cents: -self.cents } }
+}
+
+fn negate[T: Neg](x: T) -> T { -x }
+
 impl Show for Money {
     fn show(self) -> Str {
         "${self.cents / 100}.{(self.cents % 100).to_str().pad_left(2, "0")}"
@@ -34,6 +40,8 @@ enum Level {
 
 fn main() uses io {
     let total = Money { cents: 150 } + Money { cents: 275 }
+    print(negate(total).cents)
+    print(negate(7))
     print(total)
     print("{total}")
     print([total])

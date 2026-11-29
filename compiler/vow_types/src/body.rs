@@ -459,6 +459,12 @@ fn finish(mut cx: Infer) -> Checked {
         }
         cx.require_now(&r, iface, span, why);
     }
+    for (expr, t) in std::mem::take(&mut cx.pending_negation) {
+        let r = cx.normalize(&cx.resolve(&t));
+        if !r.has_unknowns() {
+            cx.check_negation(&expr, &r);
+        }
+    }
     for (span, t, iface, ordering) in std::mem::take(&mut cx.pending_compare) {
         let r = cx.resolve(&t);
         if r.has_unknowns() {

@@ -278,14 +278,6 @@ impl Env<'_> {
                 if self.explicit_impl(*head, args, iface, depth).is_some() {
                     return None;
                 }
-                // `impl Int` stands for every integer type.
-                if b.int_kind(*head).is_some() && Some(*head) != b.int {
-                    if let Some(int) = b.int {
-                        if self.explicit_impl(int, &[], iface, depth).is_some() {
-                            return None;
-                        }
-                    }
-                }
                 if !derivable(b, iface) {
                     return Some(String::new());
                 }
@@ -725,39 +717,36 @@ impl Env<'_> {
                     }
                 }
                 // Interface impls, with the interface's default methods.
-                for h in &heads {
-                    for imp in idx.with_blanket(*h) {
-                        let d = impl_def(self.db, imp);
-                        let Some((iface, iargs)) = &d.iface else {
-                            continue;
-                        };
-                        let mut subst = Vec::new();
-                        let generic_head = *h != *head;
-                        if !generic_head && !match_ty(&d.self_ty, ty, imp, &mut subst) {
-                            continue;
-                        }
-                        // An impl whose bounds `ty` does not meet provides
-                        // nothing, as in `method_ifaces`.
-                        if !generic_head && !self.bounds_hold(imp, d, &subst, 0) {
-                            continue;
-                        }
-                        if let Some(m) = self.in_impl(imp, d, ty, generic_head, name) {
-                            return Some(m);
-                        }
-                        for i in with_supers(self.db, *iface) {
-                            if let Some(m) = iface_method(self.db, i, name) {
-                                let owner_args = if i == *iface {
-                                    iargs.iter().map(|t| inst(t, imp, &subst)).collect()
-                                } else {
-                                    Vec::new()
-                                };
-                                return Some(MethodRef {
-                                    item: m,
-                                    owner: i,
-                                    owner_args,
-                                    self_ty: ty.clone(),
-                                });
-                            }
+                for imp in idx.with_blanket(*head) {
+                    let d = impl_def(self.db, imp);
+                    let Some((iface, iargs)) = &d.iface else {
+                        continue;
+                    };
+                    let mut subst = Vec::new();
+                    if !match_ty(&d.self_ty, ty, imp, &mut subst) {
+                        continue;
+                    }
+                    // An impl whose bounds `ty` does not meet provides
+                    // nothing, as in `method_ifaces`.
+                    if !self.bounds_hold(imp, d, &subst, 0) {
+                        continue;
+                    }
+                    if let Some(m) = self.in_impl(imp, d, ty, false, name) {
+                        return Some(m);
+                    }
+                    for i in with_supers(self.db, *iface) {
+                        if let Some(m) = iface_method(self.db, i, name) {
+                            let owner_args = if i == *iface {
+                                iargs.iter().map(|t| inst(t, imp, &subst)).collect()
+                            } else {
+                                Vec::new()
+                            };
+                            return Some(MethodRef {
+                                item: m,
+                                owner: i,
+                                owner_args,
+                                self_ty: ty.clone(),
+                            });
                         }
                     }
                 }
