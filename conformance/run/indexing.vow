@@ -46,6 +46,7 @@ fn mixed_labels(a: fn(a: Int) -> Int, b: fn(b: Int) -> Int) -> Int {
 }
 
 fn stopped_pair(p: Same) -> Int { p[return 42] }
+fn stopped_tuple(p: Same) -> Int { p[(1, return 43)] }
 fn stopped_base() -> Int { (return 42)[0] }
 
 struct Call {}
@@ -75,6 +76,7 @@ fn main() uses io {
     print(apply[twice])
     print(mixed_labels(twice, twice))
     print(stopped_pair(Same {}))
+    print(stopped_tuple(Same {}))
     print(stopped_base())
     print(use_it(twice))
     let echo = Echo {}

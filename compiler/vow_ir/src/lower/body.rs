@@ -508,8 +508,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
         self.cur = nb;
     }
 
-    /// Whether the current block can be reached: a block nothing jumps to
-    /// after a terminator.
+    /// A non-entry block without an incoming edge is dead. Lowering the
+    /// rest of a compound expression can already have emitted statements
+    /// there after a nested return.
     pub fn dead(&self) -> bool {
         let cur = self.cur;
         if cur.0 == 0 {
@@ -520,7 +521,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
             Terminator::If(_, a, b) => *a == cur || *b == cur,
             Terminator::Switch(_, cs, d) => *d == cur || cs.iter().any(|c| c.1 == cur),
             _ => false,
-        }) && self.f.blocks[cur.0 as usize].stmts.is_empty()
+        })
     }
 
     pub fn goto(&mut self, b: BlockId) {
