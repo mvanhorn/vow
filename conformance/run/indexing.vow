@@ -1,5 +1,18 @@
-// spec: 4.7
+// spec: 4.7, 7.7
+struct Scale { factor: Int }
+
+impl Index[Range[Int]] for Scale {
+    type Output = Int
+    fn index(self, key: Range[Int]) -> Int {
+        var total = 0
+        for i in key { total += i * self.factor }
+        total
+    }
+}
+
 fn main() uses io {
+    let scale = Scale { factor: 3 }
+    print(scale[2..=4])
     let xs = [5, 3, 8, 1]
     print(xs[0])
     print(xs.get(10))

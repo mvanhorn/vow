@@ -2170,7 +2170,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             );
         }
         // Slicing by a range: a prelude helper, since a list has two `index`es.
-        if self.l.is_head(&kt, b.range) {
+        if self.l.is_head(&kt, b.range)
+            && (self.l.is_head(&bt, b.list) || self.l.is_head(&bt, b.str_))
+        {
             let (helper, sub) = if self.l.is_head(&bt, b.list) {
                 (
                     "__list_index_range",
