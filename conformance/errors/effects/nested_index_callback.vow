@@ -18,3 +18,14 @@ fn noisy(x: Int) -> Int uses io {
 }
 fn pure_leak() -> Int { Reader {}[Callable { value: noisy }] } // error: E0404 @25-61
 fn main() { let _ = pure_leak() }
+
+struct Multi { n: Int }
+impl Outer[Str] for Multi {
+    fn run(self) -> Int { self.n }
+}
+impl Outer[Int] for Multi {
+    fn run(self) -> Int uses io { noisy(self.n) }
+}
+fn pure_multi() -> Int {
+    Reader {}[Multi { n: 3 }] // error: E0404 @5-30
+}

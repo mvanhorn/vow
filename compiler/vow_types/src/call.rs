@@ -1104,12 +1104,21 @@ impl Infer<'_> {
     /// forwards them on to its own instantiation. For `Iterable`, the effects
     /// of the iterator it returns are included.
     pub fn instance_effects(&self, t: &Ty, iface: ItemId) -> Effects {
-        self.instance_effects_at(t, iface, &mut Vec::new())
+        self.instance_effects_at(t, iface, &[], &mut Vec::new())
     }
 
-    fn instance_effects_at(&self, t: &Ty, iface: ItemId, path: &mut Vec<(Ty, ItemId)>) -> Effects {
+    fn instance_effects_at(
+        &self,
+        t: &Ty,
+        iface: ItemId,
+        required: &[Ty],
+        path: &mut Vec<(Ty, ItemId, Vec<Ty>)>,
+    ) -> Effects {
         let r = self.normalize(&self.resolve(t));
-        if path.iter().any(|(ty, i)| ty == &r && *i == iface) {
+        if path
+            .iter()
+            .any(|(ty, i, args)| ty == &r && *i == iface && args == required)
+        {
             return Effects::NONE;
         }
         if path.len() >= 64 {
@@ -1130,10 +1139,15 @@ impl Infer<'_> {
         let Ty::Named(h, args) = &r else {
             return Effects::NONE;
         };
-        path.push((r.clone(), iface));
+        path.push((r.clone(), iface, required.to_vec()));
         let mut out = Effects::NONE;
         for i in with_supers(self.db, iface) {
-            let Some((imp, subst)) = self.env().explicit_impl(*h, args, i, 0) else {
+            let selected = if i == iface && !required.is_empty() {
+                self.env().impl_with_args(*h, &r, i, required, 0)
+            } else {
+                self.env().explicit_impl(*h, args, i, 0)
+            };
+            let Some((imp, subst)) = selected else {
                 continue;
             };
             let d = impl_def(self.db, imp);
@@ -1146,8 +1160,12 @@ impl Infer<'_> {
             {
                 let actual = self.normalize(&inst(subject, imp, &subst));
                 match bound {
-                    Bound::Iface { iface, .. } => {
-                        out = out.union(self.instance_effects_at(&actual, *iface, path));
+                    Bound::Iface { iface, args, .. } => {
+                        let args: Vec<_> = args
+                            .iter()
+                            .map(|a| self.normalize(&inst(a, imp, &subst)))
+                            .collect();
+                        out = out.union(self.instance_effects_at(&actual, *iface, &args, path));
                     }
                     Bound::Fn(_) => {
                         if let Ty::Param(owner, k, _) = subject {
@@ -1183,7 +1201,7 @@ impl Infer<'_> {
             }
             if Some(i) == self.b.iterable {
                 if let (Some(it), Some(itr)) = (self.env().assoc(&r, i, "Iter"), self.b.iterator) {
-                    out = out.union(self.instance_effects_at(&it, itr, path));
+                    out = out.union(self.instance_effects_at(&it, itr, &[], path));
                 }
             }
         }
@@ -1197,7 +1215,7 @@ impl Infer<'_> {
             let subject = self.normalize(&self.resolve(&subject));
             let want = match source {
                 IndexEffectSource::Callback(want) => want,
-                IndexEffectSource::Interface(iface) => {
+                IndexEffectSource::Interface(iface, args) => {
                     let defaulted = self.literal_defaults(&subject);
                     // Fix the same literal types that select the implementation's effects.
                     // Later inference must not silently dispatch to a different implementation.
@@ -1205,10 +1223,15 @@ impl Infer<'_> {
                         self.unify_index_types(&subject, &defaulted);
                     }
                     let subject = self.normalize(&self.resolve(&subject));
-                    if subject.has_unknowns() {
+                    let args: Vec<_> = args
+                        .iter()
+                        .map(|a| self.normalize(&self.resolve(a)))
+                        .collect();
+                    if subject.has_unknowns() || args.iter().any(Ty::has_unknowns) {
                         self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the index implementation's effects before leaving this body"));
                     } else {
-                        let need = self.instance_effects(&subject, iface);
+                        let need =
+                            self.instance_effects_at(&subject, iface, &args, &mut Vec::new());
                         let saved = std::mem::replace(&mut self.contract, contract);
                         self.perform(need, span, "index");
                         self.contract = saved;
@@ -2634,23 +2657,31 @@ impl Infer<'_> {
                                 let subject = self.normalize(&self.resolve(&subst(subject)));
                                 match bound {
                                     Bound::Iface { iface, args, assoc } => {
-                                        self.require(&subject, *iface, span, None);
-                                        if subject.has_unknowns() {
+                                        let args: Vec<_> = args
+                                            .iter()
+                                            .map(|a| self.normalize(&self.resolve(&subst(a))))
+                                            .collect();
+                                        if args.is_empty() {
+                                            self.require(&subject, *iface, span, None);
+                                        }
+                                        if subject.has_unknowns()
+                                            || args.iter().any(Ty::has_unknowns)
+                                        {
                                             self.pending_index_effects.push((
                                                 span,
                                                 subject.clone(),
-                                                IndexEffectSource::Interface(*iface),
+                                                IndexEffectSource::Interface(*iface, args.clone()),
                                                 self.contract,
                                             ));
                                         } else {
-                                            effects = effects
-                                                .union(self.instance_effects(&subject, *iface));
+                                            effects = effects.union(self.instance_effects_at(
+                                                &subject,
+                                                *iface,
+                                                &args,
+                                                &mut Vec::new(),
+                                            ));
                                         }
                                         if !args.is_empty() {
-                                            let args: Vec<_> = args
-                                                .iter()
-                                                .map(|a| self.normalize(&self.resolve(&subst(a))))
-                                                .collect();
                                             if !subject.has_unknowns()
                                                 && !args.iter().any(Ty::has_unknowns)
                                             {

@@ -29,7 +29,7 @@ pub enum VarKind {
 
 pub enum IndexEffectSource {
     Callback(Ty),
-    Interface(ItemId),
+    Interface(ItemId, Vec<Ty>),
 }
 
 #[derive(Clone, Debug)]

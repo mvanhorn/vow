@@ -390,17 +390,26 @@ impl Env<'_> {
                     Bound::Fn(_) => false,
                 });
         };
+        self.impl_with_args(*head, ty, iface, args, depth).is_some()
+    }
+
+    pub fn impl_with_args(
+        &self,
+        head: ItemId,
+        ty: &Ty,
+        iface: ItemId,
+        args: &[Ty],
+        depth: u32,
+    ) -> Option<(ItemId, Vec<Option<Ty>>)> {
         let idx = impl_index(self.db, Workspace::get(self.db));
-        idx.with_blanket(*head).into_iter().any(|imp| {
+        idx.with_blanket(head).into_iter().find_map(|imp| {
             let d = impl_def(self.db, imp);
-            let Some((i, iargs)) = &d.iface else {
-                return false;
-            };
+            let (i, iargs) = d.iface.as_ref()?;
             let mut subst = Vec::new();
             if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
-                return false;
+                return None;
             }
-            iargs.len() == args.len()
+            (iargs.len() == args.len()
                 && iargs.iter().zip(args).all(|(p, t)| {
                     let partially_bound = p.subst(&|owner, i| {
                         (owner == imp)
@@ -415,7 +424,8 @@ impl Env<'_> {
                     self.resolve_projections(&inst(p, imp, &subst), depth)
                         .same_argument(&self.resolve_projections(t, depth))
                 })
-                && self.bounds_hold(imp, d, &subst, depth)
+                && self.bounds_hold(imp, d, &subst, depth))
+            .then_some((imp, subst))
         })
     }
 
