@@ -1881,7 +1881,7 @@ impl Infer<'_> {
                 | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
                     .children()
                     .find_map(|c| self.escaping_capture(&c, reason)),
-                METHOD_CALL_EXPR => leaf
+                METHOD_CALL_EXPR | INDEX_EXPR => leaf
                     .children()
                     .find_map(|c| self.escaping_capture(&c, reason)),
                 CALL_EXPR => leaf

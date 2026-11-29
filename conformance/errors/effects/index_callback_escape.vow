@@ -1,0 +1,10 @@
+// spec: 7.7, 8.4
+struct Lookup {}
+impl Index[fn()] for Lookup {
+    type Output = fn()
+    fn index(self, key: fn()) -> fn() { key }
+}
+fn later(f: fn() uses *) -> fn() {
+    Lookup {}[fn() => f()] // error: E0407 @5-27
+}
+fn main() {}
