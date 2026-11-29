@@ -2,7 +2,7 @@
 //! modeled explicitly so that the leak checker and copy counter work the same
 //! way as in compiled code. It is the oracle the backends are tested against.
 
-use std::io::{Read as _, Write as _};
+use std::io::{Cursor, Write as _};
 
 use crate::ir::*;
 
@@ -93,7 +93,7 @@ pub struct Interp<'p> {
     statics: Vec<Option<usize>>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    stdin: Option<Vec<u8>>,
+    stdin: Option<Cursor<Vec<u8>>>,
     /// Location of the current statement in each active frame.
     stack: Vec<u32>,
     pub copies: usize,
@@ -138,7 +138,7 @@ impl<'p> Interp<'p> {
     }
 
     pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
-        self.stdin = Some(input);
+        self.stdin = Some(Cursor::new(input));
         self
     }
 
@@ -1264,16 +1264,23 @@ impl<'p> Interp<'p> {
                 }
                 Ok(V::Unit)
             }
-            ReadStdin => {
-                let input = match self.stdin.take() {
-                    Some(b) => b,
-                    None => {
-                        let mut b = Vec::new();
-                        let _ = std::io::stdin().read_to_end(&mut b);
-                        b
+            ReadStdin | ReadStdinLine => {
+                let mut input = Vec::new();
+                let mut read = |source: &mut dyn std::io::BufRead| {
+                    if i == ReadStdinLine {
+                        source.read_until(b'\n', &mut input)
+                    } else {
+                        source.read_to_end(&mut input)
                     }
                 };
-                self.stdin = Some(Vec::new());
+                if let Some(source) = &mut self.stdin {
+                    let _ = read(source);
+                } else {
+                    let _ = read(&mut std::io::stdin().lock());
+                }
+                if i == ReadStdinLine && std::str::from_utf8(&input).is_err() {
+                    input = String::from_utf8_lossy(&input).into_owned().into_bytes();
+                }
                 Ok(self.new_str(input))
             }
             Panic => {

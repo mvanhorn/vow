@@ -681,7 +681,7 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
         "vow_float_fixed" => (&[F64, I64, P], &[]),
         "vow_str_to_float" => (&[P, I64, P], &[F64]),
         "vow_float_math" => (&[I32, F64, F64], &[F64]),
-        "vow_read_stdin_all" => (&[P], &[]),
+        "vow_read_stdin_all" | "vow_read_stdin_line" => (&[P], &[]),
         "vow_rt_set_trace_table" => (&[P], &[]),
         "vow_rt_trap" => (&[I32, I64, I64, I64, P, I64, P], &[]),
         "vow_rt_finish" => (&[I32], &[I32]),
