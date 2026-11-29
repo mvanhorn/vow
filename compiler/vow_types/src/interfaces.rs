@@ -355,6 +355,17 @@ impl Env<'_> {
             return self.missing(ty, iface, depth).is_none();
         }
         let Ty::Named(head, _) = ty else {
+            if let Ty::Param(owner, u32::MAX, _) = ty {
+                let actual: Vec<_> = interface_def(self.db, *owner)
+                    .generics
+                    .params
+                    .iter()
+                    .map(|p| p.ty.clone())
+                    .collect();
+                if self.bound_has_args(*owner, &actual, ty, (iface, args), &mut Vec::new(), depth) {
+                    return true;
+                }
+            }
             let declared = match ty {
                 Ty::Assoc(_, owner, name) => crate::lower::interface_assoc_decls(self.db, *owner)
                     .iter()

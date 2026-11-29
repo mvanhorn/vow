@@ -43,8 +43,21 @@ impl[K: Marker[Int]] Index[K] for IntLookup {
 fn where_lookup[K: Source](key: K) -> Int where K: Marker[K.Item], K.Item == Int {
     IntLookup {}[key]
 }
+interface Read[T] { fn read(self) -> T }
+struct ReadLookup {}
+impl[K: Read[Int]] Index[K] for ReadLookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.read() }
+}
+interface ReadInt: Read[Int] {
+    fn lookup(self) -> Int { ReadLookup {}[self] }
+}
+struct Seven {}
+impl Read[Int] for Seven { fn read(self) -> Int { 7 } }
+impl ReadInt for Seven {}
 fn main() uses io {
     print(BoundLookup {}[Wrap { value: IntSource {} }])
+    print(Seven {}.lookup())
     print(where_lookup(IntSource {}))
     print(projected(IntSource {}))
     print(Lookup {}[Witness {}])
