@@ -663,15 +663,14 @@ impl Env<'_> {
                 .map_or(gp.bounds.is_empty(), |arg| {
                     gp.bounds.iter().all(|bd| holds(arg, bd))
                 })
+        }) && d.generics.preds.iter().all(|(ty, bd)| {
+            let subject = resolved(ty);
+            !subject.has_error() && holds(&subject, bd)
         }) && d
             .generics
-            .preds
+            .eqs
             .iter()
-            .all(|(ty, bd)| holds(&resolved(ty), bd))
-            && d.generics
-                .eqs
-                .iter()
-                .all(|(a, b)| resolved(a).same_argument(&resolved(b)))
+            .all(|(a, b)| resolved(a).same_argument(&resolved(b)))
     }
 
     fn resolve_projections(&self, ty: &Ty, depth: u32) -> Ty {

@@ -1,0 +1,15 @@
+// spec: 7.4, 7.7
+interface Tag { fn code(self) -> Int }
+interface Outer[T] { fn get(self) -> Int }
+struct Box[T] { v: T }
+impl Tag for Box[Int] { fn code(self) -> Int { self.v } }
+struct Foo {}
+impl[U] Outer[Int] for Foo where Box[U]: Tag {
+    fn get(self) -> Int { 7 }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.get() }
+}
+fn main() uses io { print(Reader {}[Foo {}]) } // error: E0307 @27-44

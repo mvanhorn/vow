@@ -525,6 +525,18 @@ fn finish(mut cx: Infer) -> Checked {
         }
         cx.compare_check(span, &r, iface, ordering);
     }
+    for (span, args) in std::mem::take(&mut cx.pending_index_instantiations) {
+        if args
+            .iter()
+            .any(|ty| cx.normalize(&cx.resolve(ty)).has_unknowns())
+        {
+            cx.err(Diagnostic::error(
+                "E0308",
+                cx.loc(span),
+                "cannot infer the type arguments for this index implementation",
+            ));
+        }
+    }
     // E0308: a binding whose type is still unknown.
     let mut reported = Vec::new();
     let mut reported_vars = std::collections::HashSet::new();

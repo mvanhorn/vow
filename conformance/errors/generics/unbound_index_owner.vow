@@ -1,0 +1,10 @@
+// spec: 7.4, 7.7
+struct Foo {}
+impl[U] Index[Int] for Foo {
+    type Output = Int
+    fn index(self, key: Int) -> Int {
+        let xs: [U] = []
+        xs.len() + key
+    }
+}
+fn main() uses io { print(Foo {}[1]) } // error: E0308 @27-36

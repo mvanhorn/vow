@@ -148,6 +148,7 @@ pub struct Infer<'a> {
     pub diverged: bool,
     /// Bounds whose types were not known when the call was checked.
     pub pending_index_args: Vec<(Span, Ty, ItemId, Vec<Ty>)>,
+    pub pending_index_instantiations: Vec<(Span, Vec<Ty>)>,
     pub pending_index_effects: Vec<(Span, Ty, IndexEffectSource, Contract)>,
     pub pending_projection_coercions: Vec<(Span, Ty, Ty)>,
     pub pending_projections: Vec<(Span, Ty, Ty)>,
@@ -252,6 +253,7 @@ impl<'a> Infer<'a> {
             reported: Vec::new(),
             diverged: false,
             pending_index_args: Vec::new(),
+            pending_index_instantiations: Vec::new(),
             pending_index_effects: Vec::new(),
             pending_projection_coercions: Vec::new(),
             pending_projections: Vec::new(),

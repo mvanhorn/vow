@@ -2888,6 +2888,14 @@ impl Infer<'_> {
                                 self.expr(idx, None);
                                 self.star_ok = saved;
                             }
+                            if method
+                                .owner_args
+                                .iter()
+                                .any(|ty| self.resolve(ty).has_unknowns())
+                            {
+                                self.pending_index_instantiations
+                                    .push((span, method.owner_args.clone()));
+                            }
                             self.perform(effects, span, "index");
                             if let Some(rec) = &mut self.rec {
                                 rec.index_methods
