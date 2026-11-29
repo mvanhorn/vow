@@ -1,0 +1,32 @@
+// spec: 3.11, 15.2
+struct Entry { key: Int, name: Str }
+impl Ord for Entry {
+    fn cmp(self, other: Entry) -> Int { self.key.cmp(other.key) }
+}
+
+fn main() uses io {
+    var xs = [Int.MIN, 0, -1, Int.MAX, -1]
+    let before = xs
+    xs.sort()
+    print(xs[0] == Int.MIN && xs[1] == -1 && xs[2] == -1 && xs[4] == Int.MAX)
+    print(before[1] == 0)
+    let high: UInt64 = 9223372036854775808
+    let us = [UInt64.MAX, high, 0, high]
+    let ordered = us.sorted()
+    print(ordered[0] == 0 && ordered[1] == high && ordered[3] == UInt64.MAX)
+    print(us[0] == UInt64.MAX)
+    print([Int8.MAX, Int8.MIN].sorted()[0] == Int8.MIN)
+    print([Int16.MAX, Int16.MIN].sorted()[0] == Int16.MIN)
+    print([Int32.MAX, Int32.MIN].sorted()[0] == Int32.MIN)
+    print([UInt8.MAX, UInt8.MIN].sorted()[0] == UInt8.MIN)
+    print([UInt16.MAX, UInt16.MIN].sorted()[0] == UInt16.MIN)
+    print([UInt32.MAX, UInt32.MIN].sorted()[0] == UInt32.MIN)
+    let empty: [Int] = []
+    print(empty.sorted().len())
+    print([42].sorted()[0])
+    let es = [Entry { key: 1, name: "a" }, Entry { key: 0, name: "b" }, Entry { key: 1, name: "c" }]
+    let sorted = es.sorted()
+    print(sorted[0].name + sorted[1].name + sorted[2].name)
+    let descending = xs.sorted_by(fn(a, b) => b.cmp(a))
+    print(descending[0] == Int.MAX && descending[4] == Int.MIN)
+}

@@ -3,6 +3,8 @@ enum Expr {
     Num(Int),
     Add(Expr, Expr),
     Mul(Expr, Expr),
+    Zero,
+    One,
 }
 
 fn eval(e: Expr) -> Int {
@@ -10,10 +12,23 @@ fn eval(e: Expr) -> Int {
         Num(n) => n,
         Add(a, b) => eval(a) + eval(b),
         Mul(a, b) => eval(a) * eval(b),
+        Zero => 0,
+        One => 1,
     }
+}
+
+fn ones(depth: Int) -> Expr {
+    if depth == 0 { Expr.One } else { Expr.Add(ones(depth - 1), ones(depth - 1)) }
 }
 
 fn main() uses io {
     print(eval(Expr.Add(Expr.Num(2), Expr.Mul(Expr.Num(3), Expr.Num(4)))))
     print(Expr.Add(Expr.Num(1), Expr.Num(2)))
+    var expr = Expr.Add(Expr.One, Expr.Zero)
+    let copy = expr
+    expr = Expr.Add(expr, Expr.One)
+    print(copy)
+    print(eval(expr))
+    print(ones(0))
+    print(eval(ones(6)))
 }

@@ -7,13 +7,16 @@ use super::body::FnCx;
 use super::Subst;
 use crate::ir::*;
 
+const HASH_SEED: i128 = 2_166_136_261;
+
 /// The intrinsic a private prelude function stands for, and which of its
 /// arguments it only borrows.
-fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
+pub(super) fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
     use Intrinsic::*;
     Some(match name {
         "__str_len" => (StrLen, &[0]),
         "__str_byte" => (StrByte, &[0]),
+        "__str_hash_from" => (StrHash, &[0]),
         "__str_slice" => (StrSlice, &[0]),
         "__str_eq" => (StrEq, &[0, 1]),
         "__str_cmp" => (StrCmp, &[0, 1]),
@@ -24,6 +27,7 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__sb_new" => (SbNew, &[]),
         "__sb_push_str" => (SbPushStr, &[1]),
         "__sb_push_byte" => (SbPushByte, &[]),
+        "__sb_push_int" => (SbPushInt, &[]),
         "__sb_len" => (SbLen, &[0]),
         "__sb_finish" => (SbFinish, &[]),
         "__list_new" => (ListNew, &[]),
@@ -37,6 +41,8 @@ fn intrinsic_of(name: &str) -> Option<(Intrinsic, &'static [usize])> {
         "__list_remove" => (ListRemove, &[]),
         "__list_truncate" => (ListTruncate, &[]),
         "__list_swap" => (ListSwap, &[]),
+        "__int_to_str" => (IntToStr, &[]),
+        "__float_bits" => (FloatBits, &[]),
         "__float_to_str" => (FloatToStr, &[]),
         "__float_fixed" => (FloatFixed, &[]),
         "__str_to_float" => (StrToFloat, &[0]),
@@ -89,6 +95,27 @@ impl FnCx<'_, '_> {
                 return v;
             }
             return self.unit_const();
+        }
+        let map_helper = match name {
+            "__map_insert_entry" | "__set_insert_entry" => Some("__map_insert"),
+            "__map_update_entry" => Some("__map_update"),
+            _ => None,
+        };
+        if let Some(helper) = map_helper {
+            // Map and Set already have the helper's __Map representation.
+            // Pass the caller's place through so a unique table stays unique.
+            let Some(item) = self.l.prelude_item(helper) else {
+                self.l.error(format!("missing prelude helper {helper}"));
+                return self.unit_const();
+            };
+            let mut args = avs;
+            let mut types = gargs.to_vec();
+            if name == "__set_insert_entry" {
+                args.push(Arg::Val(self.unit_const()));
+                types.push(Ty::unit());
+            }
+            let f = self.l.func(item, Subst::default().with(item, &types));
+            return self.call_fn(f, args, ty, loc);
         }
         if let Some(v) = self.generic_intrinsic(name, gargs, &avs, ty, loc) {
             return v;
@@ -160,7 +187,18 @@ impl FnCx<'_, '_> {
             Some(cx.binary_values(op, &t, a, b, loc))
         };
         match name {
-            "__eq" => bin(self, EQ2),
+            "__list_sort_integer" => {
+                let kind = match &t {
+                    Ty::Named(id, _) => self.l.b.int_kind(*id),
+                    _ => None,
+                };
+                if let Some(k) = kind {
+                    let unit = self.l.unit();
+                    self.call_intr(Intrinsic::ListSortInteger(k), avs.to_vec(), unit, loc);
+                }
+                Some(Operand::Const(Const::Bool(kind.is_some()), ty))
+            }
+            "__eq" => Some(self.trait_eq(&t, val(0)?, val(1)?, loc)),
             "__add" => bin(self, PLUS),
             "__mul" => bin(self, STAR),
             "__cmp" => {
@@ -196,8 +234,18 @@ impl FnCx<'_, '_> {
                 );
                 Some(self.tmp(ty, Rvalue::BinOp(BinOp::Shl, a, m), loc))
             }
+            "__hash_seed" => Some(Operand::Const(Const::Int(HASH_SEED), ty)),
             "__hash" => {
                 let x = val(0)?;
+                if self.l.is_head(&t, self.l.b.str_) {
+                    let seed = Operand::Const(Const::Int(HASH_SEED), ty);
+                    return Some(self.call_intr(
+                        Intrinsic::StrHash,
+                        vec![Arg::Borrow(x), Arg::Val(seed)],
+                        ty,
+                        loc,
+                    ));
+                }
                 let hasher = self.l.named_ty("Hasher")?;
                 let ht = Ty::named(hasher, Vec::new());
                 let htid = self.l.ty(&ht);

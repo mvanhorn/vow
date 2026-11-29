@@ -6,3 +6,19 @@ fn main() uses io {
     print(kit.answer())
     print(kit.internal()) // error: E0807 @15-23
 }
+
+fn fields() -> Int {
+    var r = kit.make()
+    r.value = 3 // error: E0203 @7-12
+    let kit.Record { value, .. } = r // error: E0203 @22-27
+    let _ = kit.Record { value: 4, ..r } // error: E0203 @26-31, E0203 @38-39
+    r.callback() + r.value + value // error: E0203 @7-15, E0203 @22-27
+}
+
+fn members() {
+    let r = kit.make()
+    let _ = r.score() // error: E0807 @15-20
+    let _ = kit.Record.score(r) // error: E0807 @24-29
+    let _ = kit.Record.create // error: E0807 @24-30
+    let _ = kit.Record.LIMIT // error: E0807 @24-29
+}

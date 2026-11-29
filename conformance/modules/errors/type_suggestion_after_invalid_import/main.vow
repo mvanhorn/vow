@@ -1,0 +1,6 @@
+// spec: 11.3, 11.5
+import absent // error: E0803 @8-14
+import model as shapes
+
+fn take(p: Point) {} // error: E0208 @12-17
+fn main() { let _ = shapes.Point {} }

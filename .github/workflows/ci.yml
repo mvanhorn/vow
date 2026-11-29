@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      nightly_differential:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ inputs.nightly_differential && 120 || 45 }}
     env:
       LLVM_MINGW: llvm-mingw-20261117-ucrt-x86_64
     defaults:
@@ -49,10 +54,13 @@ jobs:
           sudo apt-get install -y -qq musl-tools > /dev/null
           rustup target add x86_64-unknown-linux-musl
       - name: Install zig
-        if: runner.os == 'macOS'
+        if: runner.os != 'Windows'
         uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
+      - name: Install matching Linux unwind sources
+        if: runner.os == 'Linux'
+        run: rustup component add rust-src
       - name: Install llvm-mingw
         if: runner.os == 'Windows'
         working-directory: ${{ runner.temp }}
@@ -64,9 +72,11 @@ jobs:
           echo "4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412  llvm-mingw.zip" | sha256sum -c -
           7z x -y llvm-mingw.zip > /dev/null
           cygpath -w "$PWD/$LLVM_MINGW/bin" >> "$GITHUB_PATH"
-          echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW" >> "$GITHUB_ENV"
-          echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang" >> "$GITHUB_ENV"
-          echo "AR_x86_64_pc_windows_gnullvm=llvm-ar" >> "$GITHUB_ENV"
+          {
+            echo "LLVM_MINGW_DIR=$PWD/$LLVM_MINGW"
+            echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang"
+            echo "AR_x86_64_pc_windows_gnullvm=llvm-ar"
+          } >> "$GITHUB_ENV"
       - name: Runtime platform library and sysroot
         run: |
           scripts/build-platform.sh
@@ -81,11 +91,81 @@ jobs:
         run: cargo test --locked --workspace
       - name: Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Install benchmark toolchains
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Fresh development build of the 10k-line project
+        run: |
+          cargo build --locked --release -p vow_cli
+          exe=target/release/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=target/release/vow.exe; fi
+          python bench/programs/build10k/fresh.py "$exe" --compare --output fresh-build.json
+      - name: Upload fresh build measurements
+        if: always() && hashFiles('fresh-build.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: fresh-build-${{ matrix.os }}
+          path: fresh-build.json
       - name: vow --version
         run: |
           exe=target/debug/vow
           if [ "$RUNNER_OS" = "Windows" ]; then exe=target/debug/vow.exe; fi
           "$exe" --version
+      - name: Install LLVM development libraries on Linux
+        if: runner.os == 'Linux'
+        run: |
+          source /etc/os-release
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.asc"
+          gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.asc" | grep -F '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+          sudo install -m 644 "$RUNNER_TEMP/llvm.asc" /usr/share/keyrings/llvm.asc
+          echo "deb [signed-by=/usr/share/keyrings/llvm.asc] https://apt.llvm.org/$VERSION_CODENAME/ llvm-toolchain-$VERSION_CODENAME-23 main" | sudo tee /etc/apt/sources.list.d/llvm23.list
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq llvm-23-dev gdb
+          echo "LLVM_SYS_231_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
+      - name: Install LLVM development libraries on macOS
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm@23
+          echo "LLVM_SYS_231_PREFIX=$(brew --prefix llvm@23)" >> "$GITHUB_ENV"
+      - name: Install LLVM development libraries on Windows
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=clang+llvm-23.1.6-x86_64-pc-windows-msvc
+          curl -fsSLo llvm.tar.zst "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/$archive.tar.zst"
+          echo "7623f582089983c1cb51030cf1996514b19464e5669099571b399e8543770155  llvm.tar.zst" | sha256sum -c -
+          zstd -dc --long=31 llvm.tar.zst | tar xf -
+          cygpath -w "$PWD/$archive/bin" >> "$GITHUB_PATH"
+          echo "LLVM_SYS_231_PREFIX=$(cygpath -w "$PWD/$archive")" >> "$GITHUB_ENV"
+      - name: Test the LLVM release compiler
+        env:
+          VOW_REQUIRE_NATIVE: "1"
+          VOW_LEAK_CHECK: "1"
+        run: |
+          cargo clippy --locked -p vow_cli -p vow_llvm --features vow_cli/llvm --all-targets -- -D warnings
+          cargo test --locked -p vow_llvm --features llvm
+          cargo test --locked -p vow_cli --features llvm --test native
+          cargo build --locked -p vow_cli --features llvm
+          target/debug/vow-conformance --suite conformance --spec spec --target llvm
+      - name: Compare generated programs on all three backends
+        env:
+          VOW_LEAK_CHECK: "1"
+          NIGHTLY: ${{ inputs.nightly_differential }}
+        run: |
+          first=0
+          count=24
+          if [ "$NIGHTLY" = "true" ]; then
+            count=256
+            first=$((GITHUB_RUN_NUMBER * count))
+          fi
+          exe=target/debug/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then exe=target/debug/vow.exe; fi
+          target/debug/vow-diff "$exe" "$first" "$count"
       - name: Conformance
         run: |
           runner=target/debug/vow-conformance
@@ -105,3 +185,122 @@ jobs:
           runner=target/debug/vow-conformance
           if [ "$RUNNER_OS" = "Windows" ]; then runner=target/debug/vow-conformance.exe; fi
           "$runner" --suite conformance --spec spec --target cranelift
+      - name: Verify vectorized checked integer sum
+        run: |
+          VOW_DUMP_LLVM_IR=indexed-sum.ll target/debug/vow build --release bench/micro/indexed_sum.vow -o indexed-sum
+          grep -Eq 'call i64 @llvm.vector.reduce.add.v[0-9]+i64' indexed-sum.ll
+          grep -Eq 'call i64 @llvm.vector.reduce.or.v[0-9]+i64' indexed-sum.ll
+      - name: Verify Windows release symbols and source lines
+        if: runner.os == 'Windows'
+        run: |
+          target/debug/vow.exe build --release bench/programs/fib/main.vow -o debug-fib.exe
+          tools="$(cygpath -u "$LLVM_SYS_231_PREFIX")/bin"
+          "$tools/llvm-readobj.exe" --coff-debug-directory debug-fib.exe > debug-directory.txt
+          grep -F 'debug-fib.exe.pdb' debug-directory.txt
+          "$tools/llvm-pdbutil.exe" dump -symbols -l debug-fib.exe.pdb > debug-symbols.txt
+          grep -F 'S_GPROC32' debug-symbols.txt | grep -F '`fib`'
+          grep -E 'bench[/\\]programs[/\\]fib[/\\]main\.vow' debug-symbols.txt
+      - name: Break on Vow source with the Windows debugging engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe"
+          if (!(Test-Path $cdb)) {
+            $setup = Join-Path $env:RUNNER_TEMP winsdksetup.exe
+            Invoke-WebRequest 'https://download.microsoft.com/download/f4b30f2a-4fc3-430e-9b03-c842b5f5f9f1/KIT_BUNDLE_WINDOWSSDK_MEDIACREATION/winsdksetup.exe' -OutFile $setup
+            if ((Get-FileHash $setup).Hash -ne '6FA0FA27DB77A909F5ECB35183CB26A969A6775936780936FE239E4F9C66B458') { throw 'Unexpected SDK installer hash' }
+            $install = Start-Process $setup -ArgumentList '/quiet /norestart /features OptionId.WindowsDesktopDebuggers' -Wait -PassThru
+            if ($install.ExitCode -notin 0,3010) { throw "Debugger installation failed ($($install.ExitCode))" }
+          }
+          $exe = Join-Path $env:RUNNER_TEMP vowdebug.exe
+          target/debug/vow.exe build --debugger bench/programs/fib/main.vow -o $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $commands = Join-Path $env:RUNNER_TEMP vowdebug.cdb
+          @('bm vowdebug*!fib ".echo VOW_FIB_HIT; k; q"', 'g', 'q') | Set-Content -Encoding ascii $commands
+          $output = & $cdb -lines -y $env:RUNNER_TEMP -cf $commands $exe 2>&1 | Out-String
+          Write-Host $output
+          if ($output -notmatch '(?m)^VOW_FIB_HIT\s*$' -or $output -notmatch 'main\.vow @ 2') { throw 'Vow source breakpoint did not hit' }
+      - name: Verify macOS release symbols after temporary objects are removed
+        if: runner.os == 'macOS'
+        run: |
+          target/debug/vow build --release bench/programs/fib/main.vow -o "$RUNNER_TEMP/debug-fib"
+          lldb -b -o "target create '$RUNNER_TEMP/debug-fib'" -o 'breakpoint set -n fib' > "$RUNNER_TEMP/debug-fib.log"
+          cat "$RUNNER_TEMP/debug-fib.log"
+          grep -E 'Breakpoint 1:.*fib( \+ [0-9]+)? at main.vow:2' "$RUNNER_TEMP/debug-fib.log"
+      - name: Verify a Linux release breakpoint on Vow source
+        if: runner.os == 'Linux'
+        run: |
+          target/debug/vow build --release bench/programs/fib/main.vow -o "$RUNNER_TEMP/debug-fib"
+          cd bench/programs/fib
+          gdb -nx -batch -ex 'break main.vow:2' -ex 'break fib' -ex run -ex 'info line' "$RUNNER_TEMP/debug-fib" > "$RUNNER_TEMP/debug-fib.log"
+          cat "$RUNNER_TEMP/debug-fib.log"
+          grep -F 'Breakpoint 2 at ' "$RUNNER_TEMP/debug-fib.log"
+          grep -E 'Breakpoint [12], fib' "$RUNNER_TEMP/debug-fib.log"
+          grep -E 'Line 2 of ".*main\.vow"' "$RUNNER_TEMP/debug-fib.log"
+      - name: Measure release compute benchmarks
+        id: compute
+        run: |
+          compiler=target/debug/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then compiler=target/debug/vow.exe; fi
+          python bench/run.py "$compiler" --output compute-runtime.json
+      - name: Compare regressed workloads with the frozen compiler on this runner
+        if: failure() && steps.compute.outcome == 'failure' && hashFiles('compute-runtime.json') != ''
+        run: |
+          baseline=$(jq -r '.runtime_regressions.commit' compute-runtime.json | tr -d '\r')
+          workloads=$(jq -r '.runtime_regressions.missed[]' compute-runtime.json | tr -d '\r')
+          if [ -z "$workloads" ]; then exit 0; fi
+          git fetch --depth=1 origin "$baseline"
+          git worktree add --detach "$RUNNER_TEMP/base" "$baseline"
+          suffix=
+          case "$RUNNER_OS" in
+            Linux) target=x86_64-unknown-linux-musl ;;
+            macOS) target=$(rustc -vV | sed -n 's/^host: //p') ;;
+            Windows) target=x86_64-pc-windows-gnullvm; suffix=.exe ;;
+            *) exit 1 ;;
+          esac
+          export VOW_PLATFORM_DIR="$PWD/runtime/platform/target/$target/release"
+          export VOW_LLD="$PWD/runtime/platform/target/bin/rust-lld$suffix"
+          cargo build --manifest-path "$RUNNER_TEMP/base/Cargo.toml" --target-dir "$RUNNER_TEMP/base-target" --locked --features vow_cli/llvm --bin vow
+          "$RUNNER_TEMP/base/scripts/build-platform.sh" "$target"
+          "$RUNNER_TEMP/base/scripts/build-sysroot.sh" "$target"
+          while IFS= read -r workload; do
+            src="bench/programs/$workload/main.vow"
+            evidence="$PWD/compiler-comparison/$workload"
+            mkdir -p "$evidence"
+            VOW_SAVE_OBJ="$evidence/current.o" \
+              "target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/current$suffix"
+            VOW_PLATFORM_DIR="$RUNNER_TEMP/base/runtime/platform/target/$target/release" \
+              VOW_LLD="$RUNNER_TEMP/base/runtime/platform/target/bin/rust-lld$suffix" \
+              VOW_SAVE_OBJ="$evidence/frozen.o" \
+              "$RUNNER_TEMP/base-target/debug/vow$suffix" build --release "$src" -o "$RUNNER_TEMP/frozen$suffix"
+            cp "$RUNNER_TEMP/current$suffix" "$RUNNER_TEMP/frozen$suffix" "$evidence/"
+            python bench/compare_compilers.py "$RUNNER_TEMP" "bench/programs/$workload/expected.txt" >> compiler-comparison.jsonl
+          done <<< "$workloads"
+          cat compiler-comparison.jsonl
+      - name: Evaluate measured workloads under the final runtime rule
+        if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
+        run: |
+          python -B -m unittest discover -s scorecard/tests
+          python scorecard/runtime.py compute-runtime.json > runtime-score.json
+      - name: Upload compute runtime measurements
+        if: always() && hashFiles('compute-runtime.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: compute-runtime-${{ matrix.os }}
+          path: |
+            compute-runtime.json
+            runtime-score.json
+            compiler-comparison.jsonl
+            compiler-comparison/
+      - name: Measure release startup
+        if: ${{ !cancelled() && hashFiles('compute-runtime.json') != '' }}
+        run: |
+          compiler=target/debug/vow
+          if [ "$RUNNER_OS" = "Windows" ]; then compiler=target/debug/vow.exe; fi
+          python bench/startup.py "$compiler" --output startup.json
+      - name: Upload startup measurements
+        if: always() && hashFiles('startup.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: startup-${{ matrix.os }}
+          path: startup.json

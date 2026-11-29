@@ -37,6 +37,107 @@ impl[T: Ord] Heap[T] {
     pub fn to_sorted_list(self) -> [T]
 }
 
+// Private storage for the two opaque types above. Both ends of the deque
+// support list pop because its leading half is stored in reverse order.
+struct __Deque[T] { leading: [T], trailing: [T] }
+struct __Heap[T] { items: [T], maximum: Bool }
+fn __heap_in[T](h: Heap[T]) -> __Heap[T]
+
+impl[T] __Deque[T] {
+    fn new() -> __Deque[T] { __Deque { leading: [], trailing: [] } }
+    fn from_list(items: [T]) -> __Deque[T] { __Deque { leading: [], trailing: items } }
+    fn len(self) -> Int { self.leading.len() + self.trailing.len() }
+    fn is_empty(self) -> Bool { self.leading.is_empty() && self.trailing.is_empty() }
+    fn push_front(inout self, value: T) { self.leading.push(value) }
+    fn push_back(inout self, value: T) { self.trailing.push(value) }
+
+    fn pop_front(inout self) -> T? {
+        if self.leading.is_empty() && !self.trailing.is_empty() {
+            let mid = (self.trailing.len() - 1) / 2 + 1
+            self.leading = self.trailing[0..mid].reversed()
+            self.trailing = self.trailing[mid..self.trailing.len()]
+        }
+        self.leading.pop()
+    }
+
+    fn pop_back(inout self) -> T? {
+        if self.trailing.is_empty() && !self.leading.is_empty() {
+            let mid = (self.leading.len() - 1) / 2 + 1
+            self.trailing = self.leading[0..mid].reversed()
+            self.leading = self.leading[mid..self.leading.len()]
+        }
+        self.trailing.pop()
+    }
+
+    fn front(self) -> T? { self.get(0) }
+    fn back(self) -> T? { self.get(self.len() - 1) }
+    fn get(self, index: Int) -> T? {
+        if index < 0 { return None }
+        let n = self.leading.len()
+        if index < n { self.leading.get(n - 1 - index) } else { self.trailing.get(index - n) }
+    }
+    fn clear(inout self) { self.leading = []; self.trailing = [] }
+    fn to_list(self) -> [T] { self.leading.reversed() + self.trailing }
+    fn iter(self) -> Iter[T] { self.to_list().iter() }
+}
+
+// A min-heap; __Heap.max() makes a max-heap.
+impl[T: Ord] __Heap[T] {
+    fn new() -> __Heap[T] { __Heap { items: [], maximum: false } }
+    fn max() -> __Heap[T] { __Heap { items: [], maximum: true } }
+    fn from_list(items: [T]) -> __Heap[T] {
+        var h = __Heap { items: items, maximum: false }
+        var i = items.len() / 2
+        while i > 0 {
+            i -= 1
+            h.sift_down(i)
+        }
+        h
+    }
+    fn len(self) -> Int { self.items.len() }
+    fn is_empty(self) -> Bool { self.items.is_empty() }
+    fn precedes(self, a: Int, b: Int) -> Bool {
+        let order = compare(self.items[a], self.items[b])
+        if self.maximum { order > 0 } else { order < 0 }
+    }
+    fn sift_down(inout self, start: Int) {
+        let n = self.items.len()
+        var i = start
+        while i < n / 2 {
+            var child = i * 2 + 1
+            if child + 1 < n && self.precedes(child + 1, child) { child += 1 }
+            if !self.precedes(child, i) { break }
+            self.items.swap(i, child)
+            i = child
+        }
+    }
+    fn push(inout self, value: T) {
+        self.items.push(value)
+        var i = self.items.len() - 1
+        while i > 0 {
+            let parent = (i - 1) / 2
+            if !self.precedes(i, parent) { break }
+            self.items.swap(i, parent)
+            i = parent
+        }
+    }
+    fn pop(inout self) -> T? {
+        let last = self.items.pop()?
+        if self.items.is_empty() { return Some(last) }
+        let top = self.items[0]
+        self.items[0] = last
+        self.sift_down(0)
+        Some(top)
+    }
+    fn peek(self) -> T? { self.items.first() }
+    fn to_sorted_list(self) -> [T] {
+        var copy = self
+        var out: [T] = []
+        while let Some(item) = copy.pop() { out.push(item) }
+        out
+    }
+}
+
 impl[K: Ord, V] SortedMap[K, V] {
     pub fn new() -> SortedMap[K, V]
     pub fn len(self) -> Int
@@ -69,6 +170,107 @@ impl[T: Ord] SortedSet[T] {
     pub fn iter(self) -> Iter[T]
 }
 
+struct __SortedMap[K, V] { keys: [K], vals: [V] }
+struct __SortedSet[T] { items: [T] }
+fn __sorted_map_in[K, V](m: SortedMap[K, V]) -> __SortedMap[K, V]
+fn __sorted_set_in[T](s: SortedSet[T]) -> __SortedSet[T]
+
+// The first position at or after key (strictly after it for an upper bound).
+fn bound[T: Ord](items: [T], key: T, upper: Bool) -> Int {
+    var lo = 0
+    var hi = items.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let c = compare(items[mid], key)
+        if c < 0 || (upper && c == 0) { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+fn has_at[T: Ord](items: [T], i: Int, key: T) -> Bool {
+    i < items.len() && compare(items[i], key) == 0
+}
+
+fn bounds[T: Ord](items: [T], r: Range[T]) -> (Int, Int) {
+    let lo = bound(items, r.start(), false)
+    let hi = bound(items, r.end(), r.is_inclusive())
+    (lo, if hi < lo { lo } else { hi })
+}
+
+impl[K: Ord, V] __SortedMap[K, V] {
+    fn new() -> __SortedMap[K, V] { __SortedMap { keys: [], vals: [] } }
+    fn len(self) -> Int { self.keys.len() }
+    fn is_empty(self) -> Bool { self.keys.is_empty() }
+    fn get(self, key: K) -> V? {
+        let i = bound(self.keys, key, false)
+        if has_at(self.keys, i, key) { Some(self.vals[i]) } else { None }
+    }
+    fn contains(self, key: K) -> Bool { has_at(self.keys, bound(self.keys, key, false), key) }
+    fn insert(inout self, key: K, value: V) {
+        let i = bound(self.keys, key, false)
+        if has_at(self.keys, i, key) {
+            self.vals[i] = value
+        } else {
+            self.keys.insert(i, key)
+            self.vals.insert(i, value)
+        }
+    }
+    fn remove(inout self, key: K) -> V? {
+        let i = bound(self.keys, key, false)
+        if !has_at(self.keys, i, key) { return None }
+        let _ = self.keys.remove_at(i)
+        Some(self.vals.remove_at(i))
+    }
+    fn keys(self) -> [K] { self.keys }
+    fn values(self) -> [V] { self.vals }
+    fn entries(self) -> [(K, V)] { self.keys.zip(self.vals) }
+    fn range(self, r: Range[K]) -> [(K, V)] {
+        let (lo, hi) = bounds(self.keys, r)
+        var out: [(K, V)] = []
+        for i in lo..hi { out.push((self.keys[i], self.vals[i])) }
+        out
+    }
+    fn first(self) -> (K, V)? { if self.is_empty() { None } else { Some((self.keys[0], self.vals[0])) } }
+    fn last(self) -> (K, V)? {
+        if self.is_empty() { return None }
+        let i = self.len() - 1
+        Some((self.keys[i], self.vals[i]))
+    }
+    fn iter(self) -> Iter[(K, V)] { self.entries().iter() }
+}
+
+impl[T: Ord] __SortedSet[T] {
+    fn new() -> __SortedSet[T] { __SortedSet { items: [] } }
+    fn of(items: [T]) -> __SortedSet[T] {
+        var out: [T] = []
+        for x in items.sorted() {
+            if out.is_empty() || compare(out[out.len() - 1], x) != 0 { out.push(x) }
+        }
+        __SortedSet { items: out }
+    }
+    fn len(self) -> Int { self.items.len() }
+    fn is_empty(self) -> Bool { self.items.is_empty() }
+    fn add(inout self, value: T) {
+        let i = bound(self.items, value, false)
+        if !has_at(self.items, i, value) { self.items.insert(i, value) }
+    }
+    fn remove(inout self, value: T) -> Bool {
+        let i = bound(self.items, value, false)
+        if !has_at(self.items, i, value) { return false }
+        let _ = self.items.remove_at(i)
+        true
+    }
+    fn contains(self, value: T) -> Bool { has_at(self.items, bound(self.items, value, false), value) }
+    fn range(self, r: Range[T]) -> [T] {
+        let (lo, hi) = bounds(self.items, r)
+        self.items[lo..hi]
+    }
+    fn first(self) -> T? { self.items.first() }
+    fn last(self) -> T? { self.items.last() }
+    fn to_list(self) -> [T] { self.items }
+    fn iter(self) -> Iter[T] { self.items.iter() }
+}
+
 impl[T: Eq + Hash] Counter[T] {
     pub fn new() -> Counter[T]
     pub fn of(items: [T]) -> Counter[T]
@@ -98,94 +300,232 @@ impl BitSet {
     pub fn iter(self) -> Iter[Int]
 }
 
+struct __Counter[T] { counts: Map[T, Int] }
+fn __counter_in[T](c: Counter[T]) -> __Counter[T]
+
+impl[T: Eq + Hash] __Counter[T] {
+    fn new() -> __Counter[T] { __Counter { counts: {} } }
+    fn of(items: [T]) -> __Counter[T] {
+        var c: __Counter[T] = __Counter.new()
+        for x in items { c.add(x) }
+        c
+    }
+    fn add(inout self, value: T) { self.add_n(value, 1) }
+    fn add_n(inout self, value: T, n: Int) {
+        let count = self.get(value) + n
+        self.counts[value] = count
+    }
+    fn get(self, value: T) -> Int { self.counts.get_or(value, 0) }
+    fn len(self) -> Int { self.counts.len() }
+    fn is_empty(self) -> Bool { self.counts.is_empty() }
+    fn total(self) -> Int {
+        var total = 0
+        for n in self.counts.values() { total += n }
+        total
+    }
+    fn most_common(self, n: Int) -> [(T, Int)] {
+        if n <= 0 { return [] }
+        let entries = self.counts.entries()
+        entries.sorted_by(fn(a, b) => compare(b.1, a.1)).take(n)
+    }
+    fn iter(self) -> Iter[(T, Int)] { self.counts.iter() }
+}
+
+struct __BitSet { words: [Int], count: Int }
+fn __bitset_in(s: BitSet) -> __BitSet
+
+impl __BitSet {
+    fn new() -> __BitSet { __BitSet { words: [], count: 0 } }
+    fn with_capacity(bits: Int) -> __BitSet {
+        let n = if bits <= 0 { 0 } else { (bits - 1) / 64 + 1 }
+        __BitSet { words: List[Int].repeat(0, n), count: 0 }
+    }
+    fn len(self) -> Int { self.count }
+    fn is_empty(self) -> Bool { self.count == 0 }
+    fn insert(inout self, bit: Int) {
+        if bit < 0 { panic("negative bit index") }
+        let i = bit / 64
+        while self.words.len() <= i { self.words.push(0) }
+        let mask = 1 << (bit % 64)
+        let old = self.words[i]
+        if (old & mask) == 0 {
+            self.words[i] = old | mask
+            self.count += 1
+        }
+    }
+    fn contains(self, bit: Int) -> Bool {
+        bit >= 0 && bit / 64 < self.words.len() && (self.words[bit / 64] & (1 << (bit % 64))) != 0
+    }
+    fn remove(inout self, bit: Int) {
+        if self.contains(bit) {
+            let i = bit / 64
+            self.words[i] = self.words[i] ^ (1 << (bit % 64))
+            self.count -= 1
+        }
+    }
+    fn clear(inout self) { self.words = []; self.count = 0 }
+    fn append_word(inout self, word: Int) {
+        self.words.push(word)
+        self.count += word.count_ones()
+    }
+    fn union(self, other: __BitSet) -> __BitSet {
+        var out = __BitSet.new()
+        for i in 0..max(self.words.len(), other.words.len()) {
+            out.append_word(self.words.get(i).or(0) | other.words.get(i).or(0))
+        }
+        out
+    }
+    fn intersection(self, other: __BitSet) -> __BitSet {
+        var out = __BitSet.new()
+        for i in 0..min(self.words.len(), other.words.len()) {
+            out.append_word(self.words[i] & other.words[i])
+        }
+        out
+    }
+    fn difference(self, other: __BitSet) -> __BitSet {
+        var out = __BitSet.new()
+        for i in 0..self.words.len() {
+            out.append_word(self.words[i] & !other.words.get(i).or(0))
+        }
+        out
+    }
+    fn members(self) -> [Int] {
+        var out: [Int] = []
+        for i in 0..self.words.len() {
+            var w = self.words[i]
+            while w != 0 {
+                let offset = w.trailing_zeros()
+                out.push(i * 64 + offset)
+                w = w ^ (1 << offset)
+            }
+        }
+        out
+    }
+    fn iter(self) -> Iter[Int] { self.members().iter() }
+}
+
 impl[T] Iterable for Deque[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] { self.to_list().iter() }
 }
 
 impl[K: Ord, V] Iterable for SortedMap[K, V] {
     type Item = (K, V)
     type Iter = Iter[(K, V)]
-    fn iter(self) -> Iter[(K, V)]
+    fn iter(self) -> Iter[(K, V)] { self.entries().iter() }
 }
 
 impl[T: Ord] Iterable for SortedSet[T] {
     type Item = T
     type Iter = Iter[T]
-    fn iter(self) -> Iter[T]
+    fn iter(self) -> Iter[T] { self.to_list().iter() }
 }
 
 impl[T: Eq + Hash] Iterable for Counter[T] {
     type Item = (T, Int)
     type Iter = Iter[(T, Int)]
-    fn iter(self) -> Iter[(T, Int)]
+    fn iter(self) -> Iter[(T, Int)] { __counter_in(self).counts.iter() }
 }
 
 impl Iterable for BitSet {
     type Item = Int
     type Iter = Iter[Int]
-    fn iter(self) -> Iter[Int]
+    fn iter(self) -> Iter[Int] { __bitset_in(self).iter() }
 }
 
 impl[T: Eq] Eq for Deque[T] {
-    fn eq(self, other: Deque[T]) -> Bool
+    fn eq(self, other: Deque[T]) -> Bool { self.to_list() == other.to_list() }
 }
 
 impl[T: Show] Show for Deque[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { self.to_list().show() }
+    fn write_to(self, inout out: StrBuilder) { self.to_list().write_to(inout out) }
 }
 
 impl[T: Send] Send for Deque[T] {}
 
 impl[T: Show] Show for Heap[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { __heap_in(self).items.show() }
+    fn write_to(self, inout out: StrBuilder) { __heap_in(self).items.write_to(inout out) }
 }
 
 impl[T: Send] Send for Heap[T] {}
 
 impl[K: Ord, V: Eq] Eq for SortedMap[K, V] {
-    fn eq(self, other: SortedMap[K, V]) -> Bool
+    fn eq(self, other: SortedMap[K, V]) -> Bool { self.entries() == other.entries() }
 }
 
 impl[K: Show, V: Show] Show for SortedMap[K, V] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var out = StrBuilder.new()
+        self.write_to(inout out)
+        out.finish()
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        let m = __sorted_map_in(self)
+        out.push_str("\{")
+        for i in 0..m.keys.len() {
+            if i > 0 { out.push_str(", ") }
+            out.push(m.keys[i])
+            out.push_str(": ")
+            out.push(m.vals[i])
+        }
+        out.push_str("\}")
+    }
 }
 
 impl[K: Send, V: Send] Send for SortedMap[K, V] {}
 
 impl[T: Ord] Eq for SortedSet[T] {
-    fn eq(self, other: SortedSet[T]) -> Bool
+    fn eq(self, other: SortedSet[T]) -> Bool { self.to_list() == other.to_list() }
 }
 
 impl[T: Show] Show for SortedSet[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str {
+        var out = StrBuilder.new()
+        self.write_to(inout out)
+        out.finish()
+    }
+    fn write_to(self, inout out: StrBuilder) {
+        let items = __sorted_set_in(self).items
+        out.push_str("SortedSet\{")
+        for i in 0..items.len() {
+            if i > 0 { out.push_str(", ") }
+            out.push(items[i])
+        }
+        out.push_str("\}")
+    }
 }
 
 impl[T: Send] Send for SortedSet[T] {}
 
 impl[T: Eq + Hash] Eq for Counter[T] {
-    fn eq(self, other: Counter[T]) -> Bool
+    fn eq(self, other: Counter[T]) -> Bool { __counter_in(self).counts == __counter_in(other).counts }
 }
 
 impl[T: Show] Show for Counter[T] {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { __counter_in(self).counts.show() }
+    fn write_to(self, inout out: StrBuilder) { __counter_in(self).counts.write_to(inout out) }
 }
 
 impl[T: Send] Send for Counter[T] {}
 
 impl Eq for BitSet {
-    fn eq(self, other: BitSet) -> Bool
+    fn eq(self, other: BitSet) -> Bool {
+        let a = __bitset_in(self)
+        let b = __bitset_in(other)
+        if a.count != b.count { return false }
+        for i in 0..min(a.words.len(), b.words.len()) {
+            if a.words[i] != b.words[i] { return false }
+        }
+        true
+    }
 }
 
 impl Show for BitSet {
-    fn show(self) -> Str
-    fn write_to(self, inout out: StrBuilder)
+    fn show(self) -> Str { __bitset_in(self).members().show() }
+    fn write_to(self, inout out: StrBuilder) { __bitset_in(self).members().write_to(inout out) }
 }
 
 impl Send for BitSet {}

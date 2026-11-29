@@ -18,4 +18,16 @@ fn main() uses io {
     xs.push(-1)
     print(before.len())
     print(xs.len())
+    var units: [()] = []
+    for _ in 0..9 { units.push(()) }
+    let snapshot = units
+    units.push(())
+    print(snapshot.len())
+    print(units.len())
+    var words: [Str] = []
+    for i in 0..9 { words.push("item-" + i.to_str()) }
+    let old_words = words
+    words.push(old_words[0])
+    print(old_words.len())
+    print(words[9])
 }

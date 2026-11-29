@@ -13,11 +13,9 @@
 sections = ["13", "18"]
 tests = [
     "run/handle_copies_share_resource.vow",
-    "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
     "run/std_json.vow",
-    "run/std_proc_exit.vow",
     "run/std_regex_and_hash.vow",
     "run/std_time_and_rand.vow",
     "testing/fake_clock.vow",
@@ -29,8 +27,34 @@ tests = [
 ]
 
 [llvm]
-sections = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "18"]
-tests = []
+sections = []
+tests = [
+    "concurrency/cancel_flag.vow",
+    "concurrency/channel_counter.vow",
+    "concurrency/channel_order.vow",
+    "concurrency/deadlock.vow",
+    "concurrency/panic_cancels_siblings.vow",
+    "concurrency/scope_sum.vow",
+    "concurrency/select.vow",
+    "concurrency/shared_parent_local_child.vow",
+    "concurrency/slice_releases_handles.vow",
+    "ffi/cstr_nul_panic.vow",
+    "ffi/extern_struct.vow",
+    "ffi/libc_strlen.vow",
+    "run/handle_copies_share_resource.vow",
+    "run/std_fmt_and_str.vow",
+    "run/std_fs.vow",
+    "run/std_json.vow",
+    "run/std_regex_and_hash.vow",
+    "run/std_time_and_rand.vow",
+    "testing/fake_clock.vow",
+    "testing/fake_fs.vow",
+    "testing/fake_io.vow",
+    "testing/property.vow",
+    "testing/property_shrinks.vow",
+    "testing/simulation.vow",
+    "testing/vacuous_contract.vow",
+]
 
 # The reference interpreter (`vow run --backend interp`). Concurrency (13)
 # and the foreign function interface (18) arrive with later units, as do
@@ -40,11 +64,9 @@ tests = []
 sections = ["13", "18"]
 tests = [
     "run/handle_copies_share_resource.vow",
-    "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
     "run/std_fs.vow",
     "run/std_json.vow",
-    "run/std_proc_exit.vow",
     "run/std_regex_and_hash.vow",
     "run/std_time_and_rand.vow",
     "testing/fake_clock.vow",

@@ -1,0 +1,18 @@
+// spec: 2.2, 4.4
+fn main() uses io {
+    let high = UInt64.MAX
+    print(high.to_uint64())
+    print(high.wrap_to_int())
+    print(high.try_to_int())
+    print(high.try_to_uint64())
+    print(high.try_to_uint8())
+    let neg: Int8 = -1
+    print(neg.to_int())
+    print(neg.wrap_to_uint8())
+    print(neg.try_to_uint64())
+    print((-1).try_to_uint64())
+    let byte: Byte = 255
+    print(byte.to_int())
+    print(byte.try_to_int8())
+    print(byte.try_to_int16())
+}

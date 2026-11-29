@@ -1,4 +1,9 @@
 // spec: 4.7
+fn replace(inout xs: [Str]) -> Int {
+    xs = ["new"]
+    0
+}
+
 fn main() uses io {
     let xs = [5, 3, 8, 1]
     print(xs[0])
@@ -10,4 +15,12 @@ fn main() uses io {
     let m = {"a": 1}
     print(m["a"])
     print(m.get("b"))
+    var words = ["old"]
+    print(words[replace(inout words)])
+    let i = 0
+    print(words[i])
+    print(xs[(i + 2) * 2 - 1])
+    words = ["before"]
+    print(words[i + replace(inout words)])
+    print(words[i])
 }

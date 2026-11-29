@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use vow_diag::{close_matches, Diagnostic, Safety, Span};
-use vow_hir::items::{item_info, ItemKind, Vis};
-use vow_hir::modules::{module_of, Def};
+use vow_hir::items::{item_info, ItemKind};
+use vow_hir::modules::Def;
 use vow_hir::ItemId;
 use vow_syntax::{SyntaxKind::*, SyntaxNode};
 
@@ -882,7 +882,6 @@ impl Infer<'_> {
                 }
             })
         };
-        let other_module = module_of(self.db, sid.file(self.db)) != self.names.module;
         let mut seen: Vec<String> = Vec::new();
         for f in n.children_of(STRUCT_LIT_FIELD) {
             let Some(name) = ident(&f) else { continue };
@@ -923,10 +922,10 @@ impl Infer<'_> {
                             self.coerce(&t, &ft, name.span());
                         }
                     }
-                    if other_module && field.vis == Vis::Private {
+                    if !self.field_visible(sid, field.vis) {
                         let d = Diagnostic::error("E0203", self.loc(name.span()), format!("field `{fname}` of `{sname}` is private"))
                             .label("private field")
-                            .note(format!("only code in the module that declares `{sname}` can set its private fields; use a constructor function it provides, or mark the field `pub` there (2.12)"));
+                            .note(format!("use a constructor provided by the module that declares `{sname}` (2.12)"));
                         self.err(d);
                     }
                 }
@@ -941,19 +940,16 @@ impl Infer<'_> {
         let base = n.child(STRUCT_BASE).and_then(|b| exprs(&b).next());
         if let Some(b) = &base {
             self.check(b, &Ty::Named(sid, args.clone()));
-            // `..base` sets the remaining fields; private ones may only be
-            // set in the struct's module (2.12).
-            if other_module {
-                if let Some(f) = def
-                    .fields
-                    .iter()
-                    .find(|f| !seen.contains(&f.name) && f.vis == Vis::Private)
-                {
-                    let d = Diagnostic::error("E0203", self.loc(b.trimmed_span()), format!("`..` sets field `{}` of `{sname}`, which is private", f.name))
+            // A base update sets every omitted field and requires access to each one.
+            if let Some(f) = def
+                .fields
+                .iter()
+                .find(|f| !seen.contains(&f.name) && !self.field_visible(sid, f.vis))
+            {
+                let d = Diagnostic::error("E0203", self.loc(b.trimmed_span()), format!("`..` sets field `{}` of `{sname}`, which is private", f.name))
                         .label("sets a private field")
-                        .note(format!("only code in the module that declares `{sname}` can set its private fields; use a function that module provides to make the changed copy (2.12)"));
-                    self.err(d);
-                }
+                        .note(format!("use a function provided by the module that declares `{sname}` to make the changed copy (2.12)"));
+                self.err(d);
             }
         } else {
             let missing: Vec<&str> = def
@@ -1173,7 +1169,7 @@ impl Infer<'_> {
                 )
                 .items
                 .iter()
-                .filter(|i| i.3 != Vis::Private)
+                .filter(|i| self.is_visible(i.3, m))
                 .map(|i| i.0.clone())
                 .collect();
                 let close = close_matches(name, names.iter().map(String::as_str));

@@ -9,9 +9,9 @@
 //! # Layouts
 //!
 //! A list (and a string buffer or builder, which is a list of bytes) is one
-//! cell whose payload is [`ListPayload`]. Every list shares the descriptor
-//! [`LIST_TYPE`]: its children are found through the element visitor stored
-//! in the payload, and its finalizer frees the element buffer.
+//! cell whose payload is [`ListPayload`]. Lists with separate buffers use [`LIST_TYPE`],
+//! which visits their elements and frees the buffer. Small inline byte
+//! buffers have neither children nor a separate buffer to free.
 //!
 //! A string value is [`StrValue`]: the buffer cell (null for a string
 //! constant), a pointer to the first byte, and a length.
@@ -96,6 +96,14 @@ fn payload(c: *mut VowCell) -> *mut ListPayload {
     unsafe { c.cast::<u8>().add(VOW_CELL_HEADER).cast() }
 }
 
+// Short byte buffers fit after ListPayload in the same cell. They own no
+// separate allocation until a write grows them beyond their initial capacity.
+static INLINE_BYTES_TYPE: VowCellType = VowCellType {
+    children: None,
+    finalize: None,
+};
+const MAX_INLINE_BYTES: u64 = 32;
+
 /// A new empty list with room for `cap` elements.
 #[no_mangle]
 pub extern "C" fn vow_list_new(
@@ -104,20 +112,34 @@ pub extern "C" fn vow_list_new(
     elem_align: u32,
     elem_visit: Option<VowElemVisit>,
 ) -> *mut VowCell {
-    let c = vow_rt_alloc(&LIST_TYPE, std::mem::size_of::<ListPayload>() as u64);
+    let inline = (1..=MAX_INLINE_BYTES).contains(&cap)
+        && elem_size == 1
+        && elem_align == 1
+        && elem_visit.is_none();
+    let inline_cap = if inline { cap.max(4) } else { 0 };
+    let ty = if inline {
+        &INLINE_BYTES_TYPE
+    } else {
+        &LIST_TYPE
+    };
+    let c = vow_rt_alloc(ty, std::mem::size_of::<ListPayload>() as u64 + inline_cap);
     let p = payload(c);
-    // SAFETY: the payload is ours and large enough.
+    // SAFETY: the cell contains the header and, for inline storage, the bytes after it.
     unsafe {
         p.write(ListPayload {
             len: 0,
-            cap: 0,
-            data: std::ptr::null_mut(),
+            cap: inline_cap,
+            data: if inline {
+                p.add(1).cast()
+            } else {
+                std::ptr::null_mut()
+            },
             elem_size,
             elem_align: elem_align.max(1),
             elem_visit,
         });
     }
-    if cap > 0 {
+    if cap > inline_cap {
         grow(c, cap);
     }
     c
@@ -125,11 +147,15 @@ pub extern "C" fn vow_list_new(
 
 /// Makes room for at least `want` elements. The cell must be unique.
 fn grow(c: *mut VowCell, want: u64) {
+    if want > unsafe { (*payload(c)).cap } {
+        grow_allocation(c, want);
+    }
+}
+
+#[cold]
+fn grow_allocation(c: *mut VowCell, want: u64) {
     // SAFETY: the caller owns the unique cell.
     let p = unsafe { &mut *payload(c) };
-    if want <= p.cap {
-        return;
-    }
     let new_cap = want.max(p.cap.saturating_mul(2)).max(4);
     let es = p.elem_size as u64;
     let Some(bytes) = new_cap.checked_mul(es).filter(|b| *b <= isize::MAX as u64) else {
@@ -140,7 +166,16 @@ fn grow(c: *mut VowCell, want: u64) {
         return;
     }
     let a = p.elem_align as usize;
-    p.data = if p.data.is_null() {
+    p.data = if unsafe { std::ptr::eq((*c).ty, &INLINE_BYTES_TYPE) } {
+        let data = vow_alloc(bytes as usize, a).cast();
+        // SAFETY: the unique byte cell owns its inline data and the new
+        // allocation fits all live bytes. Its finalizer now owns that allocation.
+        unsafe {
+            std::ptr::copy_nonoverlapping(p.data, data, p.len as usize);
+            (*c).ty = &LIST_TYPE;
+        }
+        data
+    } else if p.data.is_null() {
         vow_alloc(bytes as usize, a).cast()
     } else {
         // SAFETY: data was allocated with cap * es bytes and alignment a.
@@ -154,9 +189,13 @@ fn grow(c: *mut VowCell, want: u64) {
 #[no_mangle]
 pub unsafe extern "C" fn vow_list_unique(cell: *mut *mut VowCell) {
     let c = *cell;
-    if vow_rt_is_unique(c) != 0 {
-        return;
+    if vow_rt_is_unique(c) == 0 {
+        copy_shared_list(cell, c);
     }
+}
+
+#[inline(never)]
+unsafe fn copy_shared_list(cell: *mut *mut VowCell, c: *mut VowCell) {
     let p = &*payload(c);
     let n = vow_list_new(p.len, p.elem_size, p.elem_align, p.elem_visit);
     let q = &mut *payload(n);
@@ -192,6 +231,57 @@ extern "C" fn drop_visit(c: *mut VowCell) {
 /// update the length; such elements never carry an `elem_visit`.
 unsafe fn elem(p: &ListPayload, i: u64) -> *mut u8 {
     p.data.add((i * p.elem_size as u64) as usize)
+}
+
+/// The compiler selects the entry point for the list's exact element type.
+/// Equal built-in integers have identical representations.
+unsafe fn sort_integer_list<T: Ord>(cell: *mut *mut VowCell) {
+    if (*payload(*cell)).len < 2 {
+        return;
+    }
+    vow_list_unique(cell);
+    let p = &mut *payload(*cell);
+    std::slice::from_raw_parts_mut(p.data.cast::<T>(), p.len as usize).sort_unstable();
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i8(cell: *mut *mut VowCell) {
+    sort_integer_list::<i8>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i16(cell: *mut *mut VowCell) {
+    sort_integer_list::<i16>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i32(cell: *mut *mut VowCell) {
+    sort_integer_list::<i32>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_i64(cell: *mut *mut VowCell) {
+    sort_integer_list::<i64>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u8(cell: *mut *mut VowCell) {
+    sort_integer_list::<u8>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u16(cell: *mut *mut VowCell) {
+    sort_integer_list::<u16>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u32(cell: *mut *mut VowCell) {
+    sort_integer_list::<u32>(cell);
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn vow_list_sort_u64(cell: *mut *mut VowCell) {
+    sort_integer_list::<u64>(cell);
 }
 
 /// Appends the element at `src` (moved in).
@@ -340,15 +430,38 @@ fn new_str(b: &[u8]) -> StrValue {
 /// Appends `len` bytes to a byte list (a string builder).
 #[no_mangle]
 pub unsafe extern "C" fn vow_bytes_push(cell: *mut *mut VowCell, src: *const u8, len: u64) {
+    if len == 0 {
+        return;
+    }
     vow_list_unique(cell);
     let c = *cell;
     let n = (*payload(c)).len;
     grow(c, n + len);
     let p = &mut *payload(c);
-    if len > 0 {
-        std::ptr::copy_nonoverlapping(src, p.data.add(p.len as usize), len as usize);
-    }
+    let dst = p.data.add(p.len as usize);
+    copy_bytes(src, dst, len as usize);
     p.len += len;
+}
+
+// Short dynamic copies avoid an out-of-line memcpy on targets where libc
+// does not inline them. A zero-length slice may have a null data pointer.
+#[inline]
+unsafe fn copy_bytes(src: *const u8, dst: *mut u8, len: usize) {
+    match len {
+        0 => (),
+        1 => *dst = *src,
+        2..=3 => copy_ends::<2>(src, dst, len),
+        4..=7 => copy_ends::<4>(src, dst, len),
+        8..=16 => copy_ends::<8>(src, dst, len),
+        _ => std::ptr::copy_nonoverlapping(src, dst, len),
+    }
+}
+
+// Each fixed-size copy stays within the slice. For N <= len <= 2*N
+// the two writes cover every byte, even when the ends overlap.
+unsafe fn copy_ends<const N: usize>(src: *const u8, dst: *mut u8, len: usize) {
+    std::ptr::copy_nonoverlapping(src, dst, N);
+    std::ptr::copy_nonoverlapping(src.add(len - N), dst.add(len - N), N);
 }
 
 unsafe fn bytes<'a>(p: *const u8, len: u64) -> &'a [u8] {
@@ -359,16 +472,58 @@ unsafe fn bytes<'a>(p: *const u8, len: u64) -> &'a [u8] {
     }
 }
 
+#[path = "../../../compiler/vow_ir/src/hash.rs"]
+mod hash;
+
+/// Mix the bytes of a string slice and its length into the supplied hash state.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_hash(p: *const u8, n: u64, seed: i64) -> i64 {
+    hash::string(bytes(p, n), seed)
+}
+
 /// Compares two strings by bytes: -1, 0 or 1.
 #[no_mangle]
 pub unsafe extern "C" fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u64) -> i64 {
     bytes(a, an).cmp(bytes(b, bn)) as i8 as i64
 }
 
+/// Checks byte equality without ordering the strings. Small strings can be
+/// compared with two overlapping word loads, including unaligned slices.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_eq(a: *const u8, an: u64, b: *const u8, bn: u64) -> u8 {
+    if an != bn {
+        return 0;
+    }
+    if a == b || an == 0 {
+        return 1;
+    }
+    if (4..=8).contains(&an) {
+        let end = an as usize - 4;
+        let word = |p: *const u8| p.cast::<u32>().read_unaligned();
+        return ((word(a) == word(b)) & (word(a.add(end)) == word(b.add(end)))) as u8;
+    }
+    (bytes(a, an) == bytes(b, bn)) as u8
+}
+
 /// A byte list with a copy of the string's bytes.
 #[no_mangle]
 pub unsafe extern "C" fn vow_str_bytes(p: *const u8, n: u64) -> *mut VowCell {
     bytes_list(bytes(p, n))
+}
+
+/// Return an owned byte list. A whole buffer can be shared because list
+/// mutation detaches it. Literals and partial windows need their own list.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_value_bytes(value: *const StrValue) -> *mut VowCell {
+    let s = &*value;
+    if !s.cell.is_null() {
+        let buffer = &*payload(s.cell);
+        if buffer.data.cast_const() == s.ptr && buffer.len == s.len {
+            vow_rt_dup(s.cell);
+            return s.cell;
+        }
+    }
+    vow_str_bytes(s.ptr, s.len)
 }
 
 /// Upper- (`upper` nonzero) or lower-case mapping of a string.
@@ -388,6 +543,46 @@ pub unsafe extern "C" fn vow_str_case(p: *const u8, n: u64, upper: u8, out: *mut
 pub unsafe extern "C" fn vow_str_class(p: *const u8, n: u64, class: i64) -> u8 {
     let s = String::from_utf8_lossy(bytes(p, n));
     fmt::all_in_class(&s, class) as u8
+}
+
+/// Appends a decimal integer without constructing an intermediate Str.
+#[no_mangle]
+pub unsafe extern "C" fn vow_builder_push_int(cell: *mut *mut VowCell, x: i64, unsigned_value: u8) {
+    let mut buf = [0; 20];
+    let digits = fmt::integer(x, unsigned_value != 0, &mut buf);
+    vow_bytes_push(cell, digits.as_ptr(), digits.len() as u64);
+}
+
+/// Allocate one finished string for a UTF-8 prefix followed by decimal digits.
+#[no_mangle]
+pub unsafe extern "C" fn vow_str_append_int(
+    prefix: *const u8,
+    len: u64,
+    x: i64,
+    unsigned_value: u8,
+    out: *mut StrValue,
+) {
+    let mut buf = [0; 20];
+    let digits = fmt::integer(x, unsigned_value != 0, &mut buf);
+    let size = len
+        .checked_add(digits.len() as u64)
+        .unwrap_or_else(|| crate::alloc::vow_panic("out of memory"));
+    let cell = vow_list_new(size, 1, 1, None);
+    let p = &mut *payload(cell);
+    copy_bytes(prefix, p.data, len as usize);
+    copy_bytes(digits.as_ptr(), p.data.add(len as usize), digits.len());
+    p.len = size;
+    out.write(StrValue {
+        cell,
+        ptr: p.data,
+        len: size,
+    });
+}
+
+/// Formats the 64-bit bit pattern as a signed or unsigned decimal.
+#[no_mangle]
+pub unsafe extern "C" fn vow_int_to_str(x: i64, unsigned_value: u8, out: *mut StrValue) {
+    out.write(new_str(fmt::integer(x, unsigned_value != 0, &mut [0; 20])));
 }
 
 /// The printed form of a float (spec 2.17).
@@ -548,40 +743,44 @@ unsafe fn text<'a>(p: *const u8, n: u32) -> &'a str {
 /// whose return address maps to a source location.
 unsafe fn trace(fp: *const usize) -> String {
     let t = TABLE.load(Ordering::SeqCst);
-    if t.is_null() || fp.is_null() {
+    if t.is_null() {
         return String::new();
     }
     let t = &*t;
     let index = Index::new(t);
     let mut frames = Vec::new();
-    let mut fp = fp;
     let mut first = true;
     // Deep recursion repeats a few return addresses.
     let mut last: Option<(usize, &TraceLoc)> = None;
-    loop {
-        let ret = *fp.add(1);
+    let mut visit = |ret: usize| {
         let loc = match last {
             Some((a, loc)) if a == ret => loc,
             _ => {
                 let Some(loc) = index.lookup(t, ret.wrapping_sub(1)) else {
-                    break;
+                    return false;
                 };
                 last = Some((ret, loc));
                 loc
             }
         };
-        let file = text(loc.file, loc.file_len);
-        if file == "<caller>" && first {
-            // A precondition: blame the call site.
-        } else if loc.line != 0 {
+        if loc.line != 0 && !(first && text(loc.file, loc.file_len) == "<caller>") {
             frames.push(loc);
         }
         first = false;
-        let next = *fp as *const usize;
-        if next.is_null() || next <= fp {
-            break;
+        true
+    };
+    if fp.is_null() {
+        #[cfg(windows)]
+        walk_windows_frames(&mut visit);
+    } else {
+        let mut fp = fp;
+        while visit(*fp.add(1)) {
+            let next = *fp as *const usize;
+            if next.is_null() || next <= fp {
+                break;
+            }
+            fp = next;
         }
-        fp = next;
     }
     let mut s = String::new();
     for (i, loc) in frames.iter().enumerate() {
@@ -601,6 +800,64 @@ unsafe fn trace(fp: *const usize) -> String {
         }
     }
     s
+}
+
+/// LLVM uses Windows unwind metadata for both supported architectures.
+#[cfg(windows)]
+fn walk_windows_frames(mut visit: impl FnMut(usize) -> bool) {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        RtlCaptureContext, RtlLookupFunctionEntry, RtlVirtualUnwind, CONTEXT,
+    };
+
+    #[repr(C, align(16))]
+    struct AlignedContext(CONTEXT);
+
+    #[cfg(target_arch = "x86_64")]
+    let position = |ctx: &CONTEXT| (ctx.Rip, ctx.Rsp);
+    #[cfg(target_arch = "aarch64")]
+    let position = |ctx: &CONTEXT| (ctx.Pc as usize, ctx.Sp as usize);
+
+    let mut context = AlignedContext(CONTEXT::default());
+    // SAFETY: Windows writes this thread's register state into an aligned CONTEXT.
+    unsafe { RtlCaptureContext(&mut context.0) };
+    let mut started = false;
+    loop {
+        let (pc, sp) = position(&context.0);
+        if pc == 0 {
+            break;
+        }
+        if visit(pc as usize) {
+            started = true;
+        } else if started {
+            break;
+        }
+
+        let mut base = 0;
+        // SAFETY: pc comes from the current thread's context. The lookup
+        // supplies the image base and metadata for precisely this frame.
+        let entry = unsafe { RtlLookupFunctionEntry(pc, &mut base, std::ptr::null_mut()) };
+        if entry.is_null() {
+            break;
+        }
+        let mut handler = std::ptr::null_mut();
+        let mut frame = 0;
+        unsafe {
+            RtlVirtualUnwind(
+                0,
+                base,
+                pc,
+                entry,
+                &mut context.0,
+                &mut handler,
+                &mut frame,
+                std::ptr::null_mut(),
+            );
+        }
+        let (next_pc, next_sp) = position(&context.0);
+        if next_sp < sp || (next_sp == sp && next_pc == pc) {
+            break;
+        }
+    }
 }
 
 /// Frames kept at each end of a long panic trace (spec 10.5).

@@ -576,8 +576,8 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
         };
         let str_ty = || self.find_ty(&Type::Str).unwrap_or(TyId(0));
         match i {
-            StrSlice | StrFromBytes | StrCase | SbFinish | FloatToStr | FloatFixed | ReadStdin
-            | ReadStdinLine => str_ty(),
+            StrSlice | StrFromBytes | StrCase | SbFinish | IntToStr | StrAppendInt | FloatToStr
+            | FloatFixed | ReadStdin | ReadStdinLine => str_ty(),
             ListSlice | Cast => arg_ty(0),
             ListGet | ListPop | ListRemove => match self.ty(arg_ty(0)) {
                 Type::List(e) => *e,
@@ -1238,6 +1238,11 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 let (_, n) = self.str_parts(&args[0]);
                 Val::Scalar(self.int_to(n, t))
             }
+            StrHash => {
+                let (p, n) = self.str_parts(&args[0]);
+                let seed = self.arg_i64(&args[1]);
+                Val::Scalar(self.fx.rt(self.be, "vow_str_hash", &[p, n, seed])[0])
+            }
             StrByte => {
                 let (p, n) = self.str_parts(&args[0]);
                 let k = self.arg_i64(&args[1]);
@@ -1283,12 +1288,13 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
             StrEq | StrCmp => {
                 let (p1, n1) = self.str_parts(&args[0]);
                 let (p2, n2) = self.str_parts(&args[1]);
-                let r = self.fx.rt(self.be, "vow_str_cmp", &[p1, n1, p2, n2])[0];
-                if i == StrEq {
-                    Val::Scalar(self.fx.b.ins().icmp_imm_s(IntCC::Equal, r, 0))
+                let symbol = if i == StrEq {
+                    "vow_str_eq"
                 } else {
-                    Val::Scalar(self.int_to(r, t))
-                }
+                    "vow_str_cmp"
+                };
+                let r = self.fx.rt(self.be, symbol, &[p1, n1, p2, n2])[0];
+                Val::Scalar(self.int_to(r, t))
             }
             StrFromBytes | SbFinish => {
                 let cell = self.arg_val(&args[0]).v();
@@ -1301,8 +1307,8 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 Val::Mem(a)
             }
             StrBytes => {
-                let (p, n) = self.str_parts(&args[0]);
-                Val::Scalar(self.fx.rt(self.be, "vow_str_bytes", &[p, n])[0])
+                let value = self.arg_val(&args[0]).v();
+                Val::Scalar(self.fx.rt(self.be, "vow_str_value_bytes", &[value])[0])
             }
             StrCase => {
                 let (p, n) = self.str_parts(&args[0]);
@@ -1336,6 +1342,14 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 let sb = self.arg_addr(&args[0]);
                 let (p, n) = self.str_parts(&args[1]);
                 self.fx.rt(self.be, "vow_bytes_push", &[sb, p, n]);
+                Val::Zst
+            }
+            SbPushInt => {
+                let sb = self.arg_addr(&args[0]);
+                let x = self.arg_val(&args[1]).v();
+                let unsigned = self.arg_val(&args[2]).v();
+                self.fx
+                    .rt(self.be, "vow_builder_push_int", &[sb, x, unsigned]);
                 Val::Zst
             }
             SbPushByte => {
@@ -1459,6 +1473,13 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 self.fx.rt(self.be, "vow_list_truncate", &[xs, k]);
                 Val::Zst
             }
+            TryListSum => Val::Scalar(self.fx.iconst(types::I8, 0)),
+            ListSortInteger(kind) => {
+                let xs = self.arg_addr(&args[0]);
+                self.fx
+                    .rt(self.be, vow_ir::ir::integer_sort_symbol(kind), &[xs]);
+                Val::Zst
+            }
             ListSwap => {
                 let cur = self.arg_val(&args[0]).v();
                 let n = self.list_len(cur);
@@ -1516,6 +1537,33 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 v
             }
             Cast => self.arg_val(&args[0]),
+            StrAppendInt => {
+                let (p, len) = self.str_parts(&args[0]);
+                let x = self.arg_val(&args[1]).v();
+                let unsigned = self.arg_val(&args[2]).v();
+                self.str_out("vow_str_append_int", vec![p, len, x, unsigned], t)
+            }
+            IntToStr => {
+                let x = self.arg_val(&args[0]).v();
+                let unsigned = self.arg_val(&args[1]).v();
+                self.str_out("vow_int_to_str", vec![x, unsigned], t)
+            }
+            FloatBits => {
+                let ft = self.arg_ty(&args[0]);
+                let x = self.arg_val(&args[0]).v();
+                let narrow = matches!(self.ty(ft), Type::Float { bits: 32 });
+                let ty = if narrow { types::I32 } else { types::I64 };
+                let bits =
+                    self.fx
+                        .b
+                        .ins()
+                        .bitcast(ty, cranelift_codegen::ir::MemFlagsData::new(), x);
+                Val::Scalar(if narrow {
+                    self.fx.b.ins().sextend(types::I64, bits)
+                } else {
+                    bits
+                })
+            }
             FloatToStr => {
                 let ft = self.arg_ty(&args[0]);
                 let x = self.arg_val(&args[0]).v();
@@ -1570,7 +1618,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                     Trunc => ins.trunc(x),
                     Abs => ins.fabs(x),
                     _ => {
-                        let k = self.fx.iconst(types::I32, float_fn_index(op) as i64);
+                        let k = self.fx.iconst(types::I32, op.runtime_index() as i64);
                         self.fx.rt(self.be, "vow_float_math", &[k, x, y])[0]
                     }
                 };
@@ -1801,30 +1849,5 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
             let msg = self.name_msg(to);
             self.fx.trap_if(self.be, bad, 7, [z, z, z], Some(msg));
         }
-    }
-}
-
-/// The index `vow_float_math` takes for a function.
-fn float_fn_index(f: FloatFn) -> u32 {
-    use FloatFn::*;
-    match f {
-        Sqrt => 0,
-        Floor => 1,
-        Ceil => 2,
-        Round => 3,
-        Trunc => 4,
-        Abs => 5,
-        Exp => 6,
-        Ln => 7,
-        Log10 => 8,
-        Log2 => 9,
-        Sin => 10,
-        Cos => 11,
-        Tan => 12,
-        Asin => 13,
-        Acos => 14,
-        Atan => 15,
-        Pow => 16,
-        Atan2 => 17,
     }
 }

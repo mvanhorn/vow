@@ -99,6 +99,13 @@ fn timeout(ms: i64) -> Option<Duration> {
 }
 
 pub struct VowTcpStream(pub(crate) TcpStream);
+
+impl VowTcpStream {
+    #[doc(hidden)]
+    pub fn into_inner(self) -> TcpStream {
+        self.0
+    }
+}
 pub struct VowTcpListener(TcpListener);
 pub struct VowUdpSocket(UdpSocket);
 
@@ -523,11 +530,13 @@ pub unsafe extern "C" fn vow_udp_close(u: *mut VowUdpSocket) {
 }
 
 #[cfg(unix)]
-pub(crate) fn raw_of<T: std::os::fd::AsRawFd>(s: &T) -> u64 {
+#[doc(hidden)]
+pub fn raw_of<T: std::os::fd::AsRawFd>(s: &T) -> u64 {
     s.as_raw_fd() as u64
 }
 
 #[cfg(windows)]
-pub(crate) fn raw_of<T: std::os::windows::io::AsRawSocket>(s: &T) -> u64 {
+#[doc(hidden)]
+pub fn raw_of<T: std::os::windows::io::AsRawSocket>(s: &T) -> u64 {
     s.as_raw_socket()
 }

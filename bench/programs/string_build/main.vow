@@ -1,0 +1,17 @@
+fn main() uses io {
+    let labels = ["ready", "café", "busy", "東京"]
+    var report = StrBuilder.new()
+    for row in 0..250000 {
+        report.push(row)
+        report.push_str(": ")
+        report.push_str(labels[row % 4])
+        report.push_str("\n")
+    }
+    let text = report.finish()
+    let bytes = text.bytes()
+    var checksum = 0
+    for i in 0..bytes.len() {
+        checksum += (i % 251 + 1) * bytes[i].to_int()
+    }
+    print("{text.len()} {checksum}")
+}

@@ -295,6 +295,8 @@ The `vow` command provides:
 
 `--backend cranelift` and `--backend llvm` choose the code generator for `run`, `build` and `test`. The default is Cranelift for development builds and LLVM for `--release`. A program's observable behavior, including output, exit codes, panic messages and traces, is the same on both backends; only speed and binary size differ.
 
+`vow build --debugger` selects LLVM and emits source-level debug information without optimization. Adding `--release` enables release optimization. Keep the matching `.pdb` beside a Windows executable or the matching `.dSYM` beside a macOS executable when moving it to another machine.
+
 `vow query` answers, as JSON, these questions: `definition <file>:<line>:<col>`, `references`, `callers <function>`, `type <file>:<line>:<col>`, `effects <function>` (the effects of every instantiation, through the whole call graph), and `contracts <function>`. `vow mcp` serves the same questions as MCP tools over standard input and output.
 
 `vow fmt --print` writes the formatted text to standard output instead of changing files; `-` as the path reads standard input.

@@ -1,4 +1,14 @@
 // spec: 2.5, 4.7, 15.2
+struct Label { text: Str }
+impl Label {
+    fn len(self) -> Int { 42 }
+}
+
+fn next_text(inout calls: Int) -> Str {
+    calls += 1
+    "x東京"[1..7]
+}
+
 fn main() uses io {
     let s = "héllo"
     print(s.len())
@@ -18,4 +28,8 @@ fn main() uses io {
     print("4x".parse_int().is_none())
     print("hello world".find("o"))
     print(["a", "b"].join("-"))
+    var calls = 0
+    print(Str.len(next_text(inout calls)))
+    print(calls)
+    print(Label { text: s }.len())
 }

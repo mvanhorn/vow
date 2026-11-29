@@ -831,6 +831,12 @@ impl<'l, 'a> FnCx<'l, 'a> {
             if let (Some(base), Some(k)) = (es2.first(), es2.get(1)) {
                 let bt = self.node_vty(base);
                 if self.l.is_head(&bt, self.l.b.map) {
+                    if self
+                        .map_read_modify_write(&bt, base, k, value, loc)
+                        .is_some()
+                    {
+                        return;
+                    }
                     let pe = self.place_expr(base);
                     let kv = self.expr(k);
                     let vv = self.expr(value);
@@ -908,25 +914,172 @@ impl<'l, 'a> FnCx<'l, 'a> {
         self.close(wbs);
     }
 
+    /// Reuse the lookup in m[k] = m.get_or(k, default) <op> rhs. Both paths
+    /// must name the same bindings. Only builtin key comparisons and scalar
+    /// operands with no side effects can participate: user code between the
+    /// read and the write could change the table and invalidate the slot.
+    fn map_read_modify_write(
+        &mut self,
+        map_ty: &Ty,
+        base: &SyntaxNode,
+        key_node: &SyntaxNode,
+        value: &SyntaxNode,
+        loc: u32,
+    ) -> Option<()> {
+        let Ty::Named(_, types) = map_ty else {
+            return None;
+        };
+        let [key_ty, val_ty] = types.as_ref() else {
+            return None;
+        };
+        if value.kind() != BIN_EXPR
+            || !self.is_prim_num(val_ty)
+            || !(self.is_prim_scalar(key_ty) || self.l.is_head(key_ty, self.l.b.str_))
+        {
+            return None;
+        }
+        let mut operands = exprs(value);
+        let call = operands.next()?;
+        let rhs = operands.next()?;
+        let simple = |n: &SyntaxNode| n.kind() == LITERAL || self.named_local(n).is_some();
+        if call.kind() != METHOD_CALL_EXPR || !simple(&rhs) {
+            return None;
+        }
+        let op = value
+            .child_tokens()
+            .find(|t| {
+                matches!(
+                    t.kind(),
+                    PLUS | MINUS | STAR | SLASH | PERCENT | AMP | PIPE | CARET | SHL | SHR
+                )
+            })?
+            .kind();
+        let map = self.named_local(base)?;
+        let key = self.named_local(key_node)?;
+        if self.named_local(&call.children().next()?) != Some(map) {
+            return None;
+        }
+        let span = call.trimmed_span();
+        let rec = self.rec.rec.calls.get(&(span.start, span.end))?;
+        let item = rec.item?;
+        if !rec.method
+            || !vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+            || info(self.l.db, item)?.name != "get_or"
+        {
+            return None;
+        }
+        let args = call.child(ARG_LIST)?;
+        let mut args = args.children_of(ARG);
+        let read_key = exprs(&args.next()?).next()?;
+        let default = exprs(&args.next()?).next()?;
+        if self.named_local(&read_key) != Some(key) || !simple(&default) {
+            return None;
+        }
+
+        let find = self.l.prelude_item("__map_find")?;
+        let write = self.l.prelude_item("__map_store_at")?;
+        let Type::Struct { fields, .. } = self.l.p.types.get(self.f.local_ty(map)) else {
+            return None;
+        };
+        let field = fields.iter().position(|(name, _)| name == "vals")?;
+        let values = Place {
+            local: map,
+            proj: vec![Proj::Field(field as u32)],
+        };
+        let find = self.l.func(find, Subst::default().with(find, types));
+        let write = self.l.func(write, Subst::default().with(write, types));
+        let default = self.expr(&default);
+        let map_arg = Arg::Val(Operand::Copy(map));
+        let key_arg = Arg::Val(Operand::Copy(key));
+        let int = self.l.int_ty();
+        let val = self.l.ty(val_ty);
+        let unit = self.l.unit();
+        let read_loc = self.loc_of(&call);
+        let slot = self.call_fn(find, vec![map_arg, key_arg.clone()], int, read_loc);
+        let rhs = self.expr(&rhs);
+        let op_loc = self.loc_of(value);
+        let bool_ty = self.l.bool_ty();
+        let zero = self.int_const(0);
+        let found = self.tmp(
+            bool_ty,
+            Rvalue::BinOp(BinOp::Ge, slot.clone(), zero),
+            read_loc,
+        );
+        let hit = self.new_block();
+        let miss = self.new_block();
+        let done = self.new_block();
+        self.terminate(Terminator::If(found, hit, miss));
+
+        self.cur = hit;
+        // ListSet detaches shared values. Neither the keys nor the hash table
+        // change on a hit, and the lookup key is not stored a second time.
+        let list = self.tmp(
+            self.place_ty(&values),
+            Rvalue::Read(values.clone()),
+            read_loc,
+        );
+        let old = self.call_intr(
+            Intrinsic::ListGet,
+            vec![Arg::Borrow(list), Arg::Val(slot.clone())],
+            val,
+            read_loc,
+        );
+        let new = self.binary_values(op, val_ty, old, rhs.clone(), op_loc);
+        self.call_intr(
+            Intrinsic::ListSet,
+            vec![Arg::Inout(values), Arg::Val(slot.clone()), Arg::Val(new)],
+            unit,
+            loc,
+        );
+        self.goto_(done);
+
+        self.cur = miss;
+        let new = self.binary_values(op, val_ty, default, rhs, op_loc);
+        self.call_fn(
+            write,
+            vec![
+                Arg::Inout(Place::local(map)),
+                key_arg,
+                Arg::Val(new),
+                Arg::Val(slot),
+            ],
+            unit,
+            loc,
+        );
+        self.goto_(done);
+        self.cur = done;
+        Some(())
+    }
+
     // ----- Places -----
+
+    fn named_local(&self, n: &SyntaxNode) -> Option<LocalId> {
+        if !matches!(n.kind(), PATH_EXPR | SELF_EXPR) {
+            return None;
+        }
+        let span = n.first_token()?.span();
+        if let Some(local) = self
+            .rec
+            .rec
+            .uses
+            .get(&(span.start, span.end))
+            .and_then(|decl| self.vars.get(decl))
+        {
+            return Some(*local);
+        }
+        if n.kind() == SELF_EXPR {
+            self.self_local()
+        } else {
+            None
+        }
+    }
 
     /// The place an expression denotes, for writing.
     pub fn place_expr(&mut self, n: &SyntaxNode) -> PlaceExpr {
         match n.kind() {
             PATH_EXPR | SELF_EXPR => {
-                let tok = n.first_token();
-                if let Some(t) = tok {
-                    let s = t.span();
-                    if let Some(decl) = self.rec.rec.uses.get(&(s.start, s.end)).copied() {
-                        if let Some(l) = self.vars.get(&decl) {
-                            return PlaceExpr::Direct(Place::local(*l));
-                        }
-                    }
-                    if n.kind() == SELF_EXPR {
-                        if let Some(l) = self.self_local() {
-                            return PlaceExpr::Direct(Place::local(l));
-                        }
-                    }
+                if let Some(local) = self.named_local(n) {
+                    return PlaceExpr::Direct(Place::local(local));
                 }
                 self.temp_place(n)
             }
@@ -1343,6 +1496,29 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
     }
 
+    /// IR stores floats in an f64 slot. Round directly from the source to the
+    /// target width so a binary64 intermediate cannot erase a binary32 tie-break.
+    pub(super) fn numeric_literal(&self, token: &SyntaxToken, ty: TyId, negative: bool) -> Operand {
+        let target = self.l.p.types.get(ty);
+        let value = if token.kind() == INT {
+            let magnitude = int_value(token.text());
+            let n = if negative { -magnitude } else { magnitude };
+            match target {
+                Type::Float { bits: 32 } => Const::Float(f64::from(n as f32)),
+                Type::Float { .. } => Const::Float(n as f64),
+                _ => Const::Int(n),
+            }
+        } else {
+            let digits = token.text().replace('_', "");
+            let n = match target {
+                Type::Float { bits: 32 } => f64::from(digits.parse::<f32>().unwrap_or(0.0)),
+                _ => digits.parse::<f64>().unwrap_or(0.0),
+            };
+            Const::Float(if negative { -n } else { n })
+        };
+        Operand::Const(value, ty)
+    }
+
     fn literal(&mut self, n: &SyntaxNode, ty: TyId) -> Operand {
         let Some(t) = n.first_token() else {
             return self.unit_const();
@@ -1350,18 +1526,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
         match t.kind() {
             TRUE_KW => self.bool_const(true),
             FALSE_KW => self.bool_const(false),
-            INT => {
-                let v = int_value(t.text());
-                match self.l.p.types.get(ty) {
-                    Type::Float { .. } => Operand::Const(Const::Float(v as f64), ty),
-                    _ => Operand::Const(Const::Int(v), ty),
-                }
-            }
-            FLOAT => {
-                let s: String = t.text().chars().filter(|c| *c != '_').collect();
-                let v: f64 = s.parse().unwrap_or(0.0);
-                Operand::Const(Const::Float(v), ty)
-            }
+            INT | FLOAT => self.numeric_literal(&t, ty, false),
             _ => self.unit_const(),
         }
     }
@@ -1602,7 +1767,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             }
             Type::Float { bits } => {
                 let v = match (name.as_str(), bits) {
+                    ("PI", 32) => f64::from(std::f32::consts::PI),
                     ("PI", _) => std::f64::consts::PI,
+                    ("E", 32) => f64::from(std::f32::consts::E),
                     ("E", _) => std::f64::consts::E,
                     ("INFINITY", _) => f64::INFINITY,
                     ("NEG_INFINITY", _) => f64::NEG_INFINITY,
@@ -1823,7 +1990,64 @@ impl<'l, 'a> FnCx<'l, 'a> {
     ) -> Operand {
         let sig = fn_sig(self.l.db, item).sig.clone();
         let self_inout = sig.self_param == Some(true);
+        // The prelude length methods only read their receiver. Lower both call
+        // syntaxes directly so callers can use the length without an owned copy.
+        let receiver = match (recv, args) {
+            (Some(r), []) => Some(r),
+            (None, [r]) if c.inst.self_arg => Some(r),
+            _ => None,
+        };
+        if let (Some(r), Some(owner)) = (receiver, sig.owner) {
+            if vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+                && info(self.l.db, item).is_some_and(|i| i.name == "len")
+                && info(self.l.db, owner).is_some_and(|i| i.kind == ItemKind::Impl)
+            {
+                let imp = vow_types::lower::impl_def(self.l.db, owner);
+                let length = if self.l.is_head(&imp.self_ty, self.l.b.list) {
+                    Some(Intrinsic::ListLen)
+                } else if self.l.is_head(&imp.self_ty, self.l.b.str_) {
+                    Some(Intrinsic::StrLen)
+                } else {
+                    None
+                };
+                if let Some(length) = length {
+                    let value = self
+                        .named_local(r)
+                        .map(Operand::Copy)
+                        .unwrap_or_else(|| self.expr(r));
+                    return self.call_intr(length, vec![Arg::Borrow(value)], ty, loc);
+                }
+            }
+        }
         // Arguments, receiver first.
+        // A borrowed intrinsic parameter may refer directly to a local if
+        // evaluating the remaining arguments cannot change its value.
+        let borrowed = if !sig.has_body
+            && recv.is_none()
+            && !c.inout.contains(&true)
+            && vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+        {
+            match info(self.l.db, item) {
+                Some(i)
+                    if matches!(i.name.as_str(), "__hash" | "__eq")
+                        && args.first().is_some_and(|arg| {
+                            self.l.is_head(&self.node_vty(arg), self.l.b.str_)
+                        }) =>
+                {
+                    if i.name == "__eq" {
+                        &[0, 1][..]
+                    } else {
+                        &[0][..]
+                    }
+                }
+                Some(i) => {
+                    super::builtin::intrinsic_of(&i.name).map_or(&[][..], |(_, borrowed)| borrowed)
+                }
+                None => &[],
+            }
+        } else {
+            &[]
+        };
         let mut avs: Vec<Arg> = Vec::new();
         let mut wbs: Vec<Writeback> = Vec::new();
         if let Some(r) = recv {
@@ -1849,7 +2073,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 wbs.extend(w);
                 avs.push(Arg::Inout(p));
             } else {
-                let v = self.expr(a);
+                let local = if borrowed.contains(&i)
+                    && args[i + 1..]
+                        .iter()
+                        .all(|later| later.kind() == LITERAL || self.named_local(later).is_some())
+                {
+                    self.named_local(a)
+                } else {
+                    None
+                };
+                let v = local.map(Operand::Copy).unwrap_or_else(|| self.expr(a));
                 avs.push(Arg::Val(v));
             }
         }
@@ -1874,6 +2107,21 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let sig = fn_sig(self.l.db, item).sig.clone();
         let name = info(self.l.db, item).map(|i| i.name).unwrap_or_default();
         let std = vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db));
+        // These prelude methods operate modulo the receiver's bit width.
+        // Keeping that width also avoids checked conversions through signed Int.
+        if std && sig.self_param.is_some() && matches!(self.l.p.types.get(ty), Type::Int { .. }) {
+            let op = match name.as_str() {
+                "wrapping_add" => Some(BinOp::WAdd),
+                "wrapping_sub" => Some(BinOp::WSub),
+                "wrapping_mul" => Some(BinOp::WMul),
+                _ => None,
+            };
+            if let (Some(op), [Arg::Val(a), Arg::Val(b)]) = (op, avs.as_slice()) {
+                if self.op_ty(a) == ty && self.op_ty(b) == ty {
+                    return self.tmp(ty, Rvalue::BinOp(op, a.clone(), b.clone()), loc);
+                }
+            }
+        }
         // Intrinsics: bodyless standard library functions named `__...`.
         if std && !sig.has_body && name.starts_with("__") {
             let gargs: Vec<Ty> = generic_args.iter().map(|t| self.concrete(t)).collect();
@@ -1939,6 +2187,59 @@ impl<'l, 'a> FnCx<'l, 'a> {
     ) -> Operand {
         let stid = self.l.ty(st);
         let btid = self.l.ty(base);
+        // Convert from the receiver's own width and signedness. Going through
+        // Int first loses the upper half of UInt64 even for UInt64.to_uint64().
+        if vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+            && matches!(self.l.p.types.get(stid), Type::Int { .. })
+            && matches!(avs.as_slice(), [Arg::Val(_)])
+        {
+            let method = name
+                .strip_prefix("wrap_")
+                .or_else(|| name.strip_prefix("try_"))
+                .unwrap_or(name);
+            if matches!(
+                method,
+                "to_int"
+                    | "to_int8"
+                    | "to_int16"
+                    | "to_int32"
+                    | "to_int64"
+                    | "to_uint8"
+                    | "to_uint16"
+                    | "to_uint32"
+                    | "to_uint64"
+            ) {
+                if name.starts_with("try_") {
+                    return self.intrinsic("__try_convert", std::slice::from_ref(st), avs, ty, loc);
+                }
+                let op = if name.starts_with("wrap_") {
+                    Intrinsic::Wrap
+                } else {
+                    Intrinsic::Convert
+                };
+                return self.call_intr(op, avs, ty, loc);
+            }
+        }
+        // Formatting UInt64 uses all 64 bits, including values above Int.MAX.
+        if name == "to_str"
+            && matches!(
+                self.l.p.types.get(stid),
+                Type::Int {
+                    bits: 64,
+                    signed: false
+                }
+            )
+        {
+            if let Some(Arg::Val(v)) = avs.first() {
+                let unsigned = self.bool_const(true);
+                return self.call_intr(
+                    Intrinsic::IntToStr,
+                    vec![Arg::Val(v.clone()), Arg::Val(unsigned)],
+                    ty,
+                    loc,
+                );
+            }
+        }
         // A Float32 prints in its own shortest form, not as the widened Float.
         if name == "to_str" && matches!(self.l.p.types.get(stid), Type::Float { bits: 32 }) {
             if let Some(Arg::Val(v)) = avs.into_iter().next() {
@@ -2094,7 +2395,21 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let narrowed = self.call_intr(Intrinsic::Wrap, vec![Arg::Val(x.clone())], ti, loc);
         let back = self.call_intr(Intrinsic::Wrap, vec![Arg::Val(narrowed.clone())], fi, loc);
         let bt = self.l.bool_ty();
-        let same = self.call_intr_bin(BinOp::Eq, back, x, bt);
+        let mut same = self.call_intr_bin(BinOp::Eq, back, x.clone(), bt);
+        // A negative signed value can round-trip through unsigned bits (and
+        // vice versa). A fallible conversion must preserve the numeric value.
+        let signed_side = match (self.l.p.types.get(fi), self.l.p.types.get(ti)) {
+            (Type::Int { signed: true, .. }, Type::Int { signed: false, .. }) => Some((x, fi)),
+            (Type::Int { signed: false, .. }, Type::Int { signed: true, .. }) => {
+                Some((narrowed.clone(), ti))
+            }
+            _ => None,
+        };
+        if let Some((v, t)) = signed_side {
+            let nonnegative =
+                self.call_intr_bin(BinOp::Ge, v, Operand::Const(Const::Int(0), t), bt);
+            same = self.call_intr_bin(BinOp::And, same, nonnegative, bt);
+        }
         let yes = self.new_block();
         self.terminate(Terminator::If(same, yes, none));
         self.cur = yes;
@@ -2123,9 +2438,15 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 .error(format!("cannot generate code for `{}`", n.text().trim()));
             return self.unit_const();
         };
-        let bv = self.expr(&base);
-        let btid = self.op_ty(&bv);
-        let bl = self.into_local(bv, btid);
+        // Reading a field borrows its base. Copying a local aggregate here
+        // would retain and release every managed sibling as well.
+        let bl = if let Some(local) = self.named_local(&base) {
+            local
+        } else {
+            let value = self.expr(&base);
+            let base_ty = self.op_ty(&value);
+            self.into_local(value, base_ty)
+        };
         let p = Place {
             local: bl,
             proj: vec![proj],
@@ -2144,6 +2465,20 @@ impl<'l, 'a> FnCx<'l, 'a> {
         v
     }
 
+    /// Integer arithmetic on literals and locals can trap, but cannot replace
+    /// the indexed list. Check the operand types to exclude user operators.
+    fn read_only_index(&self, n: &SyntaxNode) -> bool {
+        if !self.l.is_head(&self.node_vty(n), self.l.b.int) {
+            return false;
+        }
+        match n.kind() {
+            LITERAL => true,
+            PATH_EXPR | SELF_EXPR => self.named_local(n).is_some(),
+            PAREN_EXPR | PREFIX_EXPR | BIN_EXPR => exprs(n).all(|e| self.read_only_index(&e)),
+            _ => false,
+        }
+    }
+
     fn index_value(&mut self, n: &SyntaxNode, ty: TyId, loc: u32) -> Operand {
         let es: Vec<SyntaxNode> = exprs(n).collect();
         if n.child(TYPE_ARGS).is_some() {
@@ -2158,10 +2493,17 @@ impl<'l, 'a> FnCx<'l, 'a> {
         };
         let bt = self.node_vty(base);
         let kt = self.node_vty(k);
-        let bv = self.expr(base);
-        let kv = self.expr(k);
         let b = self.l.b.clone();
         if self.l.is_head(&bt, b.list) && self.l.is_head(&kt, b.int) {
+            // An index expression can reassign the list. Borrow its local
+            // directly only when evaluating the index cannot change it.
+            let local = if self.read_only_index(k) {
+                self.named_local(base)
+            } else {
+                None
+            };
+            let bv = local.map(Operand::Copy).unwrap_or_else(|| self.expr(base));
+            let kv = self.expr(k);
             return self.call_intr(
                 Intrinsic::ListGet,
                 vec![Arg::Borrow(bv), Arg::Val(kv)],
@@ -2170,6 +2512,8 @@ impl<'l, 'a> FnCx<'l, 'a> {
             );
         }
         // Slicing by a range: a prelude helper, since a list has two `index`es.
+        let bv = self.expr(base);
+        let kv = self.expr(k);
         if self.l.is_head(&kt, b.range) {
             let (helper, sub) = if self.l.is_head(&bt, b.list) {
                 (
@@ -2294,17 +2638,8 @@ impl<'l, 'a> FnCx<'l, 'a> {
         // `-5` is a literal of the expected type.
         if op == Some(MINUS) && e.kind() == LITERAL {
             if let Some(t) = e.first_token() {
-                if t.kind() == INT {
-                    let v = -int_value(t.text());
-                    return match self.l.p.types.get(ty) {
-                        Type::Float { .. } => Operand::Const(Const::Float(v as f64), ty),
-                        _ => Operand::Const(Const::Int(v), ty),
-                    };
-                }
-                if t.kind() == FLOAT {
-                    let s: String = t.text().chars().filter(|c| *c != '_').collect();
-                    let v: f64 = s.parse().unwrap_or(0.0);
-                    return Operand::Const(Const::Float(-v), ty);
+                if matches!(t.kind(), INT | FLOAT) {
+                    return self.numeric_literal(&t, ty, true);
                 }
             }
         }
@@ -2371,8 +2706,56 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
         let at = self.node_vty(a);
         let av = self.expr(a);
+        if op == PLUS && self.l.is_head(&at, self.l.b.str_) {
+            if let Some((number, unsigned)) = self.decimal_suffix(b) {
+                let value = self.expr(&number);
+                let int = self.l.int_ty();
+                let bits = self.call_intr(Intrinsic::Wrap, vec![Arg::Val(value)], int, loc);
+                let unsigned = self.bool_const(unsigned);
+                return self.call_intr(
+                    Intrinsic::StrAppendInt,
+                    vec![Arg::Borrow(av), Arg::Val(bits), Arg::Val(unsigned)],
+                    ty,
+                    loc,
+                );
+            }
+        }
         let bv = self.expr(b);
         self.binary_values(op, &at, av, bv, loc)
+    }
+
+    /// Recognize the built-in integer conversion so concatenation can write
+    /// digits into the result's buffer without materializing a second string.
+    fn decimal_suffix(&self, call: &SyntaxNode) -> Option<(SyntaxNode, bool)> {
+        if call.kind() != METHOD_CALL_EXPR {
+            return None;
+        }
+        let span = call.trimmed_span();
+        let rec = self.rec.rec.calls.get(&(span.start, span.end))?;
+        let item = rec.item?;
+        if !rec.method
+            || !vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db))
+            || info(self.l.db, item)?.name != "to_str"
+        {
+            return None;
+        }
+        let receiver = call.children().next()?;
+        let ty = self.node_vty(&receiver);
+        if let Ty::Named(h, _) = &ty {
+            Some((receiver, !self.l.b.int_kind(*h)?.signed))
+        } else {
+            None
+        }
+    }
+
+    /// Implements Eq for collection keys and derived fields, including signed zeros and NaNs.
+    pub fn trait_eq(&mut self, t: &Ty, a: Operand, b: Operand, loc: u32) -> Operand {
+        let ty = self.l.ty(t);
+        if matches!(self.l.p.types.get(ty), Type::Float { .. }) {
+            self.call_method_named(t, "eq", vec![Arg::Val(a), Arg::Val(b)], loc)
+        } else {
+            self.binary_values(EQ2, t, a, b, loc)
+        }
     }
 
     /// Applies a binary operator to values of type `at`.
@@ -2765,6 +3148,49 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
     }
 
+    // Recognize a side-effect-free reduction by binding identity. The guard
+    // checks the actual range and initial value before bypassing the scalar loop.
+    fn indexed_sum(&self, pat: &SyntaxNode, body: &SyntaxNode) -> Option<(LocalId, LocalId)> {
+        let stmt = body.children().next()?;
+        if pat.kind() != BIND_PAT
+            || pat.children().next().is_some()
+            || body.children().count() != 1
+            || stmt.kind() != ASSIGN_STMT
+            || !stmt.child_tokens().any(|t| t.kind() == PLUSEQ)
+        {
+            return None;
+        }
+        let mut sides = exprs(&stmt);
+        let total = self.named_local(&sides.next()?)?;
+        let rhs = sides.next()?;
+        if rhs.kind() != INDEX_EXPR {
+            return None;
+        }
+        let mut operands = exprs(&rhs);
+        let list = self.named_local(&operands.next()?)?;
+        let index = operands.next()?;
+        let binding = ident(pat)?.span();
+        let span = index.trimmed_span();
+        if index.kind() != PATH_EXPR
+            || self.rec.rec.uses.get(&(span.start, span.end)) != Some(&(binding.start, binding.end))
+        {
+            return None;
+        }
+        let ty = self.f.local_ty(total);
+        if !matches!(
+            self.l.p.types.get(ty),
+            Type::Int {
+                bits: 64,
+                signed: true
+            }
+        ) || !matches!(self.l.p.types.get(self.f.local_ty(list)), Type::List(elem) if *elem == ty)
+            || self.f.params.contains(&(total, ParamMode::Inout))
+        {
+            return None;
+        }
+        Some((list, total))
+    }
+
     fn for_loop(&mut self, n: &SyntaxNode, label: Option<String>, head: BlockId, brk: BlockId) {
         let pat = n.children().find(|c| vow_types::pats::is_pattern(c.kind()));
         let Some(iter_e) = exprs(n).find(|e| e.kind() != BLOCK) else {
@@ -2786,7 +3212,6 @@ impl<'l, 'a> FnCx<'l, 'a> {
             let rl = self.into_local(rv, rt);
             let i = self.temp(etid);
             let hi = self.temp(etid);
-            let incl = self.temp(bt);
             self.assign(
                 i,
                 Rvalue::Read(Place {
@@ -2803,41 +3228,69 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 }),
                 loc,
             );
-            self.assign(
-                incl,
-                Rvalue::Read(Place {
-                    local: rl,
-                    proj: vec![Proj::Field(2)],
-                }),
-                loc,
-            );
-            // `done` stops an inclusive range at its end without overflow.
-            let done_flag = self.temp(bt);
-            let f = self.bool_const(false);
-            self.assign(done_flag, Rvalue::Use(f), loc);
-            self.goto_(head);
-            self.cur = head;
+            let exclusive = iter_e.kind() == RANGE_EXPR
+                && iter_e.child_tokens().any(|token| token.kind() == DOT2);
             let body_b = self.new_block();
-            let check = self.new_block();
-            self.terminate(Terminator::If(Operand::Copy(done_flag), brk, check));
-            self.cur = check;
-            let c_incl = self.new_block();
-            let c_excl = self.new_block();
-            self.terminate(Terminator::If(Operand::Copy(incl), c_incl, c_excl));
-            self.cur = c_incl;
-            let le = self.tmp(
-                bt,
-                Rvalue::BinOp(BinOp::Le, Operand::Copy(i), Operand::Copy(hi)),
-                loc,
-            );
-            self.terminate(Terminator::If(le, body_b, brk));
-            self.cur = c_excl;
-            let lt = self.tmp(
+            let done_flag = if exclusive {
+                let reduction = pat
+                    .as_ref()
+                    .zip(body.as_ref())
+                    .and_then(|(p, b)| self.indexed_sum(p, b));
+                if let Some((list, total)) = reduction.filter(|_| etid == int) {
+                    let ok = self.call_intr(
+                        Intrinsic::TryListSum,
+                        vec![
+                            Arg::Borrow(Operand::Copy(list)),
+                            Arg::Val(Operand::Copy(i)),
+                            Arg::Val(Operand::Copy(hi)),
+                            Arg::Inout(Place::local(total)),
+                        ],
+                        bt,
+                        loc,
+                    );
+                    self.terminate(Terminator::If(ok, brk, head));
+                } else {
+                    self.goto_(head);
+                }
+                self.cur = head;
+                None
+            } else {
+                let incl = self.temp(bt);
+                self.assign(
+                    incl,
+                    Rvalue::Read(Place {
+                        local: rl,
+                        proj: vec![Proj::Field(2)],
+                    }),
+                    loc,
+                );
+                let done = self.temp(bt);
+                let f = self.bool_const(false);
+                self.assign(done, Rvalue::Use(f), loc);
+                self.goto_(head);
+                self.cur = head;
+                let check = self.new_block();
+                self.terminate(Terminator::If(Operand::Copy(done), brk, check));
+                self.cur = check;
+                let c_incl = self.new_block();
+                let c_excl = self.new_block();
+                self.terminate(Terminator::If(Operand::Copy(incl), c_incl, c_excl));
+                self.cur = c_incl;
+                let le = self.tmp(
+                    bt,
+                    Rvalue::BinOp(BinOp::Le, Operand::Copy(i), Operand::Copy(hi)),
+                    loc,
+                );
+                self.terminate(Terminator::If(le, body_b, brk));
+                self.cur = c_excl;
+                Some(done)
+            };
+            let lt_ = self.tmp(
                 bt,
                 Rvalue::BinOp(BinOp::Lt, Operand::Copy(i), Operand::Copy(hi)),
                 loc,
             );
-            self.terminate(Terminator::If(lt, body_b, brk));
+            self.terminate(Terminator::If(lt_, body_b, brk));
             self.cur = body_b;
             let x = self.temp(etid);
             self.assign(x, Rvalue::Use(Operand::Copy(i)), loc);
@@ -2857,20 +3310,22 @@ impl<'l, 'a> FnCx<'l, 'a> {
             self.loops.pop();
             self.goto_(cont);
             self.cur = cont;
-            // i == hi: stop before incrementing past the end.
-            let at_end = self.tmp(
-                bt,
-                Rvalue::BinOp(BinOp::Eq, Operand::Copy(i), Operand::Copy(hi)),
-                loc,
-            );
-            let stop = self.new_block();
-            let step = self.new_block();
-            self.terminate(Terminator::If(at_end, stop, step));
-            self.cur = stop;
-            let t = self.bool_const(true);
-            self.assign(done_flag, Rvalue::Use(t), loc);
-            self.goto_(head);
-            self.cur = step;
+            if let Some(done_flag) = done_flag {
+                // i == hi: stop before incrementing past the end.
+                let at_end = self.tmp(
+                    bt,
+                    Rvalue::BinOp(BinOp::Eq, Operand::Copy(i), Operand::Copy(hi)),
+                    loc,
+                );
+                let stop = self.new_block();
+                let step = self.new_block();
+                self.terminate(Terminator::If(at_end, stop, step));
+                self.cur = stop;
+                let t = self.bool_const(true);
+                self.assign(done_flag, Rvalue::Use(t), loc);
+                self.goto_(head);
+                self.cur = step;
+            }
             let one = Operand::Const(Const::Int(1), etid);
             self.assign(i, Rvalue::BinOp(BinOp::WAdd, Operand::Copy(i), one), loc);
             self.goto_(head);

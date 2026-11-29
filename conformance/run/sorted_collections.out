@@ -1,0 +1,24 @@
+(true, None, None)
+(3, Some(30), false)
+(Some(("a", 1)), Some(("d", 4)))
+(["a", "c", "d"], [1, 30, 4])
+[(3, "c")]
+[(1, "a"), (3, "c")]
+[]
+(None, Some(30))
+[("a", 1), ("c", 3), ("d", 4)]
+{"a": 1, "d": 4}
+false
+a=1
+d=4
+(4, Some(-1), Some(5), true)
+[2, 3]
+[2]
+[]
+(true, false)
+SortedSet{2, 3, 5}
+true
+2
+3
+5
+(true, None, None, [])

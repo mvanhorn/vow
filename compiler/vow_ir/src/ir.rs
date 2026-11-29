@@ -263,6 +263,7 @@ pub enum Intrinsic {
     StrLen,
     /// (s, i) -> UInt8
     StrByte,
+    StrHash,
     /// (s, start, end) -> Str sharing the buffer
     StrSlice,
     StrEq,
@@ -283,6 +284,8 @@ pub enum Intrinsic {
     SbPushStr,
     /// (inout sb, byte)
     SbPushByte,
+    /// (inout sb, integer bits, unsigned) appends decimal digits.
+    SbPushInt,
     SbLen,
     /// (sb owned) -> Str
     SbFinish,
@@ -290,6 +293,8 @@ pub enum Intrinsic {
     /// (capacity) -> [T]
     ListNew,
     ListLen,
+    /// Try a checked i64 prefix sum. On failure leave the accumulator unchanged.
+    TryListSum,
     /// (xs, i) -> T, bounds checked
     ListGet,
     /// (inout xs, i, v)
@@ -308,6 +313,8 @@ pub enum Intrinsic {
     ListTruncate,
     /// (inout xs, i, j)
     ListSwap,
+    /// Natural order for a list of built-in integers.
+    ListSortInteger(vow_types::builtins::IntKind),
     /// (inout b): makes the box unique by copying it when shared
     BoxUnique,
     /// (v owned) -> Box[T]
@@ -317,7 +324,12 @@ pub enum Intrinsic {
     /// Reinterprets a box or code pointer: (x) -> y, same bits
     Cast,
     // Numbers.
+    /// (integer bits, unsigned) -> decimal Str
+    IntToStr,
+    /// (borrowed prefix, integer bits, unsigned) -> concatenated decimal Str
+    StrAppendInt,
     /// (f) -> Str: shortest round-trip form
+    FloatBits,
     FloatToStr,
     /// (f, digits) -> Str with that many digits after the point
     FloatFixed,
@@ -346,6 +358,22 @@ pub enum Intrinsic {
     LiveCells,
 }
 
+/// Each native entry point sorts one element type, so other widths can be
+/// discarded by the linker.
+pub fn integer_sort_symbol(kind: vow_types::builtins::IntKind) -> &'static str {
+    match (kind.bits, kind.signed) {
+        (8, true) => "vow_list_sort_i8",
+        (16, true) => "vow_list_sort_i16",
+        (32, true) => "vow_list_sort_i32",
+        (64, true) => "vow_list_sort_i64",
+        (8, false) => "vow_list_sort_u8",
+        (16, false) => "vow_list_sort_u16",
+        (32, false) => "vow_list_sort_u32",
+        (64, false) => "vow_list_sort_u64",
+        _ => unreachable!("unsupported integer width"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FloatFn {
     Sqrt,
@@ -366,6 +394,33 @@ pub enum FloatFn {
     Atan,
     Pow,
     Atan2,
+}
+
+impl FloatFn {
+    /// The index `vow_float_math` takes for a function.
+    pub fn runtime_index(self) -> u32 {
+        use FloatFn::*;
+        match self {
+            Sqrt => 0,
+            Floor => 1,
+            Ceil => 2,
+            Round => 3,
+            Trunc => 4,
+            Abs => 5,
+            Exp => 6,
+            Ln => 7,
+            Log10 => 8,
+            Log2 => 9,
+            Sin => 10,
+            Cos => 11,
+            Tan => 12,
+            Asin => 13,
+            Acos => 14,
+            Atan => 15,
+            Pow => 16,
+            Atan2 => 17,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -492,6 +547,8 @@ pub struct Loc {
 
 #[derive(Default, Clone, Debug)]
 pub struct Program {
+    /// Directory that owns the relative source paths in locs.
+    pub source_root: std::path::PathBuf,
     pub types: Types,
     pub funcs: Vec<Func>,
     pub strings: Vec<Vec<u8>>,

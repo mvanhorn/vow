@@ -1,0 +1,14 @@
+// spec: 4.4, 4.11, 10.4
+// exit: 101
+// stderr: panic: integer overflow
+// stderr: at sum (indexed_sum_overflow.vow:8:9)
+fn sum(xs: [Int]) -> Int {
+    var total = 0
+    for i in 0..xs.len() {
+        total += xs[i]
+    }
+    total
+}
+fn main() uses io {
+    print(sum([9223372036854775807, 1, -1]))
+}

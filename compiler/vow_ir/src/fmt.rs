@@ -1,5 +1,50 @@
-//! Printed forms of floats (spec 2.17) and float parsing, shared by the
-//! interpreter and the compiler's constant folding.
+//! Numeric formatting (spec 2.17) and float parsing, shared by the compiler,
+//! interpreter and native runtime.
+
+/// Decimal digits of a signed or unsigned 64-bit integer.
+pub fn integer(bits: i64, unsigned: bool, buf: &mut [u8; 20]) -> &[u8] {
+    let mut n = if unsigned {
+        bits as u64
+    } else {
+        bits.unsigned_abs()
+    };
+    let mut i = buf.len();
+    // Fixed-width pairs retain leading zeros inside each four-digit chunk.
+    const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+        2021222324252627282930313233343536373839\
+        4041424344454647484950515253545556575859\
+        6061626364656667686970717273747576777879\
+        8081828384858687888990919293949596979899";
+    let put_pair = |out: &mut [u8], pair: u32| {
+        let offset = pair as usize * 2;
+        out.copy_from_slice(&PAIRS[offset..offset + 2]);
+    };
+    while n >= 10_000 {
+        let chunk = (n % 10_000) as u32;
+        i -= 4;
+        put_pair(&mut buf[i..i + 2], chunk / 100);
+        put_pair(&mut buf[i + 2..i + 4], chunk % 100);
+        n /= 10_000;
+    }
+    let mut leading = n as u32;
+    if leading >= 100 {
+        i -= 2;
+        put_pair(&mut buf[i..i + 2], leading % 100);
+        leading /= 100;
+    }
+    if leading < 10 {
+        i -= 1;
+        buf[i] = b'0' + leading as u8;
+    } else {
+        i -= 2;
+        put_pair(&mut buf[i..i + 2], leading);
+    }
+    if !unsigned && bits < 0 {
+        i -= 1;
+        buf[i] = b'-';
+    }
+    &buf[i..]
+}
 
 /// The shortest decimal that reads back to the same value, always with a `.`
 /// or an exponent; exponent notation outside 1e-7 ..= 1e20.
@@ -109,4 +154,26 @@ pub fn char_class(c: char, class: i64) -> bool {
 /// Whether a non-empty string has only characters of the class.
 pub fn all_in_class(s: &str, class: i64) -> bool {
     !s.is_empty() && s.chars().all(|c| char_class(c, class))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::integer;
+
+    #[test]
+    fn decimal_chunks_match_signed_and_unsigned_formatting_at_boundaries() {
+        let mut buf = [0; 20];
+        let boundaries = (0..20).flat_map(|digits| {
+            let power = 10u64.pow(digits);
+            [power - 1, power, power + 1, power.wrapping_neg()]
+        });
+        for bits in boundaries.chain([i64::MIN as u64, i64::MAX as u64, u64::MAX]) {
+            let signed = bits as i64;
+            assert_eq!(
+                integer(signed, false, &mut buf),
+                signed.to_string().as_bytes()
+            );
+            assert_eq!(integer(signed, true, &mut buf), bits.to_string().as_bytes());
+        }
+    }
 }

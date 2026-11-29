@@ -39,6 +39,13 @@ int main(int argc, char **argv) {
     vow_rt_init();
     CHECK(vow_platform_abi_version() == VOW_PLATFORM_ABI_VERSION);
 
+    /* A caller of the TLS ABI must pull in its provider from the same archive. */
+    vow_str empty = {0};
+    VowTlsClientConfig *tls_config = NULL;
+    CHECK(vow_tls_client_config_new(empty, empty, &tls_config) == VOW_OK);
+    CHECK(tls_config != NULL);
+    vow_tls_client_config_free(tls_config);
+
     /* Reference counting. */
     uint64_t base = vow_rt_live_cells();
     VowCell *c = vow_rt_alloc(&handle_type, 24);

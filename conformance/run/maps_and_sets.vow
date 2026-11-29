@@ -27,7 +27,22 @@ fn main() uses io {
         counts[w] = counts.get_or(w, 0) + 1
     }
     print(counts.entries())
+    let prior = counts
+    for k in ["x", "z"] {
+        counts[k] = counts.get_or(k, 7) * 3
+    }
+    print(prior.entries())
+    print(counts.entries())
     let e: Map[Int, Int] = {}
     print(e)
     print(e.is_empty())
+    let snapshot = m
+    m.insert("b", [7])
+    m.insert("c", [8])
+    print(snapshot)
+    print(m)
+    let original = s
+    s.add(9)
+    print(original)
+    print(s)
 }

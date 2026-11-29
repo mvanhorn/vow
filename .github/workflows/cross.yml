@@ -80,6 +80,9 @@ jobs:
         run: |
           if [ "${{ matrix.tool }}" = zig ]; then export VOW_CARGO_BUILD=zigbuild; fi
           scripts/build-platform.sh "$TARGET"
+      - name: Install matching Linux unwind sources
+        if: endsWith(matrix.target, '-linux-musl')
+        run: rustup component add rust-src
       - name: Sysroot
         run: scripts/build-sysroot.sh "$TARGET"
       - name: Package
@@ -111,7 +114,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build vow
-        run: cargo build --locked --release -p vow_cli
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            brew install llvm@23
+            export LLVM_SYS_231_PREFIX="$(brew --prefix llvm@23)"
+            cargo build --locked --release -p vow_cli --features llvm
+          else
+            cargo build --locked --release -p vow_cli
+          fi
       # The install layout: <prefix>/bin/vow, <prefix>/lib/vow/bin/rust-lld
       # and <prefix>/lib/vow/<target>/ for each target.
       - uses: actions/download-artifact@v4
@@ -131,6 +141,13 @@ jobs:
           cp "$sys/lib/rustlib/$host/bin/rust-lld$exe" bin/
           # rust-lld may load the toolchain's shared LLVM library.
           for l in "$sys"/lib/libLLVM*.so* "$sys"/lib/libLLVM*.dylib; do [ -f "$l" ] && cp "$l" bin/ || true; done
+          if [ "$RUNNER_OS" = macOS ]; then
+            llvm="$(brew --prefix llvm@23)"
+            cp "$llvm/bin/dsymutil" bin/
+            mkdir -p lib
+            dylib=$(otool -L "$llvm/bin/dsymutil" | awk '/libLLVM.*dylib/ {sub("@rpath/", "", $1); print $1}')
+            cp -L "$llvm/lib/$dylib" lib/
+          fi
           cp "$GITHUB_WORKSPACE/target/release/vow$exe" "$prefix/bin/"
           ls "$prefix/lib/vow"
       - name: Build the smoke program for every target, with no C toolchain
@@ -154,8 +171,15 @@ jobs:
                    x86_64-pc-windows-gnullvm aarch64-pc-windows-gnullvm; do
             suffix=""
             case "$t" in *windows*) suffix=.exe ;; esac
-            "$prefix/bin/vow$exe" build --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-release$suffix"
+            "$prefix/bin/vow$exe" build --backend cranelift --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-release$suffix"
             "$prefix/bin/vow$exe" build --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-debug$suffix"
+            if [ "$RUNNER_OS" = macOS ]; then
+              "$prefix/bin/vow" build --release --target "$t" scripts/cross/smoke.vow -o "out/smoke-$t-llvm$suffix"
+              if [[ "$t" == *apple-darwin ]]; then
+                test -s "out/smoke-$t-llvm.dSYM/Contents/Resources/DWARF/smoke-$t-llvm"
+              fi
+              "$prefix/bin/vow" build --release --target "$t" conformance/run/panic_trace.vow -o "out/smoke-$t-panic$suffix"
+            fi
           done
           ls -la out
       - uses: actions/upload-artifact@v4
@@ -204,6 +228,8 @@ jobs:
           done
           for d in smoke/*; do
             echo "== built on ${d#smoke/smoke-from-}"
-            python scripts/cross/check.py "$d" ${{ matrix.run }} || status=1
+            extra=()
+            if [ "${d##*/}" = smoke-from-macos-15 ]; then extra+=(--llvm); fi
+            python scripts/cross/check.py "$d" ${{ matrix.run }} "${extra[@]}" || status=1
           done
           exit $status

@@ -1,2 +1,6 @@
 14
 Add(Num(1), Num(2))
+Add(One, Zero)
+2
+One
+64

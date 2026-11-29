@@ -15,18 +15,20 @@ pub struct BuildOpts {
     pub path: PathBuf,
     pub args: Vec<String>,
     pub release: bool,
+    pub debugger: bool,
     /// `vow test --filter text`: only tests whose name contains it.
     pub filter: Option<String>,
 }
 
 pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
     let mut o = BuildOpts {
-        backend: "cranelift".into(),
+        backend: String::new(),
         target: None,
         output: None,
         path: PathBuf::from("."),
         args: Vec::new(),
         release: false,
+        debugger: false,
         filter: None,
     };
     let mut path = None;
@@ -54,6 +56,7 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
                     args.get(i).cloned().ok_or("`-o` needs a path")?,
                 ));
             }
+            "--debugger" if cmd == "build" => o.debugger = true,
             "--release" => o.release = true,
             "--filter" if cmd == "test" => {
                 i += 1;
@@ -84,6 +87,17 @@ pub fn parse(args: &[String], cmd: &str) -> Result<BuildOpts, String> {
     if let Some(p) = path {
         o.path = p;
     }
+    if o.backend.is_empty() {
+        o.backend = if o.release || o.debugger {
+            "llvm"
+        } else {
+            "cranelift"
+        }
+        .into();
+    }
+    if o.debugger && o.backend != "llvm" {
+        return Err("`--debugger` requires the LLVM backend".into());
+    }
     Ok(o)
 }
 
@@ -104,11 +118,11 @@ fn analyze(path: &Path) -> Result<vow_types::driver::Analysis, ExitCode> {
 
 /// How traces show a source path: relative to the program's root.
 fn shower(root: PathBuf) -> Box<dyn Fn(&str) -> String> {
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
     Box::new(move |p: &str| -> String {
         let pp = Path::new(p);
         let abs = std::fs::canonicalize(pp).unwrap_or_else(|_| pp.to_path_buf());
-        let r = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
-        match abs.strip_prefix(&r) {
+        match abs.strip_prefix(&root) {
             Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
             Err(_) => vow_types::driver::display_path(p),
         }
@@ -116,9 +130,13 @@ fn shower(root: PathBuf) -> Box<dyn Fn(&str) -> String> {
 }
 
 /// Runs the passes after lowering, or reports lowering errors.
-fn finish(r: Result<vow_ir::ir::Program, Vec<String>>) -> Result<vow_ir::ir::Program, ExitCode> {
+fn finish(
+    r: Result<vow_ir::ir::Program, Vec<String>>,
+    root: &Path,
+) -> Result<vow_ir::ir::Program, ExitCode> {
     match r {
         Ok(mut p) => {
+            p.source_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
             vow_ir::rc::run(&mut p);
             if std::env::var_os("VOW_DUMP_IR").is_some() {
                 eprintln!("{p}");
@@ -154,7 +172,7 @@ pub fn lower(path: &Path) -> Result<vow_ir::ir::Program, ExitCode> {
         return Err(ExitCode::from(EXIT_ERRORS));
     };
     let lowerer = vow_ir::lower::Lowerer::new(db, shower(a.root.clone()));
-    finish(lowerer.program(main))
+    finish(lowerer.program(main), &a.root)
 }
 
 /// `vow test`: runs each test on its own, capturing its output, and prints
@@ -192,7 +210,7 @@ pub fn test(o: BuildOpts) -> ExitCode {
         return ExitCode::from(1);
     }
     let lowerer = vow_ir::lower::Lowerer::new(db, shower(a.root.clone()));
-    let p = match finish(lowerer.tests(&tests)) {
+    let p = match finish(lowerer.tests(&tests), &a.root) {
         Ok(p) => p,
         Err(c) => return c,
     };
@@ -330,7 +348,7 @@ fn build_native(
         ExitCode::from(EXIT_BUG)
     })?;
     let exe = crate::native::exe_in(dir.path(), &target);
-    if let Err(e) = crate::native::build(p, &target, o.release, &exe) {
+    if let Err(e) = crate::native::build(p, &target, o, &exe) {
         eprintln!("error: {e}");
         return Err(ExitCode::from(EXIT_BUG));
     }
@@ -357,7 +375,7 @@ pub fn build(o: BuildOpts) -> ExitCode {
         .output
         .clone()
         .unwrap_or_else(|| crate::native::default_output(&o.path, &target));
-    match crate::native::build(&p, &target, o.release, &out) {
+    match crate::native::build(&p, &target, &o, &out) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
@@ -368,11 +386,14 @@ pub fn build(o: BuildOpts) -> ExitCode {
 
 /// The backends that run programs: the interpreter and Cranelift.
 fn backend_ready(o: &BuildOpts, cmd: &str) -> Result<(), ExitCode> {
-    if o.backend == "interp" || o.backend == "cranelift" {
+    if o.backend == "interp"
+        || o.backend == "cranelift"
+        || (o.backend == "llvm" && cfg!(feature = "llvm"))
+    {
         return Ok(());
     }
     eprintln!(
-        "error: `vow {cmd}` with the {} backend is not implemented yet; use `--backend interp`",
+        "error: `vow {cmd}` with the {} backend requires a compiler built with the llvm feature",
         o.backend
     );
     Err(ExitCode::from(EXIT_BUG))
@@ -421,6 +442,26 @@ pub fn run(o: BuildOpts) -> ExitCode {
         Err(e) => {
             eprintln!("internal compiler error: {e}");
             ExitCode::from(EXIT_BUG)
+        }
+    }
+}
+
+#[cfg(test)]
+mod backend_selection {
+    use super::parse;
+
+    #[test]
+    fn release_defaults_and_explicit_overrides_apply_to_all_build_commands() {
+        for cmd in ["build", "run", "test"] {
+            for (args, backend) in [
+                (vec![], "cranelift"),
+                (vec!["--release"], "llvm"),
+                (vec!["--backend", "cranelift", "--release"], "cranelift"),
+                (vec!["--release", "--backend", "interp"], "interp"),
+            ] {
+                let args = args.into_iter().map(String::from).collect::<Vec<_>>();
+                assert_eq!(parse(&args, cmd).unwrap().backend, backend);
+            }
         }
     }
 }

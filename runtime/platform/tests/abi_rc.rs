@@ -280,12 +280,19 @@ fn free_releases_memory_only() {
 #[test]
 fn payload_size_is_tracked_by_the_allocator() {
     let _g = serial();
-    for size in [0u64, 1, 15, 16, 17, 4096, 1 << 20] {
+    let base = unsafe { vow_rt_live_cells() };
+    let mut cells = Vec::new();
+    for size in (0..=256).chain([4095, 4096, 4097, 1 << 20]) {
         let c = unsafe { vow_rt_alloc(&LEAF, size) };
+        assert_eq!(c as usize % 16, 0, "cell alignment for {size} bytes");
         assert_eq!(payload::<u8>(c) as usize % 16, 0);
         unsafe { std::ptr::write_bytes(payload::<u8>(c), 0xAB, size as usize) };
+        cells.push(c);
+    }
+    for c in cells {
         unsafe { vow_rt_drop(c) };
     }
+    assert_eq!(unsafe { vow_rt_live_cells() }, base);
 }
 
 fn overflow_child(mode: &str) {
@@ -480,4 +487,35 @@ fn children_finalize_before_parent_memory_is_freed() {
         "parent and child both still allocated while the child finalizes"
     );
     assert_eq!(unsafe { vow_rt_live_cells() } as usize, base);
+}
+
+#[test]
+fn parent_finalizer_can_retain_its_child() {
+    extern "C" fn retain_child(p: *mut c_void) {
+        let child = unsafe { *p.cast::<*mut VowCell>() };
+        SEEN_RC.store(rc(child), Ordering::SeqCst);
+        unsafe { vow_rt_dup(child) };
+    }
+    static PARENT: VowCellType = VowCellType {
+        children: Some(node_children),
+        finalize: Some(retain_child),
+    };
+    let _g = serial();
+    let base = unsafe { vow_rt_live_cells() };
+    for shared in [false, true] {
+        let child = leaf();
+        unsafe {
+            let parent = vow_rt_alloc(&PARENT, 16);
+            payload::<[*mut VowCell; 2]>(parent).write([child, std::ptr::null_mut()]);
+            if shared {
+                vow_rt_mark_shared(parent);
+            }
+            vow_rt_drop(parent);
+            assert_eq!(SEEN_RC.load(Ordering::SeqCst), if shared { -1 } else { 1 });
+            assert_eq!(vow_rt_live_cells(), base + 1);
+            assert_eq!(vow_rt_is_unique(child), 1);
+            vow_rt_drop(child);
+            assert_eq!(vow_rt_live_cells(), base);
+        }
+    }
 }

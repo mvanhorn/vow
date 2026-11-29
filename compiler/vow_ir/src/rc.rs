@@ -29,12 +29,140 @@ enum Use {
 
 type LiveSet = Vec<bool>;
 
+// The prelude's string-key probe reads built-in hash and equality and returns
+// only a slot. Direct callers keep both inputs live through the call. Preserve
+// the owned entry for indirect calls, which use the declared convention.
+fn borrow_string_map_lookups(p: &mut Program) {
+    let mut workers = std::collections::HashMap::new();
+    for i in 0..p.funcs.len() {
+        let f = &p.funcs[i];
+        if f.user
+            || f.env
+            || f.name != "__map_find"
+            || f.params.len() != 2
+            || f.params.iter().any(|(_, mode)| *mode != ParamMode::Owned)
+            || !matches!(p.types.get(f.local_ty(f.params[1].0)), Type::Str)
+        {
+            continue;
+        }
+        let mut worker = f.clone();
+        for (_, mode) in &mut worker.params {
+            *mode = ParamMode::Borrowed;
+        }
+        workers.insert(FuncId(i as u32), FuncId(p.funcs.len() as u32));
+        p.funcs.push(worker);
+    }
+    if workers.is_empty() {
+        return;
+    }
+    for f in &mut p.funcs {
+        for s in f.blocks.iter_mut().flat_map(|b| &mut b.stmts) {
+            let StmtKind::Assign(_, Rvalue::Call(Callee::Func(id), args)) = &mut s.kind else {
+                continue;
+            };
+            if let Some(worker) = workers.get(id) {
+                *id = *worker;
+                for a in args {
+                    if let Arg::Val(o) = a {
+                        *a = Arg::Borrow(o.clone());
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn run(p: &mut Program) {
+    borrow_string_map_lookups(p);
     let types = std::mem::take(&mut p.types);
-    for f in p.funcs.iter_mut() {
+    let owned_entries = p.funcs.len();
+    for i in 0..owned_entries {
+        let entry = FuncId(i as u32);
+        let worker = FuncId(p.funcs.len() as u32);
+        let f = &mut p.funcs[i];
+        let borrowed = borrowed_recursion(&types, f, entry, worker);
         func(&types, f);
+        if let Some(borrowed) = borrowed {
+            p.funcs.push(borrowed);
+        }
     }
     p.types = types;
+}
+
+/// A read-only recursion can borrow from its caller for the whole descent.
+/// The original entry retains its ownership convention for indirect callers.
+/// The worker creates no owners: every managed temporary copies an input or
+/// reads one of its fields, and no path can mutate, publish or return it.
+fn borrowed_recursion(types: &Types, f: &mut Func, entry: FuncId, worker: FuncId) -> Option<Func> {
+    if f.env || types.managed(f.ret) || f.params.iter().any(|(_, m)| *m != ParamMode::Owned) {
+        return None;
+    }
+    let managed: Vec<_> = f
+        .params
+        .iter()
+        .map(|(l, _)| types.managed(f.local_ty(*l)))
+        .collect();
+    if !managed.contains(&true) {
+        return None;
+    }
+    let scalar = |o: &Operand| match o {
+        Operand::Const(_, t) => !types.managed(*t),
+        Operand::Copy(l) => !types.managed(f.local_ty(*l)),
+        Operand::Move(_) => false,
+    };
+    let borrowed_arg = |a: &Arg| match a {
+        Arg::Val(Operand::Copy(_)) => true,
+        Arg::Val(o) => scalar(o),
+        _ => false,
+    };
+    let mut recursive = false;
+    for block in &f.blocks {
+        for stmt in &block.stmts {
+            let value = match &stmt.kind {
+                StmtKind::Assign(p, v) if p.proj.is_empty() => v,
+                StmtKind::Drop(_) => continue,
+                _ => return None,
+            };
+            match value {
+                Rvalue::Tag(_) | Rvalue::Read(_) | Rvalue::Use(Operand::Copy(_)) => {}
+                Rvalue::Use(o) | Rvalue::UnOp(_, o) if scalar(o) => {}
+                Rvalue::BinOp(_, a, b) if scalar(a) && scalar(b) => {}
+                Rvalue::Call(Callee::Func(id), args)
+                    if *id == entry
+                        && args.len() == managed.len()
+                        && args.iter().all(borrowed_arg) =>
+                {
+                    recursive = true;
+                }
+                _ => return None,
+            }
+        }
+    }
+    if !recursive {
+        return None;
+    }
+    for b in &mut f.blocks {
+        for s in &mut b.stmts {
+            if let StmtKind::Assign(_, Rvalue::Call(Callee::Func(id), args)) = &mut s.kind {
+                *id = worker;
+                for (a, m) in args.iter_mut().zip(&managed) {
+                    if let (true, Arg::Val(o)) = (m, &*a) {
+                        *a = Arg::Borrow(o.clone());
+                    }
+                }
+            }
+        }
+    }
+    let mut borrowed = f.clone();
+    for ((_, mode), m) in borrowed.params.iter_mut().zip(managed) {
+        if m {
+            *mode = ParamMode::Borrowed;
+        }
+    }
+    for b in &mut borrowed.blocks {
+        b.stmts.retain(|s| !matches!(s.kind, StmtKind::Drop(_)));
+    }
+    Some(borrowed)
 }
 
 fn managed_locals(types: &Types, f: &Func) -> Vec<bool> {
@@ -487,6 +615,7 @@ fn func(types: &Types, f: &mut Func) {
         }
         out.reverse();
         out.append(&mut tail);
+        borrow_list_reads(&mut out, types, &f.locals, &foreign);
         block.stmts = out;
         // Locals that are live-in but never defined here and dead at entry
         // need nothing; locals defined before entry stay as computed.
@@ -548,5 +677,61 @@ fn func(types: &Types, f: &mut Func) {
         let b = &mut f.blocks[0];
         entry_drops.append(&mut b.stmts);
         b.stmts = entry_drops;
+    }
+}
+
+/// A list field stays alive through a read-only intrinsic if the owner is
+/// untouched while the index is computed. Leave the element's own retain intact.
+fn borrow_list_reads(stmts: &mut Vec<Stmt>, types: &Types, locals: &[LocalDecl], foreign: &[bool]) {
+    let mut remove = Vec::new();
+    for (start, pair) in stmts.windows(2).enumerate() {
+        let (StmtKind::Assign(dst, Rvalue::Read(src)), StmtKind::Dup(list)) =
+            (&pair[0].kind, &pair[1].kind)
+        else {
+            continue;
+        };
+        if dst.local != *list || !dst.proj.is_empty() || src.local == *list {
+            continue;
+        }
+        for (offset, tail) in stmts[start + 2..].windows(2).enumerate() {
+            let StmtKind::Assign(place, rv) = &tail[0].kind else {
+                break;
+            };
+            if !place.proj.is_empty()
+                || foreign[place.local.0 as usize]
+                || place.local == src.local
+                || place.local == *list
+            {
+                break;
+            }
+            match rv {
+                Rvalue::Use(_) | Rvalue::BinOp(..) | Rvalue::UnOp(..)
+                    if matches!(
+                        types.get(locals[place.local.0 as usize].ty),
+                        Type::Int { .. }
+                    ) =>
+                {
+                    continue
+                }
+                Rvalue::Call(Callee::Intrinsic(Intrinsic::ListLen | Intrinsic::ListGet), args)
+                    if matches!(args.first(), Some(Arg::Borrow(Operand::Copy(l))) if l == list)
+                        && tail[1].kind == StmtKind::Drop(*list) =>
+                {
+                    remove.push(start + 1);
+                    remove.push(start + 3 + offset);
+                }
+                _ => {}
+            }
+            break;
+        }
+    }
+    if !remove.is_empty() {
+        let mut removed = remove.into_iter().peekable();
+        let mut index = 0;
+        stmts.retain(|_| {
+            let keep = removed.next_if_eq(&index).is_none();
+            index += 1;
+            keep
+        });
     }
 }

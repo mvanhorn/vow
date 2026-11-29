@@ -124,7 +124,7 @@ fn sysroot(pkg: &Path, target: &str) -> Result<PathBuf, String> {
 /// object, which goes where `{obj}` stands, and the platform libraries,
 /// which go where `{lib}` stands (the inputs' order matters to ELF and
 /// PE links).
-fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
+fn lld_args(target: &str, sys: &Path, release: bool) -> Result<Vec<String>, String> {
     let s = |f: &str| sys.join(f).display().to_string();
     let root = sys.display().to_string();
     let arch = target.split('-').next().unwrap_or("x86_64");
@@ -135,13 +135,20 @@ fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
     if target.contains("apple") {
         let arch = if arch == "aarch64" { "arm64" } else { arch };
         add(&mut a, &["-flavor", "darwin", "-arch", arch]);
-        add(&mut a, &["-platform_version", "macos", "11.0", "11.0"]);
+        let version_file = sys.join("macos-sdk-version");
+        let sdk = match std::fs::read_to_string(&version_file) {
+            Ok(version) => version,
+            // Existing platform archives predate the SDK stamp.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => "11.0".into(),
+            Err(e) => return Err(format!("reading {}: {e}", version_file.display())),
+        };
+        add(&mut a, &["-platform_version", "macos", "11.0", sdk.trim()]);
         add(&mut a, &["-syslibroot", &root]);
         add(&mut a, &["{obj}", "{lib}", "-lSystem", "-dead_strip"]);
         if release {
             add(&mut a, &["-x", "-S"]);
         }
-        return a;
+        return Ok(a);
     }
     add(&mut a, &["-flavor", "gnu"]);
     if target.contains("windows") {
@@ -188,10 +195,10 @@ fn lld_args(target: &str, sys: &Path, release: bool) -> Vec<String> {
         add(&mut a, &[&usr("crtn.o")]);
     }
     a.push("--gc-sections".into());
-    if release {
+    if release && target.contains("windows") {
         a.push("-s".into());
     }
-    a
+    Ok(a)
 }
 
 /// System libraries the platform package asks for that the sysroot must
@@ -223,13 +230,13 @@ fn driver_cmd(
     l: &str,
     target: &str,
     release: bool,
-    obj: &Path,
+    obj: &[PathBuf],
     pkg: &Path,
     flags: &str,
 ) -> Command {
     let mut words = l.split_whitespace();
     let mut cmd = Command::new(words.next().unwrap_or("cc"));
-    cmd.args(words).arg(obj).arg(pkg.join("libvow_platform.a"));
+    cmd.args(words).args(obj).arg(pkg.join("libvow_platform.a"));
     cmd.arg(format!("-L{}", pkg.display()));
     cmd.args(flags.split_whitespace());
     if target.contains("apple") {
@@ -239,7 +246,7 @@ fn driver_cmd(
         }
     } else {
         cmd.arg("-Wl,--gc-sections");
-        if release {
+        if release && target.contains("windows") {
             cmd.arg("-s");
         }
         if target.contains("windows") {
@@ -252,20 +259,29 @@ fn driver_cmd(
 /// Compiles and links `p` into the executable `out` with the bundled LLD
 /// and the target's sysroot, so no system compiler or linker is needed and
 /// any target builds from any host (KTD6). Unused runtime code (TLS,
-/// networking and the rest) is dropped, and release builds are stripped:
-/// panic traces come from the compiler's own tables, so stripping loses
-/// nothing they need.
+/// networking and the rest) is dropped. ELF release binaries retain DWARF
+/// for native debuggers. Panic traces use the separate Vow trace table.
 pub fn build(
     p: &vow_ir::ir::Program,
     target: &str,
-    release: bool,
+    options: &crate::build::BuildOpts,
     out: &Path,
 ) -> Result<(), String> {
+    let release = options.release;
+    let backend = options.backend.as_str();
     let o = vow_cranelift::Options {
         target: Some(target.to_string()),
         optimize: release,
     };
-    let obj = vow_cranelift::compile(p, &o)?;
+    let (obj, trace): (Vec<u8>, Option<Vec<u8>>) = match backend {
+        "cranelift" => (vow_cranelift::compile(p, &o)?, None),
+        #[cfg(feature = "llvm")]
+        "llvm" => {
+            let (code, trace) = vow_llvm::compile(p, target, release || !options.debugger)?;
+            (code, Some(trace))
+        }
+        _ => return Err(format!("unavailable native backend {backend}")),
+    };
     // For debugging the backend: keep a copy of the object file.
     if let Some(keep) = std::env::var_os("VOW_SAVE_OBJ") {
         let _ = std::fs::write(keep, &obj);
@@ -274,9 +290,19 @@ pub fn build(
     let tmp = scratch_dir()?;
     let obj_path = tmp.path().join("main.o");
     std::fs::write(&obj_path, obj).map_err(|e| format!("writing {}: {e}", obj_path.display()))?;
+    let mut objects = vec![obj_path];
+    if let Some(trace) = trace {
+        let path = tmp.path().join("trace.o");
+        std::fs::write(&path, trace).map_err(|e| format!("writing {}: {e}", path.display()))?;
+        objects.push(path);
+    }
     let flags = std::fs::read_to_string(pkg.join("native-static-libs.txt")).unwrap_or_default();
+    // Mach-O stores a debug map pointing into the input objects. Keep its
+    // local symbols until dsymutil has linked their DWARF into the sidecar.
+    let mac_symbols = backend == "llvm" && target.contains("apple");
+    let strip = release && !mac_symbols;
     let mut cmd = if let Ok(l) = std::env::var("VOW_LINKER") {
-        driver_cmd(&l, target, release, &obj_path, &pkg, &flags)
+        driver_cmd(&l, target, strip, &objects, &pkg, &flags)
     } else {
         let sys = sysroot(&pkg, target)?;
         let lld = lld()?;
@@ -299,10 +325,10 @@ pub fn build(
             }
             cmd.env(var, path);
         }
-        for a in lld_args(target, &sys, release) {
+        for a in lld_args(target, &sys, strip)? {
             match a.as_str() {
                 "{obj}" => {
-                    cmd.arg(&obj_path);
+                    cmd.args(&objects);
                 }
                 "{lib}" => {
                     cmd.arg(pkg.join("libvow_platform.a"))
@@ -317,6 +343,15 @@ pub fn build(
         }
         cmd
     };
+    if target.contains("windows") && backend == "llvm" {
+        let mut pdb = std::ffi::OsString::from("--pdb=");
+        pdb.push(out);
+        pdb.push(".pdb");
+        if std::env::var_os("VOW_LINKER").is_some() {
+            cmd.arg("-Xlinker");
+        }
+        cmd.arg(pdb);
+    }
     cmd.arg("-o").arg(out);
     let r = cmd
         .output()
@@ -328,6 +363,31 @@ pub fn build(
             String::from_utf8_lossy(&r.stdout),
             String::from_utf8_lossy(&r.stderr)
         ));
+    }
+    if mac_symbols {
+        let name = format!("dsymutil{}", std::env::consts::EXE_SUFFIX);
+        let bundled = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("lib/vow/bin").join(&name)));
+        let tool = bundled
+            .filter(|p| p.is_file())
+            .or_else(|| {
+                option_env!("LLVM_SYS_231_PREFIX")
+                    .map(|p| Path::new(p).join("bin").join(&name))
+                    .filter(|p| p.is_file())
+            })
+            .unwrap_or_else(|| PathBuf::from(name));
+        let result = Command::new(&tool)
+            .arg(out)
+            .output()
+            .map_err(|e| format!("running {} on {}: {e}", tool.display(), out.display()))?;
+        if !result.status.success() {
+            return Err(format!(
+                "linking macOS debug symbols for {}: {}",
+                out.display(),
+                String::from_utf8_lossy(&result.stderr)
+            ));
+        }
     }
     Ok(())
 }
@@ -378,4 +438,25 @@ pub fn default_output(path: &Path, target: &str) -> PathBuf {
             .unwrap_or_else(|| "main".into())
     };
     PathBuf::from(format!("{stem}{}", exe_suffix(target)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn darwin_link_reads_packaged_sdk_and_preserves_deployment_target() {
+        let dir = scratch_dir().unwrap();
+        for (stamp, expected) in [(None, "11.0"), (Some("26.4\n"), "26.4")] {
+            if let Some(version) = stamp {
+                std::fs::write(dir.path().join("macos-sdk-version"), version).unwrap();
+            }
+            for target in ["aarch64-apple-darwin", "x86_64-apple-darwin"] {
+                let args = lld_args(target, dir.path(), true).unwrap();
+                assert!(args
+                    .windows(4)
+                    .any(|args| args == ["-platform_version", "macos", "11.0", expected]));
+            }
+        }
+    }
 }

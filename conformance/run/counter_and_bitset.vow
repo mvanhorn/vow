@@ -1,0 +1,39 @@
+// spec: 15.3
+import collections.{BitSet, Counter}
+
+fn main() uses io {
+    var c = Counter[Str].of(["z", "a", "a", "z", "b"])
+    print(c.most_common(2))
+    let snapshot = c
+    c.add_n("b", 1)
+    c.add_n("debt", -3)
+    c.add_n("zero", 0)
+    print((c.get("missing"), c.get("debt"), c.len(), c.total()))
+    print(c.most_common(0))
+    print(c.most_common(10))
+    print(snapshot == Counter[Str].of(["a", "z", "b", "a", "z"]))
+    for (k, n) in snapshot { print("{k}={n}") }
+    let empty = Counter[Int].new()
+    print((empty.is_empty(), empty.total()))
+
+    var a = BitSet.with_capacity(257)
+    print(a == BitSet.new())
+    for bit in [0, 63, 64, 127, 191, 256, 63] { a.insert(bit) }
+    let saved = a
+    a.remove(64)
+    a.remove(64)
+    a.remove(-1)
+    var b = BitSet.new()
+    for bit in [1, 63, 64, 128] { b.insert(bit) }
+    print((a.len(), a.contains(-1), a.contains(64), a.contains(256)))
+    print(a.union(b))
+    print(a.intersection(b))
+    print(b.difference(a))
+    print(a.difference(b))
+    print(a.union(b).len())
+    print(saved == a)
+    for bit in a.intersection(b) { print(bit) }
+    a.clear()
+    print((a.is_empty(), a.len(), a == BitSet.with_capacity(1024)))
+    print(saved)
+}

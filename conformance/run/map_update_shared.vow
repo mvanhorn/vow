@@ -1,0 +1,68 @@
+// spec: 2.9, 15.2
+fn main() uses io {
+    var m: Map[Int, Str] = {}
+    for i in 0..128 {
+        m.update(i, "", fn(_) => i.to_str())
+    }
+    let snapshot = m
+    m.update(31, "missing", fn(value) uses io {
+        print(value)
+        value + snapshot[32]
+    })
+    let _ = m.remove(0)
+    m.update(128, "new", fn(value) uses io {
+        print(value)
+        value + snapshot[0]
+    })
+    print(m[31])
+    print(m[128])
+    print(snapshot[31])
+    print(snapshot.contains(128))
+    print(m.keys().first())
+    print(m.keys().last())
+
+    // Identical low hash bits force a probe chain across table growth.
+    var colliding: Map[Int, Int] = {}
+    for i in 0..32 {
+        colliding.update(i * 1024, i, fn(n) => n + 1)
+    }
+    let old = colliding
+    let _ = colliding.remove(1024)
+    colliding[32 * 1024] = 99
+    var sum = 0
+    for i in 0..33 { sum += colliding.get_or(i * 1024, 0) }
+    print(sum)
+    print(old[1024])
+    indexed_update()
+    var words: Map[Str, Int] = {}
+    for i in 0..8 {
+        let key = "word" + (i % 2).to_str()
+        words[key] = words.get_or(key, 0) + 1
+    }
+    let saved = words
+    words["word0"] = 9
+    print(saved["word0"])
+    print(words.get_or("word" + 1.to_str(), 0))
+}
+
+fn resize(inout m: Map[Int, Int]) -> Int {
+    for i in 0..64 { m[i] = i }
+    4
+}
+
+fn indexed_update() uses io {
+    var m: Map[Int, Int] = {}
+    let key = 1024
+    let other = 2048
+    let step = 3
+    m[key] = m.get_or(key, 7) * step
+    let snapshot = m
+    m[key] = m.get_or(key, 9) - step
+    m[other] = m.get_or(key, 0) + 2
+    print(m[key])
+    print(m[other])
+    print(snapshot[key])
+    m[key] = m.get_or(key, 0) + resize(inout m)
+    print(m[key])
+    print(m.len())
+}

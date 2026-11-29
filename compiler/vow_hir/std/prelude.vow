@@ -1750,10 +1750,14 @@ impl[T] List[T] {
         out
     }
     pub fn sort(inout self) where T: Ord {
-        self = __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+        if !__list_sort_integer(inout self) {
+            self = __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+        }
     }
     pub fn sorted(self) -> [T] where T: Ord {
-        __merge_sort(self, fn(a: T, b: T) => __cmp(a, b))
+        var out = self
+        out.sort()
+        out
     }
     pub fn sort_by(inout self, f: fn(T, T) -> Int uses *) {
         self = __merge_sort(self, f)
@@ -1888,7 +1892,7 @@ impl[K, V] Map[K, V] {
     pub fn get_or(self, key: K, default: V) -> V {
         let m = __map_in(self)
         let i = __map_find(m, key)
-        if i < 0 { default } else { __list_get(m.vals, i) }
+        __map_value_at(m, i, default)
     }
     pub fn get_or_default(self, key: K) -> V where V: Default {
         let m = __map_in(self)
@@ -1899,9 +1903,7 @@ impl[K, V] Map[K, V] {
         __map_find(__map_in(self), key) >= 0
     }
     pub fn insert(inout self, key: K, value: V) {
-        var m = __map_in(self)
-        __map_insert(inout m, key, value)
-        self = __map_out(m)
+        __map_insert_entry(inout self, key, value)
     }
     pub fn remove(inout self, key: K) -> V? {
         var m = __map_in(self)
@@ -1918,15 +1920,7 @@ impl[K, V] Map[K, V] {
     }
     // Sets key to f of its current value, or of default when it is missing.
     pub fn update(inout self, key: K, default: V, f: fn(V) -> V uses *) {
-        var m = __map_in(self)
-        let i = __map_find(m, key)
-        if i < 0 {
-            __map_insert(inout m, key, f(default))
-        } else {
-            let v = f(__list_get(m.vals, i))
-            __list_set(inout m.vals, i, v)
-        }
-        self = __map_out(m)
+        __map_update_entry(inout self, key, default, f)
     }
     pub fn keys(self) -> [K] {
         __map_in(self).keys
@@ -2002,9 +1996,7 @@ impl[T] Set[T] {
         __list_len(__set_in(self).keys) == 0
     }
     pub fn add(inout self, value: T) {
-        var m = __set_in(self)
-        __map_insert(inout m, value, ())
-        self = __set_out(m)
+        __set_insert_entry(inout self, value)
     }
     pub fn remove(inout self, value: T) -> Bool {
         var m = __set_in(self)
@@ -2344,7 +2336,7 @@ impl Show for Int {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int {
@@ -2414,7 +2406,7 @@ impl Show for Int8 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int8 {
@@ -2484,7 +2476,7 @@ impl Show for Int16 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int16 {
@@ -2554,7 +2546,7 @@ impl Show for Int32 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for Int32 {
@@ -2624,7 +2616,7 @@ impl Show for UInt8 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for UInt8 {
@@ -2689,7 +2681,7 @@ impl Show for UInt16 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for UInt16 {
@@ -2754,7 +2746,7 @@ impl Show for UInt32 {
         __int_to_str(__wrap(self), false)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), false))
+        __sb_push_int(inout out, __wrap(self), false)
     }
 }
 impl Default for UInt32 {
@@ -2819,7 +2811,7 @@ impl Show for UInt64 {
         __int_to_str(__wrap(self), true)
     }
     fn write_to(self, inout out: StrBuilder) {
-        __sb_push_str(inout out, __int_to_str(__wrap(self), true))
+        __sb_push_int(inout out, __wrap(self), true)
     }
 }
 impl Default for UInt64 {
@@ -2860,23 +2852,17 @@ impl Arbitrary for UInt64 {
 
 impl Eq for Float {
     fn eq(self, other: Float) -> Bool {
-        self == other
+        __float_bits(self) == __float_bits(other)
     }
 }
 impl Ord for Float {
     fn cmp(self, other: Float) -> Int {
-        if self < other {
-            -1
-        } else if self > other {
-            1
-        } else {
-            0
-        }
+        compare(__float_order(__float_bits(self)), __float_order(__float_bits(other)))
     }
 }
 impl Hash for Float {
     fn hash(self, inout h: Hasher) {
-        h.__mix_str(__float_to_str(self))
+        h.__mix(__float_bits(self))
     }
 }
 impl Show for Float {
@@ -2930,23 +2916,17 @@ impl Arbitrary for Float {
 
 impl Eq for Float32 {
     fn eq(self, other: Float32) -> Bool {
-        self == other
+        __float_bits(self) == __float_bits(other)
     }
 }
 impl Ord for Float32 {
     fn cmp(self, other: Float32) -> Int {
-        if self < other {
-            -1
-        } else if self > other {
-            1
-        } else {
-            0
-        }
+        compare(__float_order(__float_bits(self)), __float_order(__float_bits(other)))
     }
 }
 impl Hash for Float32 {
     fn hash(self, inout h: Hasher) {
-        h.__mix_str(__float_to_str(self))
+        h.__mix(__float_bits(self))
     }
 }
 impl Show for Float32 {
@@ -3482,6 +3462,9 @@ fn __map_in[K, V](m: Map[K, V]) -> __Map[K, V]
 fn __map_out[K, V](m: __Map[K, V]) -> Map[K, V]
 fn __set_in[T](s: Set[T]) -> __Map[T, ()]
 fn __set_out[T](m: __Map[T, ()]) -> Set[T]
+fn __map_insert_entry[K, V](inout m: Map[K, V], key: K, value: V)
+fn __map_update_entry[K, V](inout m: Map[K, V], key: K, default: V, f: fn(V) -> V uses *)
+fn __set_insert_entry[T](inout s: Set[T], key: T)
 fn __range_in[T](r: Range[T]) -> __Range[T]
 fn __hasher_in(h: Hasher) -> __Hasher
 fn __hasher_out(h: __Hasher) -> Hasher
@@ -3519,6 +3502,7 @@ fn __str_class(s: Str, class: Int) -> Bool
 fn __sb_new(cap: Int) -> StrBuilder
 fn __sb_push_str(inout sb: StrBuilder, s: Str)
 fn __sb_push_byte(inout sb: StrBuilder, b: UInt8)
+fn __sb_push_int(inout sb: StrBuilder, x: Int, unsigned: Bool)
 fn __sb_len(sb: StrBuilder) -> Int
 fn __sb_finish(sb: StrBuilder) -> Str
 fn __list_new[T](cap: Int) -> [T]
@@ -3532,6 +3516,14 @@ fn __list_insert[T](inout xs: [T], i: Int, v: T)
 fn __list_remove[T](inout xs: [T], i: Int) -> T
 fn __list_truncate[T](inout xs: [T], n: Int)
 fn __list_swap[T](inout xs: [T], i: Int, j: Int)
+fn __list_sort_integer[T](inout xs: [T]) -> Bool
+fn __float_bits[F](x: F) -> Int
+
+// Flip the magnitude bits on negative encodings to compare in IEEE total order.
+fn __float_order(bits: Int) -> Int {
+    if bits < 0 { bits ^ Int.MAX } else { bits }
+}
+
 fn __float_to_str[F](x: F) -> Str
 fn __float_fixed(x: Float, digits: Int) -> Str
 fn __str_to_float(s: Str) -> Float
@@ -3563,15 +3555,13 @@ impl Hasher {
         self = __hasher_out(s)
     }
     fn __mix_str(inout self, s: Str) {
-        let n = __str_len(s)
-        var i = 0
-        while i < n {
-            self.__mix(__convert(__str_byte(s, i)))
-            i += 1
-        }
-        self.__mix(n)
+        self = __hasher_out(__Hasher { state: __str_hash_from(s, __hasher_in(self).state) })
     }
 }
+
+fn __str_hash_from(s: Str, seed: Int) -> Int
+
+fn __hash_seed() -> Int
 
 fn __checked_add(a: Int, b: Int) -> Int? {
     let r = __wrapping_add(a, b)
@@ -3725,39 +3715,10 @@ impl[K, V] Map[K, V] {
 }
 
 fn __new_hasher() -> Hasher {
-    __hasher_out(__Hasher { state: 2166136261 })
+    __hasher_out(__Hasher { state: __hash_seed() })
 }
 
-fn __int_to_str(x: Int, unsigned: Bool) -> Str {
-    if x == 0 {
-        return "0"
-    }
-    if unsigned && x < 0 {
-        // A UInt64 above Int.MAX: print the high part and the last digit.
-        let half = (x >> 1) & 9223372036854775807
-        let q = half / 5
-        let r = x - q * 10
-        return "{__int_to_str(q, false)}{__int_to_str(r, false)}"
-    }
-    var digits: [UInt8] = __list_new(20)
-    var n = x
-    while n != 0 {
-        let d = n % 10
-        let dd = if d < 0 { -d } else { d }
-        __list_push(inout digits, __wrap(dd + 48))
-        n = n / 10
-    }
-    var sb = __sb_new(21)
-    if x < 0 {
-        __sb_push_byte(inout sb, 45)
-    }
-    var i = __list_len(digits) - 1
-    while i >= 0 {
-        __sb_push_byte(inout sb, __list_get(digits, i))
-        i -= 1
-    }
-    __sb_finish(sb)
-}
+fn __int_to_str(x: Int, unsigned: Bool) -> Str
 
 fn __parse_int(s: Str) -> Int? {
     let n = __str_len(s)
@@ -3948,6 +3909,8 @@ fn __map_empty[K, V]() -> __Map[K, V] {
     __Map { keys: [], vals: [], index: [] }
 }
 
+// A hit returns its entry index. A miss encodes the vacant index slot as
+// -1 - slot; an empty table is reindexed on its first insertion.
 fn __map_find[K, V](m: __Map[K, V], key: K) -> Int {
     let cap = __list_len(m.index)
     if cap == 0 {
@@ -3957,7 +3920,7 @@ fn __map_find[K, V](m: __Map[K, V], key: K) -> Int {
     while true {
         let e = __list_get(m.index, slot)
         if e == 0 {
-            return -1
+            return -1 - slot
         }
         if __eq(__list_get(m.keys, e - 1), key) {
             return e - 1
@@ -3991,12 +3954,24 @@ fn __map_reindex[K, V](inout m: __Map[K, V]) {
     m.index = index
 }
 
+fn __map_value_at[K, V](m: __Map[K, V], i: Int, default: V) -> V {
+    if i < 0 { default } else { __list_get(m.vals, i) }
+}
+
 fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
     let i = __map_find(m, key)
+    __map_store_at(inout m, key, value, i)
+}
+
+fn __map_store_at[K, V](inout m: __Map[K, V], key: K, value: V, i: Int) {
     if i >= 0 {
         __list_set(inout m.vals, i, value)
         return
     }
+    __map_append_at(inout m, key, value, -1 - i)
+}
+
+fn __map_append_at[K, V](inout m: __Map[K, V], key: K, value: V, slot: Int) {
     __list_push(inout m.keys, key)
     __list_push(inout m.vals, value)
     let n = __list_len(m.keys)
@@ -4005,11 +3980,18 @@ fn __map_insert[K, V](inout m: __Map[K, V], key: K, value: V) {
         __map_reindex(inout m)
         return
     }
-    var slot = __hash(key) & (cap - 1)
-    while __list_get(m.index, slot) != 0 {
-        slot = (slot + 1) & (cap - 1)
-    }
     __list_set(inout m.index, slot, n)
+}
+
+fn __map_update[K, V](inout m: __Map[K, V], key: K, default: V, f: fn(V) -> V uses *) {
+    let i = __map_find(m, key)
+    if i < 0 {
+        let value = f(default)
+        __map_append_at(inout m, key, value, -1 - i)
+    } else {
+        let value = f(__list_get(m.vals, i))
+        __list_set(inout m.vals, i, value)
+    }
 }
 
 fn __int_m_abs(x: Int) -> Int {

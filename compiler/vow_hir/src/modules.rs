@@ -417,32 +417,45 @@ pub fn private_item(
     id: ItemId,
     module_name: &str,
 ) -> Diag {
+    let entry = crate::items::item_entry(db, id);
+    let package_only = entry.as_ref().is_some_and(|e| e.vis == Vis::Package);
+    let boundary = if package_only {
+        "its package".to_owned()
+    } else {
+        format!("module `{module_name}`")
+    };
     let mut d = Diagnostic::error(
         "E0807",
         Loc::abs(file, span),
-        format!("`{name}` is private to module `{module_name}`"),
+        format!("`{name}` is private to {boundary}"),
     )
     .label("private item");
-    if let Some(entry) = crate::items::item_entry(db, id) {
+    if let Some(entry) = entry {
         let node = entry.syntax();
-        let kw = node
-            .child_tokens()
-            .find(|t| !t.kind().is_trivia())
-            .map(|t| t.span().start)
-            .unwrap_or(0);
-        let at = Loc::in_item(id.file(db), id, Span::at(kw));
-        d = d.secondary(
-            Loc::in_item(id.file(db), id, entry.name_span),
-            "declared here without `pub`",
-        );
+        let (edit, replacement, label) =
+            if let Some(vis) = node.child(vow_syntax::SyntaxKind::VISIBILITY) {
+                (vis.trimmed_span(), "pub", "declared package-internal here")
+            } else {
+                let kw = node
+                    .child_tokens()
+                    .find(|t| !t.kind().is_trivia())
+                    .map(|t| t.span().start)
+                    .unwrap_or(0);
+                (Span::at(kw), "pub ", "declared here without `pub`")
+            };
+        d = d.secondary(Loc::in_item(id.file(db), id, entry.name_span), label);
         d = d.fix_edit(
             Safety::Suggestion,
             format!("make `{name}` public"),
-            at,
-            "pub ",
+            Loc::in_item(id.file(db), id, edit),
+            replacement,
         );
     }
-    d = d.note("items are private to their module unless declared `pub`");
+    d = d.note(if package_only {
+        "`pub(pkg)` items are accessible only within the declaring package"
+    } else {
+        "items are private to their module unless declared `pub`"
+    });
     d
 }
 

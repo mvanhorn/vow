@@ -4,3 +4,17 @@ Some((1, "a"))
 Some(0)
 Some(2)
 1
+Some(0)
+Some(6)
+Some(1)
+None
+None
+[6, 5, 4, 3, 2, 1]
+true
+[1]
+[1, 2, 3, 4, 4]
+5
+[4, 4, 3, 2, 1]
+Some(4)
+None
+true

@@ -148,7 +148,7 @@ pub struct Lowerer<'a> {
     pub root: Option<ItemId>,
     /// Parameter modes and types of each function, known when it is created.
     sigs: HashMap<FuncId, (Vec<(TyId, ParamMode)>, TyId)>,
-    srcs: HashMap<String, Arc<Src>>,
+    srcs: HashMap<vow_db::SourceFile, (String, Arc<Src>)>,
 }
 
 impl<'a> Lowerer<'a> {
@@ -441,6 +441,9 @@ impl<'a> Lowerer<'a> {
     }
 
     fn named(&mut self, h: ItemId, args: &[Ty]) -> TyId {
+        if let Some(storage) = self.collection_storage(h, args) {
+            return self.ty(&storage);
+        }
         let b = self.b.clone();
         if let Some(k) = b.int_kind(h) {
             return self.intern(Type::Int {
@@ -493,6 +496,26 @@ impl<'a> Lowerer<'a> {
                 self.unit()
             }
         }
+    }
+
+    /// Opaque collection types keep their representation and its derived
+    /// interfaces private. Their inherent methods run on this same IR layout.
+    fn collection_storage(&self, head: ItemId, args: &[Ty]) -> Option<Ty> {
+        let file = head.file(self.db);
+        if file.path(self.db) != "<std>/collections.vow" {
+            return None;
+        }
+        let name = match head.path(self.db).as_str() {
+            "Deque" => "__Deque",
+            "Heap" => "__Heap",
+            "SortedMap" => "__SortedMap",
+            "SortedSet" => "__SortedSet",
+            "Counter" => "__Counter",
+            "BitSet" => "__BitSet",
+            _ => return None,
+        };
+        let (storage, _, _) = vow_hir::modules::module_scope(self.db, file).item(name)?;
+        Some(Ty::named(storage, args.to_vec()))
     }
 
     /// A struct or enum instance. Recursive enum fields are boxed.
@@ -763,20 +786,17 @@ impl<'a> Lowerer<'a> {
     pub fn item_pos(&mut self, item: ItemId) -> (String, u32, Arc<Src>) {
         let file = item.file(self.db);
         let off = item_entry(self.db, item).map(|e| e.offset).unwrap_or(0);
-        let path = file.path(self.db).to_string();
-        let shown = if vow_hir::items::is_std_path(&path) {
-            let base = path.rsplit(['/', '\\']).next().unwrap_or(&path);
-            format!("std/{base}")
-        } else {
-            (self.show_path)(&path)
-        };
-        let db = self.db;
-        let src = self
-            .srcs
-            .entry(path)
-            .or_insert_with(|| Arc::new(Src::new(file.text(db).clone())))
-            .clone();
-        (shown, off, src)
+        let (shown, src) = self.srcs.entry(file).or_insert_with(|| {
+            let path = file.path(self.db);
+            let shown = if vow_hir::items::is_std_path(path) {
+                let base = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                format!("std/{base}")
+            } else {
+                (self.show_path)(path)
+            };
+            (shown, Arc::new(Src::new(file.text(self.db).clone())))
+        });
+        (shown.clone(), off, Arc::clone(src))
     }
 
     // ----- Method resolution on concrete types -----
@@ -802,6 +822,13 @@ impl<'a> Lowerer<'a> {
             ..Default::default()
         };
         sub = sub.with(owner, owner_args);
+        if !sig.has_body && owner_kind == Some(ItemKind::Impl) {
+            if let Ty::Named(head, args) = self_ty {
+                if let Some(storage) = self.collection_storage(*head, args) {
+                    return self.method(&storage, name);
+                }
+            }
+        }
         if owner_kind == Some(ItemKind::Interface) {
             // A default method with a body, or a structural implementation.
             if sig.has_body {

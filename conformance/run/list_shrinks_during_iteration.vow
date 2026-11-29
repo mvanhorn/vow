@@ -1,0 +1,10 @@
+// spec: 4.7, 4.11, 10.4
+// exit: 101
+// stderr: panic: index 1 out of bounds for length 1
+fn main() uses io {
+    var xs = [10, 20]
+    for i in 0..List.len(xs) {
+        print(xs[i])
+        let _ = xs.pop()
+    }
+}

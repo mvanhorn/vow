@@ -10,7 +10,8 @@
 #
 # Sources:
 #   *-linux-musl     the self-contained musl objects of Rust's rust-std
-#                    (rustup target add <target>)
+#                    and LLVM libunwind from its rust-src component, built
+#                    with zig 0.16.0 for the same musl target
 #   *-linux-gnu      glibc 2.36 and libgcc_s from Debian 12, fetched from
 #                    snapshot.debian.org by content hash
 #   *-apple-darwin   the libSystem text stub zig 0.16.0 ships (zig on PATH)
@@ -81,9 +82,28 @@ case "$target" in
   *-linux-musl)
     sc="$rustlib/$target/lib/self-contained"
     [ -d "$sc" ] || { echo "run: rustup target add $target" >&2; exit 1; }
-    for f in crt1.o crti.o crtn.o crtbegin.o crtend.o libc.a libunwind.a; do
+    for f in crt1.o crti.o crtn.o crtbegin.o crtend.o libc.a; do
       cp "$sc/$f" "$out/"
     done
+    # Keep CFI, assertions and debug logging. Size-optimize the unwinder
+    # independently of the code it unwinds and garbage-collect unused routines.
+    unwind="$rustlib/src/rust/src/llvm-project/libunwind"
+    [ -d "$unwind/src" ] || { echo "install libunwind sources with: rustup component add rust-src" >&2; exit 1; }
+    cp "$unwind/LICENSE.TXT" "$out/libunwind-LICENSE.txt"
+    (
+      objs="$(mktemp -d)"
+      trap 'rm -rf "$objs"' EXIT
+      for unit in libunwind.cpp UnwindLevel1.c UnwindLevel1-gcc-ext.c UnwindRegistersSave.S UnwindRegistersRestore.S; do
+        case "$unit" in
+          *.cpp) set -- -std=c++17 -fno-exceptions -fno-rtti ;;
+          *) set -- ;;
+        esac
+        zig cc -target "$arch-linux-musl" -Oz -UNDEBUG -fPIC -ffunction-sections -fdata-sections \
+          -funwind-tables -D_LIBUNWIND_IS_NATIVE_ONLY -D_GNU_SOURCE -I"$unwind/include" -I"$unwind/src" \
+          "$@" -c "$unwind/src/$unit" -o "$objs/$unit.o"
+      done
+      zig ar rcs "$out/libunwind.a" "$objs"/*.o
+    )
     ;;
   *-linux-gnu)
     snap=https://snapshot.debian.org/file
@@ -135,6 +155,15 @@ case "$target" in
       if [ -f "$c" ]; then tbd="$c"; break; fi
     done
     [ -n "$tbd" ] || { echo "no libc/darwin/libSystem.tbd in zig's lib directory under $zdir" >&2; exit 1; }
+    # Record the SDK that supplied the stub, including for cross builds
+    # on hosts without Xcode. macOS uses this separately from the minimum
+    # deployment target when selecting runtime compatibility behavior.
+    header="$(dirname "$tbd")/../include/any-darwin-any/AvailabilityInternal.h"
+    sdk="$(awk '$2 == "__MAC_OS_X_VERSION_MAX_ALLOWED" && $3 ~ /^__MAC_[0-9]+(_[0-9]+)+$/ {
+      sub(/^__MAC_/, "", $3); gsub(/_/, ".", $3); print $3; exit
+    }' "$header")"
+    [ -n "$sdk" ] || { echo "no macOS SDK version in $header" >&2; exit 1; }
+    echo "$sdk" > "$out/macos-sdk-version"
     mkdir -p "$out/usr/lib"
     # The stub lists arm64e; Vow emits plain arm64, which links against
     # the same libSystem.

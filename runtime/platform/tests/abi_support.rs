@@ -27,6 +27,8 @@ extern "C" {
     fn vow_float_math(op: u32, x: f64, y: f64) -> f64;
     fn vow_rt_test_index(argc: i32, argv: *const *const u8) -> i64;
     fn vow_str_cmp(a: *const u8, an: u64, b: *const u8, bn: u64) -> i64;
+    fn vow_str_hash(p: *const u8, n: u64, seed: i64) -> i64;
+    fn vow_str_eq(a: *const u8, an: u64, b: *const u8, bn: u64) -> u8;
 }
 
 /// Live cells are counted process-wide.
@@ -106,6 +108,82 @@ fn writes_copy_a_shared_list() {
 }
 
 #[test]
+fn short_byte_buffers_detach_and_grow_without_changing_the_original() {
+    use vow_platform::rc::{payload, vow_rt_mark_shared};
+    use vow_platform::support::{vow_bytes_push, ListPayload};
+
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        for cap in (0..=17).chain([31, 32, 33]) {
+            let initial: Vec<u8> = (0..cap as u8).collect();
+            let mut original = vow_list_new(cap, 1, 1, None);
+            vow_bytes_push(&mut original, initial.as_ptr(), cap);
+            vow_rt_mark_shared(original);
+            vow_rt_dup(original);
+            let mut copy = original;
+            vow_bytes_push(&mut copy, std::ptr::null(), 0);
+            assert_eq!(copy, original);
+            for cell in [&mut copy, &mut original] {
+                let extra = [7; 65];
+                vow_bytes_push(cell, extra.as_ptr(), extra.len() as u64);
+                let list = &*payload(*cell).cast::<ListPayload>();
+                let bytes = std::slice::from_raw_parts(list.data, list.len as usize);
+                assert_eq!(&bytes[..initial.len()], initial);
+                assert_eq!(&bytes[initial.len()..], extra);
+            }
+            assert_ne!(original, copy);
+            vow_rt_drop(copy);
+            vow_rt_drop(original);
+        }
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
+fn decimal_append_preserves_prefix_and_all_digit_widths() {
+    use std::mem::MaybeUninit;
+    use vow_platform::support::{vow_str_append_int, StrValue};
+
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        for len in 0..=34 {
+            let prefix = "é".repeat(len / 2) + if len % 2 == 1 { "x" } else { "" };
+            let ptr = if prefix.is_empty() {
+                std::ptr::null()
+            } else {
+                prefix.as_ptr()
+            };
+            for power in 0..=19 {
+                let value = 10_u64.pow(power);
+                for unsigned in [false, true] {
+                    let bits = if unsigned {
+                        value as i64
+                    } else {
+                        -(value as i64).saturating_abs()
+                    };
+                    let digits = if unsigned {
+                        value.to_string()
+                    } else {
+                        bits.to_string()
+                    };
+                    let mut out = MaybeUninit::<StrValue>::uninit();
+                    vow_str_append_int(ptr, len as u64, bits, unsigned as u8, out.as_mut_ptr());
+                    let out = out.assume_init();
+                    assert_eq!(
+                        std::slice::from_raw_parts(out.ptr, out.len as usize),
+                        format!("{prefix}{digits}").as_bytes()
+                    );
+                    vow_rt_drop(out.cell);
+                }
+            }
+        }
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
 fn zero_sized_elements_only_count() {
     // Unit and empty structs have size zero, so their lists never allocate
     // a buffer. Every mutator must keep the length right without touching
@@ -161,6 +239,43 @@ fn float_math_and_remainder() {
 }
 
 #[test]
+fn byte_extraction_retains_only_a_complete_buffer() {
+    use vow_platform::support::{vow_int_to_str, vow_str_value_bytes, StrValue};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        let mut out = std::mem::MaybeUninit::uninit();
+        vow_int_to_str(123, 0, out.as_mut_ptr());
+        let s = out.assume_init();
+        let whole = vow_str_value_bytes(&s);
+        assert_eq!(whole, s.cell);
+        let partial = vow_str_value_bytes(&StrValue { len: 2, ..s });
+        assert_ne!(partial, whole);
+        vow_rt_drop(s.cell);
+        assert_eq!(len(whole), 3);
+        assert_eq!(len(partial), 2);
+        vow_rt_drop(whole);
+        vow_rt_drop(partial);
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
+fn string_hash_preserves_the_seed_bytes_and_length() {
+    unsafe {
+        assert_eq!(
+            vow_str_hash(std::ptr::null(), 0, 2166136261),
+            2062021750465500607
+        );
+        let data = "x宇\0éy".as_bytes();
+        assert_eq!(
+            vow_str_hash(data.as_ptr().add(1), 6, -7),
+            5997608148581290321
+        );
+    }
+}
+
+#[test]
 fn strings_compare_by_bytes() {
     unsafe {
         let (a, b) = (b"abc", b"abd");
@@ -168,6 +283,25 @@ fn strings_compare_by_bytes() {
         assert_eq!(vow_str_cmp(b.as_ptr(), 3, a.as_ptr(), 3), 1);
         assert_eq!(vow_str_cmp(a.as_ptr(), 2, a.as_ptr(), 3), -1);
         assert_eq!(vow_str_cmp(a.as_ptr(), 3, a.as_ptr(), 3), 0);
+    }
+}
+
+#[test]
+fn string_equality_checks_each_byte_in_unaligned_windows() {
+    let a = [19; 18];
+    for len in 0..=16 {
+        let mut b = a;
+        let p = a[1..].as_ptr();
+        let q = b[2..].as_ptr();
+        unsafe {
+            assert_eq!(vow_str_eq(p, len, q, len), 1);
+            assert_eq!(vow_str_eq(p, len, p, len + 1), 0);
+            for i in 0..len as usize {
+                b[i + 2] ^= 1;
+                assert_eq!(vow_str_eq(p, len, b[2..].as_ptr(), len), 0);
+                b[i + 2] ^= 1;
+            }
+        }
     }
 }
 
