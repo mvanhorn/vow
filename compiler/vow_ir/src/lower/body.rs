@@ -1663,7 +1663,28 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let target = match (owner, &self_ty) {
             (Some(o), Some(st)) => {
                 let okind = info(self.l.db, o).map(|i| i.kind);
-                if okind == Some(ItemKind::Interface) {
+                if let (Some(ItemKind::Interface), Ty::Named(head, _), false) =
+                    (okind, st, owner_args.is_empty())
+                {
+                    let selected = self.l.env().impl_with_args(*head, st, o, &owner_args, 0);
+                    if let Some((imp, subst)) = selected {
+                        let def = vow_types::lower::impl_def(self.l.db, imp);
+                        if let Some((_, method)) = def.methods.iter().find(|(n, _)| n == &name) {
+                            let args = subst
+                                .into_iter()
+                                .map(|a| a.unwrap_or(Ty::Error))
+                                .collect::<Vec<_>>();
+                            self.l.target(*method, imp, &args, st, &name)?
+                        } else {
+                            self.l.target(item, o, &owner_args, st, &name)?
+                        }
+                    } else {
+                        self.l.error(format!(
+                            "no matching interface implementation for `{name}` on `{st:?}`"
+                        ));
+                        return None;
+                    }
+                } else if okind == Some(ItemKind::Interface) {
                     // Dispatch on the concrete receiver type.
                     match self.l.method(st, &name) {
                         Some(t) => t,

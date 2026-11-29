@@ -724,7 +724,19 @@ impl Env<'_> {
                         return Some(MethodRef {
                             item: m,
                             owner: i,
-                            owner_args: Vec::new(),
+                            owner_args: self
+                                .params
+                                .iter()
+                                .filter(|p| &p.ty == ty)
+                                .flat_map(|p| &p.bounds)
+                                .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                                .find_map(|b| match b {
+                                    Bound::Iface { iface, args, .. } if *iface == i => {
+                                        Some(args.clone())
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or_default(),
                             self_ty: ty.clone(),
                         });
                     }

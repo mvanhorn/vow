@@ -55,7 +55,30 @@ interface ReadInt: Read[Int] {
 struct Seven {}
 impl Read[Int] for Seven { fn read(self) -> Int { 7 } }
 impl ReadInt for Seven {}
+struct Multi { n: Int }
+impl Read[Str] for Multi { fn read(self) -> Str { "other" } }
+impl Read[Int] for Multi { fn read(self) -> Int { self.n } }
+interface Branch[T] { fn choose(self) -> Int uses * }
+impl Branch[Str] for Multi {
+    fn choose(self) -> Int uses io { print("wrong branch"); 0 }
+}
+impl Branch[Int] for Multi { fn choose(self) -> Int { self.n } }
+struct Choose {}
+impl[K: Branch[Int]] Index[K] for Choose {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.choose() }
+}
+fn pure_choice() -> Int { Choose {}[Multi { n: 29 }] }
+struct NumericLookup {}
+impl[T, K: Marker[T]] Index[(T, K)] for NumericLookup {
+    type Output = Int
+    fn index(self, key: (T, K)) -> Int { 23 }
+}
 fn main() uses io {
+    print(pure_choice())
+    print(ReadLookup {}[Multi { n: 19 }])
+    let numeric = fn() => NumericLookup {}[(1, IntSource {})]
+    print(numeric())
     print(BoundLookup {}[Wrap { value: IntSource {} }])
     print(Seven {}.lookup())
     print(where_lookup(IntSource {}))

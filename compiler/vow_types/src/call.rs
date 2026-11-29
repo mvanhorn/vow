@@ -1216,11 +1216,14 @@ impl Infer<'_> {
             let want = match source {
                 IndexEffectSource::Callback(want) => want,
                 IndexEffectSource::Interface(iface, args) => {
-                    let defaulted = self.literal_defaults(&subject);
                     // Fix the same literal types that select the implementation's effects.
                     // Later inference must not silently dispatch to a different implementation.
-                    if defaulted != subject {
-                        self.unify_index_types(&subject, &defaulted);
+                    for ty in std::iter::once(&subject).chain(&args) {
+                        let ty = self.normalize(&self.resolve(ty));
+                        let defaulted = self.literal_defaults(&ty);
+                        if defaulted != ty {
+                            self.unify_index_types(&ty, &defaulted);
+                        }
                     }
                     let subject = self.normalize(&self.resolve(&subject));
                     let args: Vec<_> = args
