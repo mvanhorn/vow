@@ -1,0 +1,17 @@
+// spec: 7.6, 7.7
+interface Read[A] {}
+interface Source[A] { type Item: Read[A] }
+struct Lookup {}
+impl[K: Read[Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 17 }
+}
+fn lookup[S: Source[Int]](x: S.Item) -> Int { Lookup {}[x] }
+interface OwnSource { type Item: Read[Self] }
+struct Table[S] { source: S }
+impl[S, K: Read[S]] Index[K] for Table[S] {
+    type Output = Int
+    fn index(self, key: K) -> Int { 19 }
+}
+fn own[S: OwnSource](source: S, x: S.Item) -> Int { Table { source: source }[x] }
+fn main() {}

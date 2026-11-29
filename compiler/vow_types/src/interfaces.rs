@@ -374,6 +374,69 @@ impl Env<'_> {
                     .unwrap_or_default(),
                 _ => &[],
             };
+            if let Ty::Assoc(base, owner, _) = ty {
+                // Interpret the declaration in the projected receiver's scope.
+                // For S: Source[Int], Source[A]'s Read[A] means Read[Int].
+                for bound in self
+                    .params
+                    .iter()
+                    .filter(|p| &p.ty == base.as_ref())
+                    .flat_map(|p| &p.bounds)
+                    .chain(
+                        self.preds
+                            .iter()
+                            .filter(|(t, _)| t == base.as_ref())
+                            .map(|(_, b)| b),
+                    )
+                {
+                    let Bound::Iface {
+                        iface: source,
+                        args: inputs,
+                        ..
+                    } = bound
+                    else {
+                        continue;
+                    };
+                    if source != owner {
+                        continue;
+                    }
+                    for requirement in declared {
+                        let Bound::Iface {
+                            iface: required,
+                            args: declared_args,
+                            ..
+                        } = requirement
+                        else {
+                            continue;
+                        };
+                        let actual: Vec<_> = declared_args
+                            .iter()
+                            .map(|arg| {
+                                arg.subst(&|id, index| {
+                                    if id != *owner {
+                                        return None;
+                                    }
+                                    if index == u32::MAX {
+                                        Some(base.as_ref().clone())
+                                    } else {
+                                        inputs.get(index as usize).cloned()
+                                    }
+                                })
+                            })
+                            .collect();
+                        if self.bound_has_args(
+                            *required,
+                            &actual,
+                            ty,
+                            (iface, args),
+                            &mut Vec::new(),
+                            depth,
+                        ) {
+                            return true;
+                        }
+                    }
+                }
+            }
             return self
                 .params
                 .iter()
