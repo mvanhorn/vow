@@ -485,8 +485,12 @@ fn discovered_symbol_ids_round_trip_across_modules() {
     );
     let dir = path.parent().unwrap();
     std::fs::write(dir.join("jobs.vow"), "pub fn amount() -> Int { 2 }\n").unwrap();
+    std::fs::write(dir.join("unimported.vow"), "fn () {}\n").unwrap();
     let dir = dir.to_str().unwrap();
-    let symbols = json(&vow(&["query", "symbols", dir]));
+    let output = vow(&["query", "symbols", dir]);
+    assert_eq!(code(&output), 0);
+    let symbols = json(&output);
+    assert_eq!(symbols["schema"], 1);
     assert_eq!(
         symbols["symbols"],
         serde_json::json!(["main::jobs::amount", "main::main::main"])
@@ -501,6 +505,80 @@ fn discovered_symbol_ids_round_trip_across_modules() {
         ]));
         assert_eq!(&slice["target"], id);
     }
+}
+
+#[test]
+fn symbols_include_method_const_and_test_bodies() {
+    let path = file(
+        "main.vow",
+        r#"const N: Int = 7
+interface Counter {
+    fn count(self) -> Int { N }
+}
+struct Box { n: Int }
+impl Counter for Box {
+    fn count(self) -> Int { self.n }
+}
+test "counter" { assert_eq(N, 7) }
+fn main() {}
+"#,
+    );
+    let dir = path.parent().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_vow"))
+        .current_dir(dir)
+        .args(["query", "symbols"])
+        .output()
+        .unwrap();
+    assert_eq!(code(&out), 0);
+    let names = [
+        "main::main::Counter::count",
+        "main::main::N",
+        "main::main::impl Counter for Box::count",
+        "main::main::main",
+        "main::main::test \"counter\"",
+    ];
+    assert_eq!(json(&out)["symbols"], serde_json::json!(names));
+    for id in names {
+        let out = vow(&["query", "change", "--symbol", id, dir.to_str().unwrap()]);
+        assert_eq!(code(&out), 0);
+        assert_eq!(json(&out)["target"], id);
+    }
+    for options in [
+        vec!["--symbol", "main::main::main"],
+        vec!["--include-source"],
+        vec!["--rename-to", "next"],
+        vec![".", "."],
+    ] {
+        let mut args = vec!["query", "symbols"];
+        args.extend(options);
+        assert_eq!(code(&vow(&args)), 2);
+    }
+}
+
+#[test]
+fn symbol_queries_check_package_identity_and_report_program_errors() {
+    let unnamed = package("[effects]\nallow = [\"io\"]\n");
+    let unnamed = unnamed.to_str().unwrap();
+    for args in [
+        vec!["query", "symbols", unnamed],
+        vec!["query", "change", "--symbol", "pkg::main::main", unnamed],
+    ] {
+        let out = vow(&args);
+        assert_eq!(code(&out), 2);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("package name"));
+    }
+    let named = package(&format!("{MANIFEST}allow = [\"io\"]\n"));
+    let dir = named.to_str().unwrap();
+    let result = vow(&["query", "symbols", dir]);
+    assert_eq!(code(&result), 0);
+    assert_eq!(
+        json(&result)["symbols"],
+        serde_json::json!(["demo/app::main::main"])
+    );
+    std::fs::write(named.join("src/main.vow"), BAD).unwrap();
+    let errors = vow(&["query", "symbols", dir]);
+    assert_eq!(code(&errors), 1);
+    assert!(json(&errors).to_string().contains("E0601"));
 }
 
 #[test]

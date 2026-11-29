@@ -8,40 +8,53 @@ use vow_hir::items::{file_items, ItemKind};
 use vow_syntax::SyntaxKind::{ARG_LIST, CALL_EXPR, CONTRACT, IDENT, METHOD_CALL_EXPR, PATH_EXPR};
 use vow_types::record::{body_kind, typed_body};
 
-fn checked(o: &Opts) -> Result<vow_types::driver::Analysis, ExitCode> {
+type Bodies = BTreeMap<String, vow_hir::items::ItemEntry>;
+
+fn checked(o: &Opts) -> Result<(vow_types::driver::Analysis, Bodies), ExitCode> {
     let analysis = analyze(&o.path)?;
     if has_errors(&analysis.diagnostics) {
         print_diagnostics(&analysis.sources, &analysis.diagnostics, true, o.max);
         return Err(ExitCode::from(EXIT_ERRORS));
     }
-    Ok(analysis)
+    let bodies = workspace_bodies(&analysis.db)?;
+    Ok((analysis, bodies))
 }
 
-fn workspace_bodies(db: &vow_db::Database) -> BTreeMap<String, vow_hir::items::ItemEntry> {
+fn workspace_bodies(db: &vow_db::Database) -> Result<Bodies, ExitCode> {
     let ws = Workspace::get(db);
     let mut bodies = BTreeMap::new();
-    for m in ws.modules(db) {
+    for index in vow_hir::load::modules_to_check(db) {
+        let m = &ws.modules(db)[index as usize];
         let pkg = &ws.packages(db)[m.package as usize];
-        if pkg.is_std {
-            continue;
+        if pkg.name.trim().is_empty() {
+            return Err(usage(
+                "workspace queries require a package name in vow.toml",
+            ));
+        }
+        if m.name.trim().is_empty() || m.name.contains("::") || pkg.name.contains("::") {
+            return Err(usage(
+                "package and module names must identify distinct nonempty symbol components",
+            ));
         }
         for item in &file_items(db, m.file).items {
             if body_kind(item.kind).is_none() {
                 continue;
             }
             let id = format!("{}::{}::{}", pkg.name, m.name, item.id.path(db));
-            bodies.insert(id, item.clone());
+            if bodies.insert(id.clone(), item.clone()).is_some() {
+                return Err(usage(&format!("ambiguous workspace symbol {id:?}")));
+            }
         }
     }
-    bodies
+    Ok(bodies)
 }
 
 pub(super) fn symbols(o: Opts) -> ExitCode {
-    let analysis = match checked(&o) {
+    let (_, bodies) = match checked(&o) {
         Ok(a) => a,
         Err(code) => return code,
     };
-    let ids: Vec<_> = workspace_bodies(&analysis.db).into_keys().collect();
+    let ids: Vec<_> = bodies.into_keys().collect();
     println!("{}", json!({"schema":1,"symbols":ids}));
     ExitCode::SUCCESS
 }
@@ -53,12 +66,11 @@ pub(super) fn change(o: Opts) -> ExitCode {
     if o.rename_to.is_some() && o.symbols.len() != 1 {
         return usage("a rename requires exactly one --symbol");
     }
-    let analysis = match checked(&o) {
+    let (analysis, bodies) = match checked(&o) {
         Ok(a) => a,
         Err(code) => return code,
     };
     let db = &analysis.db;
-    let bodies = workspace_bodies(db);
     let ids: std::collections::HashMap<_, _> = bodies
         .iter()
         .map(|(id, item)| (item.id, id.clone()))
