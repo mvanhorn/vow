@@ -662,22 +662,33 @@ impl Rules<'_> {
                 .copied()
                 .unwrap_or(usize::MAX)
         };
-        let mut candidates: Vec<ItemId> = match &d.self_ty {
-            Ty::Named(head, _) => idx
-                .for_head(*head)
-                .iter()
-                .chain(idx.other.iter())
-                .copied()
-                .filter(|x| rank(x) < me)
-                .collect(),
-            Ty::Param(..) => idx.seq[..me].to_vec(),
-            _ => idx.other.iter().copied().filter(|x| rank(x) < me).collect(),
-        };
-        // Only impls of the same interface, or two inherent impls, can
-        // conflict.
         let my_iface = d.iface.as_ref().map(|i| i.0);
-        candidates.retain(|x| impl_def(self.db, *x).iface.as_ref().map(|i| i.0) == my_iface);
-        candidates.sort_by_key(rank);
+        let by_iface = my_iface.and_then(|i| idx.by_iface.get(&salsa::plumbing::AsId::as_id(&i)));
+        let receiver_count = match &d.self_ty {
+            Ty::Named(head, _) => idx.for_head(*head).len() + idx.other.len(),
+            Ty::Param(..) => me,
+            _ => idx.other.len(),
+        };
+        let candidates = if let Some(group) = by_iface.filter(|g| g.len() <= receiver_count) {
+            group.iter().copied().take_while(|x| rank(x) < me).collect()
+        } else {
+            let mut candidates: Vec<ItemId> = match &d.self_ty {
+                Ty::Named(head, _) => idx
+                    .for_head(*head)
+                    .iter()
+                    .chain(idx.other.iter())
+                    .copied()
+                    .filter(|x| rank(x) < me)
+                    .collect(),
+                Ty::Param(..) => idx.seq[..me].to_vec(),
+                _ => idx.other.iter().copied().filter(|x| rank(x) < me).collect(),
+            };
+            // Only impls of the same interface, or two inherent impls, can
+            // conflict.
+            candidates.retain(|x| impl_def(self.db, *x).iface.as_ref().map(|i| i.0) == my_iface);
+            candidates.sort_by_key(rank);
+            candidates
+        };
         for other in candidates {
             let o = impl_def(self.db, other);
             // The self type and the interface's arguments must all be equal
