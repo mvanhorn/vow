@@ -1,0 +1,25 @@
+// spec: 7.6, 7.7
+interface Super[T] { fn get(self) -> T }
+interface Sub: Super[Int] {}
+interface Read[T] {
+    fn get(self) -> T
+    fn broken(self) -> Str { self.get() } // error: E0301 @30-40
+}
+struct OnlyInt {}
+impl Super[Int] for OnlyInt { fn get(self) -> Int { 42 } }
+impl Sub for OnlyInt {}
+impl Read[Int] for OnlyInt { fn get(self) -> Int { 42 } }
+struct SubReader {}
+impl[K: Sub] Index[K] for SubReader {
+    type Output = Str
+    fn index(self, key: K) -> Str { key.get() } // error: E0301 @37-46
+}
+struct ReadReader {}
+impl[K: Read[Int]] Index[K] for ReadReader {
+    type Output = Str
+    fn index(self, key: K) -> Str { key.broken() }
+}
+fn main() uses io {
+    print(SubReader {}[OnlyInt {}])
+    print(ReadReader {}[OnlyInt {}])
+}

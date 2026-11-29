@@ -538,38 +538,56 @@ impl Env<'_> {
         depth: u32,
     ) -> bool {
         let (target, expected) = required;
-        if current == target {
-            return actual.len() == expected.len()
+        self.find_bound_args(current, actual, subject, target, path, &|actual| {
+            actual.len() == expected.len()
                 && actual.iter().zip(expected).all(|(a, b)| {
                     self.resolve_projections(a, depth)
                         .same_argument(&self.resolve_projections(b, depth))
-                });
+                })
+        })
+        .is_some()
+    }
+
+    fn find_bound_args(
+        &self,
+        current: ItemId,
+        actual: &[Ty],
+        subject: &Ty,
+        target: ItemId,
+        path: &mut Vec<ItemId>,
+        accept: &dyn Fn(&[Ty]) -> bool,
+    ) -> Option<Vec<Ty>> {
+        if current == target {
+            return accept(actual).then(|| actual.to_vec());
         }
         if path.contains(&current) {
-            return false;
+            return None;
         }
         path.push(current);
-        let found = interface_def(self.db, current).supers.iter().any(|bound| {
-            let Bound::Iface { iface, args, .. } = bound else {
-                return false;
-            };
-            let args: Vec<_> = args
-                .iter()
-                .map(|arg| {
-                    arg.subst(&|owner, index| {
-                        if owner != current {
-                            return None;
-                        }
-                        if index == u32::MAX {
-                            Some(subject.clone())
-                        } else {
-                            actual.get(index as usize).cloned()
-                        }
+        let found = interface_def(self.db, current)
+            .supers
+            .iter()
+            .find_map(|bound| {
+                let Bound::Iface { iface, args, .. } = bound else {
+                    return None;
+                };
+                let args: Vec<_> = args
+                    .iter()
+                    .map(|arg| {
+                        arg.subst(&|owner, index| {
+                            if owner != current {
+                                return None;
+                            }
+                            if index == u32::MAX {
+                                Some(subject.clone())
+                            } else {
+                                actual.get(index as usize).cloned()
+                            }
+                        })
                     })
-                })
-                .collect();
-            self.bound_has_args(*iface, &args, subject, required, path, depth + 1)
-        });
+                    .collect();
+                self.find_bound_args(*iface, &args, subject, target, path, accept)
+            });
         path.pop();
         found
     }
@@ -830,12 +848,35 @@ impl Env<'_> {
                                 .flat_map(|p| &p.bounds)
                                 .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
                                 .find_map(|b| match b {
-                                    Bound::Iface { iface, args, .. } if *iface == i => {
-                                        Some(args.clone())
-                                    }
+                                    Bound::Iface { iface, args, .. } => self.find_bound_args(
+                                        *iface,
+                                        args,
+                                        ty,
+                                        i,
+                                        &mut Vec::new(),
+                                        &|_| true,
+                                    ),
                                     _ => None,
                                 })
-                                .unwrap_or_default(),
+                                .or_else(|| {
+                                    let Ty::Param(owner, u32::MAX, _) = ty else {
+                                        return None;
+                                    };
+                                    let args: Vec<_> = interface_def(self.db, *owner)
+                                        .generics
+                                        .params
+                                        .iter()
+                                        .map(|p| p.ty.clone())
+                                        .collect();
+                                    self.find_bound_args(
+                                        *owner,
+                                        &args,
+                                        ty,
+                                        i,
+                                        &mut Vec::new(),
+                                        &|_| true,
+                                    )
+                                })?,
                             self_ty: ty.clone(),
                         });
                     }
