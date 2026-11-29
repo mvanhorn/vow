@@ -7,6 +7,13 @@ impl Source for Row[Str] { type Item = Str; fn value(self) -> Str { "text" } }
 struct Record { values: [Int] }
 struct FieldKey {}
 struct FunctionKey {}
+struct NarrowKey {}
+fn seven() -> Int32 { 7 }
+fn invoke[T](f: fn() -> T) -> T { f() }
+impl Source for Row[NarrowKey] {
+    type Item = fn() -> Int32
+    fn value(self) -> fn() -> Int32 { seven }
+}
 fn increment(x: Int) -> Int { x + 1 }
 impl Source for Row[FieldKey] {
     type Item = Record
@@ -80,4 +87,10 @@ fn main() uses io {
     let _: Row[Int] = integers
     print(original + 1)
     print(display)
+    let keys = Row { values: [] }
+    let callback32 = Reader {}[keys]
+    let value = invoke(callback32)
+    let sum32 = value + 1
+    let _: Row[NarrowKey] = keys
+    print(sum32)
 }

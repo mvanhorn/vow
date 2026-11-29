@@ -434,7 +434,22 @@ impl Infer<'_> {
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
-    cx.apply_index_projections();
+    loop {
+        cx.apply_index_projections();
+        let pending = std::mem::take(&mut cx.pending_index_coercions);
+        let mut applied = false;
+        for (span, found, want) in pending {
+            if matches!(cx.shallow(&found), Ty::Fn(_)) {
+                cx.coerce(&found, &want, span);
+                applied = true;
+            } else {
+                cx.pending_index_coercions.push((span, found, want));
+            }
+        }
+        if !applied {
+            break;
+        }
+    }
     cx.default_literals();
     cx.apply_index_projections();
     let pending = std::mem::take(&mut cx.pending_index_results);

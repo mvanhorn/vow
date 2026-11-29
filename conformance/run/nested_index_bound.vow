@@ -25,7 +25,11 @@ impl[K: Outer[Int]] Index[K] for Reader {
 fn read[T: Iterable](items: T) -> Int where T.Item == Int {
     Reader {}[IntItems { items: items }]
 }
+fn read_bound[T: Iterable](items: T) -> Int where T.Item == Int {
+    Reader {}[BoundItems { items: items }]
+}
 fn main() uses io {
+    print(read_bound([1]))
     print(read([1]))
     print(Reader {}[Boxed { value: Number {} }])
     print(Reader {}[Callable { value: twice }])

@@ -485,9 +485,9 @@ impl Env<'_> {
                                     .iter()
                                     .any(|n| n == name.as_ref())
                             })
-                            .and_then(|owner| self.assoc_at(arg, owner, name, depth + 1))
-                            .is_some_and(|actual| {
-                                self.resolve_projections(&actual, depth + 1)
+                            .is_some_and(|owner| {
+                                let projection = Ty::Assoc(arg.clone().into(), owner, name.clone());
+                                self.resolve_projections(&projection, depth + 1)
                                     .same_argument(&resolved(expected))
                             })
                     })
