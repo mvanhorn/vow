@@ -126,6 +126,7 @@ pub struct Lower<'a> {
     pub self_assoc: Vec<(Arc<str>, Ty)>,
     /// The interface whose body this is.
     pub self_iface: Option<ItemId>,
+    self_iface_args: Arc<[Ty]>,
     pub diags: Vec<Diag>,
     /// Aliases being expanded, to stop self reference.
     alias_stack: Vec<ItemId>,
@@ -148,6 +149,7 @@ impl<'a> Lower<'a> {
             self_ty: None,
             self_assoc: Vec::new(),
             self_iface: None,
+            self_iface_args: Default::default(),
             diags: Vec::new(),
             alias_stack: Vec::new(),
             allow_never: false,
@@ -757,7 +759,7 @@ impl<'a> Lower<'a> {
                         Arc::new(base),
                         iface,
                         Arc::from(name),
-                        Default::default(),
+                        self.self_iface_args.clone(),
                     ));
                 }
             }
@@ -1355,13 +1357,17 @@ pub fn owner_context(db: &dyn Db, owner: ItemId, cx: &mut Lower) {
                 }
             }
             cx.self_assoc = d.assoc.clone();
-            cx.self_iface = d.iface.as_ref().map(|i| i.0);
+            if let Some((iface, args)) = &d.iface {
+                cx.self_iface = Some(*iface);
+                cx.self_iface_args = args.clone().into();
+            }
         }
         Some(ItemKind::Interface) => {
             let d = interface_def(db, owner);
             cx.params.extend(d.generics.params.iter().cloned());
             cx.self_ty = Some(self_param(owner));
             cx.self_iface = Some(owner);
+            cx.self_iface_args = d.generics.params.iter().map(|p| p.ty.clone()).collect();
         }
         _ => {}
     }
@@ -1605,6 +1611,7 @@ pub fn interface_def(db: &dyn Db, id: ItemId) -> Arc<InterfaceDef> {
     d.generics = cx.generics(&n, id);
     cx.self_ty = Some(self_param(id));
     cx.self_iface = Some(id);
+    cx.self_iface_args = d.generics.params.iter().map(|p| p.ty.clone()).collect();
     if let Some(s) = n.child(SUPER_INTERFACES) {
         for bs in s.children_of(BOUNDS) {
             for c in bs.children() {
