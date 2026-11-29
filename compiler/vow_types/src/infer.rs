@@ -807,6 +807,10 @@ impl<'a> Infer<'a> {
     }
 
     pub fn unify_index_types(&mut self, a: &Ty, b: &Ty) -> bool {
+        self.match_index_key(a, b, None)
+    }
+
+    pub(super) fn match_index_key(&mut self, a: &Ty, b: &Ty, unique: Option<Span>) -> bool {
         if !Self::has_open_projection(a) && !Self::has_open_projection(b) {
             return self.unify_inner(a, b, false, &mut None);
         }
@@ -825,7 +829,22 @@ impl<'a> Infer<'a> {
                 ok &= self.unify_inner(&a, &b, false, &mut None);
                 false
             });
-            ok &= pairs.len() < count;
+            if ok && pairs.len() == count {
+                // Sibling constraints have settled. Only a unique implementation
+                // can leave the remaining equalities for later body inference.
+                if let Some(span) = unique {
+                    for (a, b) in pairs {
+                        let (projection, other) = if Self::has_open_projection(&self.resolve(&a)) {
+                            (a, b)
+                        } else {
+                            (b, a)
+                        };
+                        self.pending_projections.push((span, projection, other));
+                    }
+                    return true;
+                }
+                ok = false;
+            }
         }
         if !ok {
             (self.vars, self.kinds) = saved;
