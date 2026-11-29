@@ -642,9 +642,26 @@ impl Env<'_> {
                                     .any(|n| n == name.as_ref())
                             })
                             .is_some_and(|owner| {
-                                let projection = Ty::Assoc(arg.clone().into(), owner, name.clone());
-                                self.resolve_projections(&projection, depth + 1)
-                                    .same_argument(&resolved(expected))
+                                let actual = if let Ty::Named(head, _) = arg {
+                                    if owner == *iface && !args.is_empty() {
+                                        self.impl_with_args(*head, arg, owner, &args, depth + 1)
+                                            .and_then(|(imp, values)| {
+                                                impl_def(self.db, imp)
+                                                    .assoc
+                                                    .iter()
+                                                    .find(|(n, _)| n.as_ref() == name.as_ref())
+                                                    .map(|(_, ty)| inst(ty, imp, &values))
+                                            })
+                                    } else {
+                                        self.assoc_at(arg, owner, name, depth + 1)
+                                    }
+                                } else {
+                                    Some(Ty::Assoc(arg.clone().into(), owner, name.clone()))
+                                };
+                                actual.is_some_and(|ty| {
+                                    self.resolve_projections(&ty, depth + 1)
+                                        .same_argument(&resolved(expected))
+                                })
                             })
                     })
             }

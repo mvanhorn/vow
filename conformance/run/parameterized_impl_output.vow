@@ -1,0 +1,23 @@
+// spec: 7.6, 7.7
+struct Multi { n: Int }
+impl Index[Str] for Multi {
+    type Output = Str
+    fn index(self, key: Str) -> Str { key }
+}
+impl Index[Int] for Multi {
+    type Output = Int
+    fn index(self, key: Int) -> Int { self.n + key }
+}
+interface Outer[T] { fn get(self) -> Int }
+struct Boxed[T] { value: T }
+impl[T: Index[Int, Output = Int]] Outer[Int] for Boxed[T] {
+    fn get(self) -> Int { 8 }
+}
+struct BoxReader {}
+impl[K: Outer[Int]] Index[K] for BoxReader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.get() }
+}
+fn main() uses io {
+    print(BoxReader {}[Boxed { value: Multi { n: 7 } }])
+}
