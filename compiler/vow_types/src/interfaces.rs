@@ -13,6 +13,40 @@ use crate::builtins::Builtins;
 use crate::lower::{adt_def, impl_def, interface_def, with_supers, Bound, GenericParam, ImplDef};
 use crate::ty::Ty;
 
+/// Interpret each direct super-interface in the scope of this interface instance.
+pub(crate) fn direct_super_args(
+    db: &dyn Db,
+    current: ItemId,
+    actual: &[Ty],
+    subject: &Ty,
+) -> Vec<(ItemId, Vec<Ty>)> {
+    interface_def(db, current)
+        .supers
+        .iter()
+        .filter_map(|bound| {
+            let Bound::Iface { iface, args, .. } = bound else {
+                return None;
+            };
+            let args = args
+                .iter()
+                .map(|arg| {
+                    arg.subst(&|owner, index| {
+                        if owner != current {
+                            return None;
+                        }
+                        if index == u32::MAX {
+                            Some(subject.clone())
+                        } else {
+                            actual.get(index as usize).cloned()
+                        }
+                    })
+                })
+                .collect();
+            Some((*iface, args))
+        })
+        .collect()
+}
+
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub struct ImplIndex {
     /// Impls by the item at the head of their self type.
@@ -564,29 +598,10 @@ impl Env<'_> {
             return None;
         }
         path.push(current);
-        let found = interface_def(self.db, current)
-            .supers
-            .iter()
-            .find_map(|bound| {
-                let Bound::Iface { iface, args, .. } = bound else {
-                    return None;
-                };
-                let args: Vec<_> = args
-                    .iter()
-                    .map(|arg| {
-                        arg.subst(&|owner, index| {
-                            if owner != current {
-                                return None;
-                            }
-                            if index == u32::MAX {
-                                Some(subject.clone())
-                            } else {
-                                actual.get(index as usize).cloned()
-                            }
-                        })
-                    })
-                    .collect();
-                self.find_bound_args(*iface, &args, subject, target, path, accept)
+        let found = direct_super_args(self.db, current, actual, subject)
+            .into_iter()
+            .find_map(|(iface, args)| {
+                self.find_bound_args(iface, &args, subject, target, path, accept)
             });
         path.pop();
         found

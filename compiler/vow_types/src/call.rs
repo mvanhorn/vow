@@ -1168,18 +1168,18 @@ impl Infer<'_> {
         }
         path.push((r.clone(), iface, required.to_vec()));
         let mut out = Effects::NONE;
-        for i in with_supers(self.db, iface) {
-            let selected = match &r {
-                Ty::Named(h, _) if i == iface && !required.is_empty() => {
-                    self.env().impl_with_args(*h, &r, i, required, 0)
-                }
-                Ty::Named(h, args) => self.env().explicit_impl(*h, args, i, 0),
-                Ty::Param(..) if i == iface => self.env().blanket_with_args(&r, i, required, 0),
-                _ => None,
-            };
-            let Some((imp, subst)) = selected else {
-                continue;
-            };
+        for (parent, args) in crate::interfaces::direct_super_args(self.db, iface, required, &r) {
+            out = out.union(self.instance_effects_at(&r, parent, &args, path));
+        }
+        let selected = match &r {
+            Ty::Named(h, _) if !required.is_empty() => {
+                self.env().impl_with_args(*h, &r, iface, required, 0)
+            }
+            Ty::Named(h, args) => self.env().explicit_impl(*h, args, iface, 0),
+            Ty::Param(..) => self.env().blanket_with_args(&r, iface, required, 0),
+            _ => None,
+        };
+        if let Some((imp, subst)) = selected {
             let d = impl_def(self.db, imp);
             for (subject, bound) in d
                 .generics
@@ -1200,15 +1200,20 @@ impl Infer<'_> {
                     Bound::Fn(_) => {
                         if let Ty::Param(owner, k, _) = subject {
                             if *owner == imp
-                                && !interface_def(self.db, i).methods.iter().any(|(name, _)| {
-                                    d.methods
-                                        .iter()
-                                        .find(|(method, _)| method == name)
-                                        .is_none_or(|(_, method)| {
-                                            crate::lower::reached_fn_params(self.db, *method, imp)
+                                && !interface_def(self.db, iface)
+                                    .methods
+                                    .iter()
+                                    .any(|(name, _)| {
+                                        d.methods
+                                            .iter()
+                                            .find(|(method, _)| method == name)
+                                            .is_none_or(|(_, method)| {
+                                                crate::lower::reached_fn_params(
+                                                    self.db, *method, imp,
+                                                )
                                                 .contains(k)
-                                        })
-                                })
+                                            })
+                                    })
                             {
                                 continue;
                             }
@@ -1219,7 +1224,7 @@ impl Infer<'_> {
                     }
                 }
             }
-            for (mname, iid) in &interface_def(self.db, i).methods {
+            for (mname, iid) in &interface_def(self.db, iface).methods {
                 if let Some((_, m)) = d.methods.iter().find(|(n, _)| n == mname) {
                     out = out.union(fn_sig(self.db, *m).sig.effects);
                 } else {
@@ -1229,8 +1234,10 @@ impl Infer<'_> {
                     }
                 }
             }
-            if Some(i) == self.b.iterable {
-                if let (Some(it), Some(itr)) = (self.env().assoc(&r, i, "Iter"), self.b.iterator) {
+            if Some(iface) == self.b.iterable {
+                if let (Some(it), Some(itr)) =
+                    (self.env().assoc(&r, iface, "Iter"), self.b.iterator)
+                {
                     out = out.union(self.instance_effects_at(&it, itr, &[], path));
                 }
             }
