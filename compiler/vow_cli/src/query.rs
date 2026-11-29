@@ -41,12 +41,17 @@ pub(super) fn change(o: Opts) -> ExitCode {
             bodies.insert(id, item.clone());
         }
     }
-    if let Some(target) = o
+    let unknown: Vec<_> = o
         .symbols
         .iter()
-        .find(|target| !bodies.contains_key(*target))
-    {
-        return usage(&format!("unknown workspace symbol {target}"));
+        .filter(|id| !bodies.contains_key(*id))
+        .map(|id| format!("{id:?}"))
+        .collect();
+    if !unknown.is_empty() {
+        return usage(&format!(
+            "unknown workspace symbols: {}. Repeat --symbol for each item.",
+            unknown.join(", ")
+        ));
     }
     let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
     let mut sites = Vec::new();
@@ -105,19 +110,17 @@ pub(super) fn change(o: Opts) -> ExitCode {
             "declared_effects":effects,"byte_range":[item.offset,item.offset+item.green.len()],
             "contracts":item.syntax().children_of(CONTRACT).map(|c|c.text().trim().to_owned()).collect::<Vec<_>>() });
         if o.include_source {
-            node["source"] = json!(item.syntax().text().to_string());
+            node["source"] = json!(item.syntax().text());
         }
         node
     }).collect();
     let edges: Vec<_> = sites.into_iter().filter(|(id, ..)|slice.contains(id))
         .map(|(callee,caller,start,end)|json!({"from":caller,"to":callee,"byte_range":[start,end]})).collect();
-    let mut response = json!({"schema":1,"scope":"compiler-resolved workspace calls",
+    let mut response = json!({"schema":1,"targets":o.symbols,"scope":"compiler-resolved workspace calls",
         "nodes":nodes,"calls":edges,"rename":rename,"recorded_calls_without_item_in_workspace":unknown_calls,
         "unresolved":["external consumers","dynamic dispatch and callbacks","wire compatibility and runtime behavior"]});
     if o.symbols.len() == 1 {
         response["target"] = json!(o.symbols[0]);
-    } else {
-        response["targets"] = json!(o.symbols);
     }
     println!("{response}");
     ExitCode::SUCCESS

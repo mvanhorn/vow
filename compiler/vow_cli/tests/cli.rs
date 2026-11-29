@@ -431,7 +431,7 @@ fn change_query_traces_typed_calls_and_returns_exact_identifier_edits() {
 
 #[test]
 fn batched_change_query_returns_each_shared_caller_once_with_exact_source() {
-    let source = "// café\nfn left() -> Int { 1 }\nfn right() -> Int { 2 }\nfn main() uses io { print(left() + right()) }\n";
+    let source = "// café\nfn left() -> Int { 1 }\nfn right() -> Int { 2 }\nfn main() uses io { print(\"雪\"); print(left() + right()) }\n";
     let path = file("main.vow", source);
     let args = [
         "query",
@@ -450,10 +450,20 @@ fn batched_change_query_returns_each_shared_caller_once_with_exact_source() {
         rich["targets"],
         serde_json::json!(["main::main::left", "main::main::right"])
     );
+    for edge in rich["calls"].as_array().unwrap() {
+        let range = &edge["byte_range"];
+        let call =
+            &source[range[0].as_u64().unwrap() as usize..range[1].as_u64().unwrap() as usize];
+        let name = edge["to"].as_str().unwrap().rsplit("::").next().unwrap();
+        assert_eq!(call, format!("{name}()"));
+    }
     let nodes = rich["nodes"].as_array_mut().unwrap();
     assert_eq!(nodes.len(), 3);
     for node in nodes {
         let range = &node["byte_range"];
+        let decl = node["declaration_byte"].as_u64().unwrap() as usize;
+        let name = node["id"].as_str().unwrap().rsplit("::").next().unwrap();
+        assert!(source[decl..].starts_with(name));
         let expected =
             &source[range[0].as_u64().unwrap() as usize..range[1].as_u64().unwrap() as usize];
         assert_eq!(
@@ -465,6 +475,44 @@ fn batched_change_query_returns_each_shared_caller_once_with_exact_source() {
     assert_eq!(plain["calls"].as_array().unwrap().len(), 2);
     args.extend(["--rename-to", "replacement"]);
     assert_eq!(code(&vow(&args)), 2);
+}
+
+#[test]
+fn query_validates_flags_and_preserves_distinct_target_order() {
+    let path = file("main.vow", "fn a() {}\nfn main() { a() }\n");
+    let query = |options: &[&str]| {
+        let mut args = vec!["query", "change", path.to_str().unwrap()];
+        args.extend_from_slice(options);
+        vow(&args)
+    };
+    let a = "main::main::a";
+    let b = "main::main::main";
+    let single = json(&query(&[
+        "--symbol",
+        a,
+        "--symbol",
+        a,
+        "--include-source",
+        "--rename-to",
+        "renamed",
+    ]));
+    assert_eq!(single["target"], a);
+    assert_eq!(single["targets"], serde_json::json!([a]));
+    let batch = json(&query(&["--symbol", b, "--symbol", a, "--symbol", b]));
+    assert_eq!(batch["targets"], serde_json::json!([b, a]));
+    let missing = query(&["--symbol", "p::m::absent", "--symbol", "p::m::other"]);
+    assert_eq!(code(&missing), 2);
+    let errors = String::from_utf8(missing.stderr).unwrap();
+    assert!(errors.contains("p::m::absent") && errors.contains("p::m::other"));
+    for options in [
+        vec!["--symbol", ""],
+        vec!["--symbol", "--include-source"],
+        vec!["--symbol", "bare"],
+        vec!["--symbol", a, "--rename-to", "--include-source"],
+        vec!["--symbol", a, "--rename-to", "x", "--rename-to", "y"],
+    ] {
+        assert_eq!(code(&query(&options)), 2);
+    }
 }
 
 #[test]

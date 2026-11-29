@@ -64,7 +64,7 @@ fn main() -> ExitCode {
         Some("query") if args.get(1).map(String::as_str) == Some("change") => {
             guarded(&args[2..], "query change", query::change)
         }
-        Some("query") => usage("expected vow query change --symbol PACKAGE::MODULE::ITEM [path]"),
+        Some("query") => usage("expected vow query change --symbol PACKAGE::MODULE::ITEM [--symbol ID ...] [--include-source] [--rename-to NAME] [path]"),
         Some("fix") => guarded(&args[1..], "fix", fix),
         Some("explain") => explain(&args[1..]),
         Some("run") => match build::parse(&args[1..], "run") {
@@ -119,21 +119,25 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
     while i < args.len() {
         match args[i].as_str() {
             "--include-source" if cmd == "query change" => o.include_source = true,
-            "--rename-to" if cmd == "query change" => {
+            flag @ ("--rename-to" | "--symbol") if cmd == "query change" => {
                 i += 1;
-                o.rename_to = Some(
-                    args.get(i)
-                        .ok_or("--rename-to needs a fresh identifier")?
-                        .clone(),
-                );
-            }
-            "--symbol" if cmd == "query change" => {
-                i += 1;
-                o.symbols.push(
-                    args.get(i)
-                        .ok_or("--symbol needs an item identity")?
-                        .clone(),
-                );
+                let value = args
+                    .get(i)
+                    .filter(|v| !v.trim().is_empty() && !v.starts_with('-'))
+                    .ok_or_else(|| format!("{flag} requires a value"))?;
+                if flag == "--rename-to" {
+                    if o.rename_to.replace(value.clone()).is_some() {
+                        return Err("--rename-to may appear only once".into());
+                    }
+                } else {
+                    let mut parts = value.splitn(3, "::");
+                    if !(0..3).all(|_| parts.next().is_some_and(|part| !part.trim().is_empty())) {
+                        return Err(format!("invalid symbol {value:?}: use --symbol PACKAGE::MODULE::ITEM for each item"));
+                    }
+                    if !o.symbols.contains(value) {
+                        o.symbols.push(value.clone());
+                    }
+                }
             }
             "--json" => o.json = true,
             "--max" if cmd == "check" => {
