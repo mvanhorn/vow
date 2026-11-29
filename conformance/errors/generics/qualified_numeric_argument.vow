@@ -1,0 +1,7 @@
+// spec: 4.8, 7.3
+struct OnlyStr {}
+impl Index[Str] for OnlyStr {
+    type Output = Int
+    fn index(self, key: Str) -> Int { key.len() }
+}
+fn main() uses io { print(Index.index(OnlyStr {}, 1)) } // error: E0307 @27-53
