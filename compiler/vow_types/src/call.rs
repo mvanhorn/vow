@@ -2456,6 +2456,14 @@ impl Infer<'_> {
                         let key = self.normalize(&self.resolve(key));
                         if self.unify_probe(&t, &key) {
                             self.unify(&t, &key);
+                            let params = &impl_def(self.db, method.owner).generics.params;
+                            for (arg, param) in method.owner_args.iter().zip(params) {
+                                for bound in &param.bounds {
+                                    if let Bound::Iface { iface, .. } = bound {
+                                        self.require(arg, *iface, n.trimmed_span(), None);
+                                    }
+                                }
+                            }
                             if let Some(rec) = &mut self.rec {
                                 rec.index_methods
                                     .insert(crate::record::key(n), method.clone());

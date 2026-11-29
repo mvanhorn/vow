@@ -8,4 +8,6 @@ fn main() {
     let e = Echo {}
     let _: Str = e[123] // error: E0301 @18-24
     let _ = e[{"x": 1}] // error: E0318 @13-24
+    let _: [Map[Str, Int]] = e[[]] // error: E0307 @30-35
+    let _: [Int] = e[[]]
 }
