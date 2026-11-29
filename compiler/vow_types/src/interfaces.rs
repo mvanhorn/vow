@@ -645,7 +645,7 @@ impl Env<'_> {
         if depth >= 64 {
             return ty.clone();
         }
-        let ty = ty.map_children(&|child| self.resolve_projections(child, depth + 1));
+        let ty = ty.map_children(|child| self.resolve_projections(child, depth + 1));
         if let Ty::Assoc(base, iface, name) = &ty {
             if let Some(resolved) = self.assoc_at(base, *iface, name, depth + 1).or_else(|| {
                 self.eqs

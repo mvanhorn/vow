@@ -402,8 +402,8 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool
 
 impl Infer<'_> {
     /// Discharge known projections until no further receiver types become known.
-    fn apply_index_projections(&mut self) {
-        let mut pending = std::mem::take(&mut self.pending_index_results);
+    fn apply_projections(&mut self) {
+        let mut pending = std::mem::take(&mut self.pending_projections);
         loop {
             let previous = pending.len();
             pending.retain(|(span, projection, inferred)| {
@@ -420,12 +420,12 @@ impl Infer<'_> {
                 break;
             }
         }
-        self.pending_index_results = pending;
+        self.pending_projections = pending;
     }
 
     pub(crate) fn dispatch_type(&mut self, ty: &Ty) -> Ty {
-        if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_index_results.is_empty() {
-            self.apply_index_projections();
+        if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_projections.is_empty() {
+            self.apply_projections();
         }
         self.resolve(ty)
     }
@@ -435,15 +435,15 @@ impl Infer<'_> {
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
     loop {
-        cx.apply_index_projections();
-        let pending = std::mem::take(&mut cx.pending_index_coercions);
+        cx.apply_projections();
+        let pending = std::mem::take(&mut cx.pending_projection_coercions);
         let mut applied = false;
         for (span, found, want) in pending {
             if matches!(cx.shallow(&found), Ty::Fn(_)) {
                 cx.coerce(&found, &want, span);
                 applied = true;
             } else {
-                cx.pending_index_coercions.push((span, found, want));
+                cx.pending_projection_coercions.push((span, found, want));
             }
         }
         if !applied {
@@ -451,15 +451,15 @@ fn finish(mut cx: Infer) -> Checked {
         }
     }
     cx.default_literals();
-    cx.apply_index_projections();
-    let pending = std::mem::take(&mut cx.pending_index_results);
+    cx.apply_projections();
+    let pending = std::mem::take(&mut cx.pending_projections);
     for (span, projection, inferred) in pending {
         let actual = cx.normalize(&cx.resolve(&projection));
         if !cx.unify_index_types(&actual, &inferred) {
             cx.mismatch(&actual, &inferred, span);
         }
     }
-    for (span, found, want) in std::mem::take(&mut cx.pending_index_coercions) {
+    for (span, found, want) in std::mem::take(&mut cx.pending_projection_coercions) {
         cx.coerce(&found, &want, span);
     }
     cx.finish_index_effects(0);

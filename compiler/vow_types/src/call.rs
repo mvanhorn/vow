@@ -1094,7 +1094,22 @@ impl Infer<'_> {
                 }
             }
         }
-        ret
+        self.defer_result_projections(ret, span)
+    }
+
+    /// Later uses constrain the result while the receiver of an associated
+    /// type is still being inferred. Keep surrounding type structure visible.
+    fn defer_result_projections(&mut self, result: Ty, span: Span) -> Ty {
+        if matches!(&result, Ty::Assoc(base, ..) if base.has_unknowns()) {
+            let inferred = self.fresh();
+            self.pending_projections
+                .push((span, result, inferred.clone()));
+            return inferred;
+        }
+        if result.has_unknowns() {
+            return result.map_children(|child| self.defer_result_projections(child.clone(), span));
+        }
+        result
     }
 
     /// The effects of the operations a generic function may perform through
@@ -2760,10 +2775,6 @@ impl Infer<'_> {
                                 }
                             }
                             let result = self.normalize(&self.resolve(&subst(output)));
-                            let mut open = false;
-                            result.walk(&mut |t| {
-                                open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns())
-                            });
                             if self.diags.len() > diag_start {
                                 rejected = self.diags.split_off(diag_start);
                                 self.pending_bounds.truncate(bounds_start);
@@ -2789,13 +2800,7 @@ impl Infer<'_> {
                                 rec.index_methods
                                     .insert(crate::record::key(n), method.clone());
                             }
-                            if open {
-                                let inferred = self.fresh();
-                                self.pending_index_results
-                                    .push((span, result, inferred.clone()));
-                                return inferred;
-                            }
-                            return result;
+                            return self.defer_result_projections(result, span);
                         }
                         (self.vars, self.kinds) = saved;
                     }

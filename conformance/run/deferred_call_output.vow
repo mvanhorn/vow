@@ -1,0 +1,25 @@
+// spec: 7.6, 7.7
+interface Source {
+    type Item
+    fn value(self) -> Self.Item
+}
+struct Row[T] { values: [T] }
+impl Source for Row[Int32] {
+    type Item = Int32
+    fn value(self) -> Int32 { 9 }
+}
+impl Source for Row[Str] {
+    type Item = Str
+    fn value(self) -> Str { "text" }
+}
+fn get[K: Source](row: K) -> K.Item { row.value() }
+fn pair[K: Source](row: K) -> (K.Item, Int) { (row.value(), 2) }
+fn main() uses io {
+    let row = Row { values: [] }
+    let n = get(row) + 1
+    let (item, tag) = pair(row)
+    let _: Row[Int32] = row
+    print(n)
+    print(item)
+    print(tag)
+}

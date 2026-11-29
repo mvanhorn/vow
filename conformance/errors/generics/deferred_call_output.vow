@@ -1,0 +1,28 @@
+// spec: 7.6, 7.7
+interface Source {
+    type Item
+    fn value(self) -> Self.Item
+}
+struct Row[T] { values: [T] }
+impl Source for Row[Str] {
+    type Item = Str
+    fn value(self) -> Str { "text" }
+}
+impl Source for Row[Int] {
+    type Item = Int
+    fn value(self) -> Int { 9 }
+}
+fn get[K: Source](row: K) -> K.Item { row.value() }
+fn incompatible() {
+    let row = Row { values: [] }
+    let x = get(row) // error: E0301 @13-21
+    let _: Int = x
+    let _: Row[Str] = row
+}
+fn arithmetic() {
+    let row = Row { values: [] }
+    let x = get(row)
+    let _ = x - x // error: E0307 @13-18
+    let _: Row[Str] = row
+}
+fn main() {}

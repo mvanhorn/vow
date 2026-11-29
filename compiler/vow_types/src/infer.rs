@@ -143,8 +143,8 @@ pub struct Infer<'a> {
     /// Bounds whose types were not known when the call was checked.
     pub pending_index_args: Vec<(Span, Ty, ItemId, Vec<Ty>)>,
     pub pending_index_effects: Vec<(Span, Ty, IndexEffectSource, Contract)>,
-    pub pending_index_coercions: Vec<(Span, Ty, Ty)>,
-    pub pending_index_results: Vec<(Span, Ty, Ty)>,
+    pub pending_projection_coercions: Vec<(Span, Ty, Ty)>,
+    pub pending_projections: Vec<(Span, Ty, Ty)>,
     pub pending_bounds: Vec<(Span, Ty, ItemId, Option<String>)>,
     /// Comparisons whose operand types were not yet known.
     pub pending_negation: Vec<(SyntaxNode, Ty)>,
@@ -247,8 +247,8 @@ impl<'a> Infer<'a> {
             diverged: false,
             pending_index_args: Vec::new(),
             pending_index_effects: Vec::new(),
-            pending_index_coercions: Vec::new(),
-            pending_index_results: Vec::new(),
+            pending_projection_coercions: Vec::new(),
+            pending_projections: Vec::new(),
             pending_bounds: Vec::new(),
             pending_negation: Vec::new(),
             pending_compare: Vec::new(),
@@ -632,11 +632,11 @@ impl<'a> Infer<'a> {
         if matches!(f, Ty::Var(_))
             && matches!(w, Ty::Any(..) | Ty::Fn(_))
             && self
-                .pending_index_results
+                .pending_projections
                 .iter()
                 .any(|(_, _, result)| self.shallow(result) == f)
         {
-            self.pending_index_coercions.push((span, f, w));
+            self.pending_projection_coercions.push((span, f, w));
             return true;
         }
         if self.is_never(&f) {

@@ -137,10 +137,10 @@ impl Ty {
         if let Ty::Param(owner, index, _) = self {
             return f(*owner, *index).unwrap_or_else(|| self.clone());
         }
-        self.map_children(&|child| child.subst(f))
+        self.map_children(|child| child.subst(f))
     }
 
-    pub(crate) fn map_children(&self, f: &dyn Fn(&Ty) -> Ty) -> Ty {
+    pub(crate) fn map_children(&self, mut f: impl FnMut(&Ty) -> Ty) -> Ty {
         match self {
             Ty::Named(id, a) => Ty::Named(*id, a.iter().map(f).collect()),
             Ty::Tuple(a) => Ty::Tuple(a.iter().map(f).collect()),
