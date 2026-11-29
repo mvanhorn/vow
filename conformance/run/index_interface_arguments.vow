@@ -21,7 +21,21 @@ impl[K: Marker[any Types[Second = Str, First = Int]]] Index[K] for BoundLookup {
     type Output = Int
     fn index(self, key: K) -> Int { 9 }
 }
+interface Source { type Item }
+struct IntSource {}
+impl Source for IntSource { type Item = Int }
+struct Wrap[T] { value: T }
+impl[T: Source] Marker[any Types[First = T.Item, Second = Str]] for Wrap[T] {}
+struct Table[T] { source: T }
+impl[T: Source, K: Marker[any Types[First = T.Item, Second = Str]]] Index[K] for Table[T] {
+    type Output = Int
+    fn index(self, key: K) -> Int { 11 }
+}
+fn projected[S: Source](source: S) -> Int {
+    Table { source: source }[Wrap { value: source }]
+}
 fn main() uses io {
+    print(projected(IntSource {}))
     print(Lookup {}[Witness {}])
     print(declared(Witness {}))
     print(BoundLookup {}[Bindings {}])

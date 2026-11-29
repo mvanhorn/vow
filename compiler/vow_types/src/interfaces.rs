@@ -148,6 +148,9 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                         .is_some_and(|(_, y)| match_ty(x, y, owner, subst))
                 })
         }
+        (Ty::Assoc(x, a, m), Ty::Assoc(y, b, n)) => {
+            a == b && m == n && match_ty(x, y, owner, subst)
+        }
         (Ty::Param(..), Ty::Param(..)) => pat == ty,
         _ => false,
     }
