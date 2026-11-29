@@ -11,6 +11,12 @@ fn twice(x: Int) -> Int { x + x }
 struct Producer[T, F] { items: T, next: F }
 impl[T: Iterable, F: fn() -> T.Item] Outer[Int] for Producer[T, F] {}
 fn one() -> Int { 1 }
+struct IntItems[T] { items: T }
+impl[T: Iterable] Outer[Int] for IntItems[T] where T.Item == Int {}
+struct MarkedItems[T] { items: T }
+impl[T: Iterable] Outer[Int] for MarkedItems[T] where T.Item: Marker[Int] {}
+struct BoundItems[T] { items: T }
+impl[T: Iterable[Item = Int]] Outer[Int] for BoundItems[T] {}
 struct Reader {}
 impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
@@ -20,4 +26,7 @@ fn main() uses io {
     print(Reader {}[Boxed { value: Number {} }])
     print(Reader {}[Callable { value: twice }])
     print(Reader {}[Producer { items: [1], next: one }])
+    print(Reader {}[IntItems { items: [1] }])
+    print(Reader {}[MarkedItems { items: [Number {}] }])
+    print(Reader {}[BoundItems { items: [1] }])
 }

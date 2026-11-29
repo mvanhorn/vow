@@ -441,38 +441,66 @@ impl Env<'_> {
     /// Whether the impl's type parameters, bound to `subst` by matching its
     /// self type, satisfy the impl's bounds.
     fn bounds_hold(&self, imp: ItemId, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        let resolved = |ty: &Ty| self.resolve_projections(&inst(ty, imp, subst), depth);
+        let holds = |arg: &Ty, bd: &Bound| match bd {
+            Bound::Iface { iface, args, assoc } => {
+                let args: Vec<_> = args.iter().map(resolved).collect();
+                self.implements_with_args_at(arg, *iface, &args, depth + 1)
+                    && assoc.iter().all(|(name, expected)| {
+                        with_supers(self.db, *iface)
+                            .into_iter()
+                            .find(|i| {
+                                interface_def(self.db, *i)
+                                    .assoc
+                                    .iter()
+                                    .any(|n| n == name.as_ref())
+                            })
+                            .and_then(|owner| self.assoc_at(arg, owner, name, depth + 1))
+                            .is_some_and(|actual| {
+                                self.resolve_projections(&actual, depth + 1)
+                                    .same_argument(&resolved(expected))
+                            })
+                    })
+            }
+            Bound::Fn(required) => {
+                let want = inst(&Ty::Fn(required.clone()), imp, subst);
+                let found = self
+                    .fn_bound(arg)
+                    .map(Ty::Fn)
+                    .unwrap_or_else(|| arg.clone());
+                let (Ty::Fn(actual), Ty::Fn(expected)) = (&found, &want) else {
+                    return false;
+                };
+                let same = |a: &Ty, b: &Ty| {
+                    self.resolve_projections(a, depth)
+                        .same_argument(&self.resolve_projections(b, depth))
+                };
+                same(&actual.ret, &expected.ret)
+                    && actual.params.len() == expected.params.len()
+                    && actual
+                        .params
+                        .iter()
+                        .zip(&expected.params)
+                        .all(|(a, b)| a.inout == b.inout && same(&a.ty, &b.ty))
+            }
+        };
         d.generics.params.iter().enumerate().all(|(k, gp)| {
-            let Some(Some(arg)) = subst.get(k) else {
-                return true;
-            };
-            gp.bounds.iter().all(|bd| match bd {
-                Bound::Iface { iface, args, .. } => {
-                    let args: Vec<_> = args.iter().map(|ty| inst(ty, imp, subst)).collect();
-                    self.implements_with_args_at(arg, *iface, &args, depth + 1)
-                }
-                Bound::Fn(required) => {
-                    let want = inst(&Ty::Fn(required.clone()), imp, subst);
-                    let found = self
-                        .fn_bound(arg)
-                        .map(Ty::Fn)
-                        .unwrap_or_else(|| arg.clone());
-                    let (Ty::Fn(actual), Ty::Fn(expected)) = (&found, &want) else {
-                        return false;
-                    };
-                    let same = |a: &Ty, b: &Ty| {
-                        self.resolve_projections(a, depth)
-                            .same_argument(&self.resolve_projections(b, depth))
-                    };
-                    same(&actual.ret, &expected.ret)
-                        && actual.params.len() == expected.params.len()
-                        && actual
-                            .params
-                            .iter()
-                            .zip(&expected.params)
-                            .all(|(a, b)| a.inout == b.inout && same(&a.ty, &b.ty))
-                }
-            })
-        })
+            subst
+                .get(k)
+                .and_then(Option::as_ref)
+                .is_none_or(|arg| gp.bounds.iter().all(|bd| holds(arg, bd)))
+        }) && d
+            .generics
+            .preds
+            .iter()
+            .all(|(ty, bd)| holds(&resolved(ty), bd))
+            && d.generics
+                .eqs
+                .iter()
+                .all(|(a, b)| resolved(a).same_argument(&resolved(b)))
     }
 
     fn resolve_projections(&self, ty: &Ty, depth: u32) -> Ty {

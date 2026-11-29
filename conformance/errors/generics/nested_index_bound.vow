@@ -8,6 +8,12 @@ impl[T: Marker[Int]] Outer[Int] for Boxed[T] {}
 struct Callable[T] { value: T }
 impl[F: fn(Int) -> Int] Outer[Int] for Callable[F] {}
 fn twice(x: Int) -> Int { x + x }
+struct IntItems[T] { items: T }
+impl[T: Iterable] Outer[Int] for IntItems[T] where T.Item == Int {}
+struct MarkedItems[T] { items: T }
+impl[T: Iterable] Outer[Int] for MarkedItems[T] where T.Item: Marker[Int] {}
+struct BoundItems[T] { items: T }
+impl[T: Iterable[Item = Int]] Outer[Int] for BoundItems[T] {}
 struct Reader {}
 impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
@@ -16,4 +22,7 @@ impl[K: Outer[Int]] Index[K] for Reader {
 fn main() {
     let _ = Reader {}[Boxed { value: Word {} }] // error: E0307 @13-48
     let _ = Reader {}[Callable { value: "oops" }] // error: E0307 @13-50
+    let _ = Reader {}[IntItems { items: ["x"] }] // error: E0307 @13-49
+    let _ = Reader {}[MarkedItems { items: [Word {}] }] // error: E0307 @13-56
+    let _ = Reader {}[BoundItems { items: ["x"] }] // error: E0307 @13-51
 }
