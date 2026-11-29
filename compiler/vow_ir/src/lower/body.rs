@@ -45,6 +45,7 @@ pub struct FnCx<'l, 'a> {
     pub sub: Subst,
     pub f: Func,
     pub cur: BlockId,
+    reachable: Vec<bool>,
     pub vars: HashMap<(u32, u32), LocalId>,
     /// For a closure: captured declarations, in environment order.
     pub captures: Vec<(u32, u32)>,
@@ -428,6 +429,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 env: false,
             },
             cur: BlockId(0),
+            reachable: Vec::new(),
             vars: HashMap::new(),
             captures: Vec::new(),
             env: None,
@@ -481,6 +483,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
 
     pub fn new_block(&mut self) -> BlockId {
         let id = BlockId(self.f.blocks.len() as u32);
+        self.reachable.push(id.0 == 0);
         self.f.blocks.push(Block {
             stmts: Vec::new(),
             term: Terminator::Unreachable,
@@ -503,25 +506,24 @@ impl<'l, 'a> FnCx<'l, 'a> {
     pub fn terminate(&mut self, t: Terminator) {
         let b = self.cur.0 as usize;
         self.f.blocks[b].term = t;
+        if self.reachable[b] {
+            let mut pending = crate::rc::succs(&self.f.blocks[b].term);
+            while let Some(next) = pending.pop() {
+                let i = next.0 as usize;
+                if !self.reachable[i] {
+                    self.reachable[i] = true;
+                    pending.extend(crate::rc::succs(&self.f.blocks[i].term));
+                }
+            }
+        }
         let nb = self.new_block();
         self.f.blocks[nb.0 as usize].term = Terminator::Unreachable;
         self.cur = nb;
     }
 
-    /// A non-entry block without an incoming edge is dead. Lowering the
-    /// rest of a compound expression can already have emitted statements
-    /// there after a nested return.
+    /// Whether control flow from the function entry can reach the current block.
     pub fn dead(&self) -> bool {
-        let cur = self.cur;
-        if cur.0 == 0 {
-            return false;
-        }
-        !self.f.blocks.iter().any(|b| match &b.term {
-            Terminator::Goto(t) => *t == cur,
-            Terminator::If(_, a, b) => *a == cur || *b == cur,
-            Terminator::Switch(_, cs, d) => *d == cur || cs.iter().any(|c| c.1 == cur),
-            _ => false,
-        })
+        !self.reachable[self.cur.0 as usize]
     }
 
     pub fn goto(&mut self, b: BlockId) {
@@ -2221,6 +2223,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
         };
         let et = self.node_vty(&e);
         let v = self.expr(&e);
+        if self.dead() {
+            return self.unit_const();
+        }
         let etid = self.op_ty(&v);
         let src = self.into_local(v, etid);
         let int = self.l.int_ty();
@@ -2337,6 +2342,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
         let et = self.node_vty(&e);
         let v = self.expr(&e);
+        if self.dead() {
+            return self.unit_const();
+        }
         match op {
             Some(BANG) => self.tmp(ty, Rvalue::UnOp(UnOp::Not, v), loc),
             Some(MINUS) => {

@@ -21,6 +21,10 @@ fn arithmetic_left(p: Echo) -> Int { p[(return 48) + 1] }
 fn tuple_tail(p: Echo, b: Bool) -> Int { p[(return 49, if b { 1 } else { 2 })] }
 fn map_literal(p: Echo) -> Int { p[{return 50: 1}] }
 
+fn negate_key(p: Echo) -> Int { p[-(return 51)] }
+fn optional_text(x: Int) -> Str? { let _ = x; Some("wrong") }
+fn try_key(p: Echo) -> Int? { Some(p[optional_text(return Some(52))?]) }
+
 fn main() uses io {
     print(list_literal(Echo {}))
     print(struct_literal(Echo {}))
@@ -32,4 +36,6 @@ fn main() uses io {
     print(arithmetic_left(Echo {}))
     print(tuple_tail(Echo {}, true))
     print(map_literal(Echo {}))
+    print(negate_key(Echo {}))
+    print(try_key(Echo {}))
 }
