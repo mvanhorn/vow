@@ -2533,6 +2533,7 @@ impl Infer<'_> {
                                 let rhs = self.normalize(&self.resolve(&subst(rhs)));
                                 self.coerce(&lhs, &rhs, span);
                             }
+                            let mut effects = fn_sig(self.db, method.item).sig.effects;
                             for (subject, bound) in generics
                                 .params
                                 .iter()
@@ -2543,6 +2544,8 @@ impl Infer<'_> {
                                 match bound {
                                     Bound::Iface { iface, args, assoc } => {
                                         self.require(&subject, *iface, span, None);
+                                        effects = effects
+                                            .union(self.instance_effects(&subject, *iface, 0));
                                         if !args.is_empty() {
                                             self.pending_index_args.push((
                                                 span,
@@ -2565,10 +2568,14 @@ impl Infer<'_> {
                                             .fn_bound(&subject)
                                             .map(Ty::Fn)
                                             .unwrap_or(subject.clone());
+                                        if let Ty::Fn(actual) = &callable {
+                                            effects = effects.union(actual.effects);
+                                        }
                                         self.coerce(&callable, &subst(&Ty::Fn(f.clone())), span);
                                     }
                                 }
                             }
+                            self.perform(effects, span, "index");
                             if let Some(rec) = &mut self.rec {
                                 rec.index_methods
                                     .insert(crate::record::key(n), method.clone());

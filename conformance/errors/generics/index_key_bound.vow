@@ -12,6 +12,11 @@ impl[F: fn(Int) -> Int] Index[F] for Call {
 fn wrong[G: fn(Str) -> Int](g: G) -> Int {
     Call {}[g] // error: E0301 @5-15
 }
+fn noisy(x: Int) -> Int uses io { print(x); x }
+fn pure_index() -> Int {
+    Call {}[noisy] // error: E0404 @5-19
+}
+fn allowed_index() -> Int uses io { Call {}[noisy] }
 struct OnlyInts {}
 impl[K: Iterable] Index[K] for OnlyInts where K.Item == Int {
     type Output = Int
