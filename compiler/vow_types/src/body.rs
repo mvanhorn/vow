@@ -149,8 +149,9 @@ fn check_fn(
         .collect();
     if let Some(o) = owner {
         if info(db, o).map(|i| i.kind) == Some(ItemKind::Impl) {
-            cx.preds
-                .extend(crate::lower::impl_def(db, o).generics.preds.iter().cloned());
+            let generics = &crate::lower::impl_def(db, o).generics;
+            cx.preds.extend(generics.preds.iter().cloned());
+            cx.assoc_eqs.extend(generics.eqs.iter().cloned());
         }
     }
     cx.lower.params = generics;

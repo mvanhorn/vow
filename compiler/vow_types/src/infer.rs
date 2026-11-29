@@ -532,7 +532,7 @@ impl<'a> Infer<'a> {
                 // only itself (7.6).
                 let open = |t: &Ty| matches!(t, Ty::Assoc(base, ..) if base.has_unknowns() || base.has_error());
                 match (&ra, &rb) {
-                    _ if open(&ra) || open(&rb) => true,
+                    _ if open(&ra) || open(&rb) => bottom || ra == rb,
                     (Ty::Assoc(..), Ty::Assoc(..)) => ra == rb,
                     (Ty::Assoc(..), Ty::Var(_) | Ty::Error)
                     | (Ty::Var(_) | Ty::Error, Ty::Assoc(..)) => self.unify_inner(&ra, &rb, bottom),
@@ -549,7 +549,7 @@ impl<'a> Infer<'a> {
     /// `any I` when they implement `I` (7.10).
     /// `found` with the effects of `want` when both are function types and
     /// `found`'s effects are a strict subset of `want`'s (2.11).
-    fn widened_fn(found: &Ty, want: &Ty) -> Option<Ty> {
+    pub(crate) fn widened_fn(found: &Ty, want: &Ty) -> Option<Ty> {
         let (Ty::Fn(ff), Ty::Fn(wf)) = (found, want) else {
             return None;
         };
@@ -706,6 +706,14 @@ impl<'a> Infer<'a> {
             }
         }
         t.clone()
+    }
+
+    pub fn unify_index_types(&mut self, a: &Ty, b: &Ty) -> bool {
+        let mut open = false;
+        for ty in [a, b] {
+            ty.walk(&mut |t| open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns()));
+        }
+        !open && self.unify_inner(a, b, false)
     }
 
     pub fn unify_probe(&mut self, a: &Ty, b: &Ty) -> bool {

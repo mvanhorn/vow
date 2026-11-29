@@ -1,0 +1,37 @@
+// spec: 4.7, 7.7
+// mode: check
+struct Pair[A, B] { a: A, b: B }
+impl[A, B] Index[A] for Pair[A, B] {
+    type Output = B
+    fn index(self, key: A) -> B {
+        let other = Pair { a: self.b, b: key }
+        let _: A = other[self.b]
+        self.b
+    }
+}
+fn dead(pair: Pair[Int, Int]) -> Int { pair[(return 7, "unused")] }
+interface Read[T] { fn read(self) -> T }
+interface Derived[T]: Read[T] {}
+struct Lookup {}
+impl[K: Read[Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 1 }
+}
+fn via_bound[K: Derived[Int]](key: K) -> Int {
+    Lookup {}[key]
+}
+fn main() {}
+
+struct Rows[T] { values: [T] }
+impl Index[Int] for Rows[Int] {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+impl Index[Str] for Rows[Str] {
+    type Output = Str
+    fn index(self, key: Str) -> Str { key }
+}
+fn inferred_receiver() -> Str {
+    let rows = Rows { values: [] }
+    rows["ok"]
+}

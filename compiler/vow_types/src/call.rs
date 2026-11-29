@@ -2452,9 +2452,13 @@ impl Infer<'_> {
         } else {
             r
         };
-        if self.is_never(&r) {
+        if self
+            .diverging_values
+            .contains(&(base.trimmed_span().start, base.trimmed_span().end))
+            || self.is_never(&r)
+        {
             self.expr(idx, None);
-            return r;
+            return self.never_ty();
         }
         match &r {
             Ty::Named(h, a) if Some(*h) == self.b.list => {
@@ -2492,19 +2496,22 @@ impl Infer<'_> {
                     .clone()
                     .unwrap_or_else(|| self.expr(idx, None));
                 let actual_key = self.normalize(&self.resolve(&t));
-                if self.is_never(&actual_key) {
-                    return actual_key;
+                if self
+                    .diverging_values
+                    .contains(&(idx.trimmed_span().start, idx.trimmed_span().end))
+                    || self.is_never(&actual_key)
+                {
+                    return self.never_ty();
                 }
                 let candidates = self.env().index_methods(&r);
                 if !candidates.is_empty() {
+                    let mut rejected = Vec::new();
                     for (key, output, template) in &candidates {
                         let mut method = template.clone();
-                        let generics = &impl_def(self.db, method.owner).generics;
-                        for (arg, param) in method.owner_args.iter_mut().zip(&generics.params) {
-                            if *arg == param.ty {
-                                *arg = self.fresh();
-                            }
-                        }
+                        let def = impl_def(self.db, method.owner);
+                        let generics = &def.generics;
+                        let saved = (self.vars.clone(), self.kinds.clone());
+                        method.owner_args = generics.params.iter().map(|_| self.fresh()).collect();
                         let subst = |ty: &Ty| {
                             ty.subst(&|o, i| {
                                 (o == method.owner)
@@ -2512,26 +2519,22 @@ impl Infer<'_> {
                                     .flatten()
                             })
                         };
-                        let key = self.normalize(&subst(key));
-                        if self.unify_probe(&actual_key, &key) {
-                            self.unify(&actual_key, &key);
-                            if callback_local.is_some() {
-                                let saved = self.star_ok;
-                                self.star_ok = fn_sig(self.db, method.item).sig.params.len() == 1
-                                    && *only_invokes_parameter(self.db, method.item, 0)
-                                    && self.data_result_type(
-                                        &self.normalize(&self.resolve(&subst(output))),
-                                        false,
-                                        &mut Vec::new(),
-                                    );
-                                self.expr(idx, None);
-                                self.star_ok = saved;
-                            }
+                        if !self.unify_index_types(&r, &subst(&def.self_ty)) {
+                            (self.vars, self.kinds) = saved;
+                            continue;
+                        }
+                        let key = self.normalize(&self.resolve(&subst(key)));
+                        if self.unify_index_types(&actual_key, &key) {
+                            let diag_start = self.diags.len();
+                            let bounds_start = self.pending_bounds.len();
+                            let args_start = self.pending_index_args.len();
                             let span = n.trimmed_span();
                             for (lhs, rhs) in &generics.eqs {
                                 let lhs = self.normalize(&self.resolve(&subst(lhs)));
                                 let rhs = self.normalize(&self.resolve(&subst(rhs)));
-                                self.coerce(&lhs, &rhs, span);
+                                if !self.unify_index_types(&lhs, &rhs) {
+                                    self.mismatch(&lhs, &rhs, span);
+                                }
                             }
                             let mut effects = fn_sig(self.db, method.item).sig.effects;
                             for (subject, bound) in generics
@@ -2547,20 +2550,47 @@ impl Infer<'_> {
                                         effects = effects
                                             .union(self.instance_effects(&subject, *iface, 0));
                                         if !args.is_empty() {
-                                            self.pending_index_args.push((
-                                                span,
-                                                subject.clone(),
-                                                *iface,
-                                                args.iter().map(subst).collect(),
-                                            ));
+                                            let args: Vec<_> = args
+                                                .iter()
+                                                .map(|a| self.normalize(&self.resolve(&subst(a))))
+                                                .collect();
+                                            if !subject.has_unknowns()
+                                                && !args.iter().any(Ty::has_unknowns)
+                                            {
+                                                if !self
+                                                    .env()
+                                                    .implements_with_args(&subject, *iface, &args)
+                                                {
+                                                    self.err(Diagnostic::error("E0307", self.loc(span), "index key does not satisfy the required interface arguments"));
+                                                }
+                                            } else {
+                                                self.pending_index_args.push((
+                                                    span,
+                                                    subject.clone(),
+                                                    *iface,
+                                                    args,
+                                                ));
+                                            }
                                         }
                                         for (name, ty) in assoc {
+                                            let owner = with_supers(self.db, *iface)
+                                                .into_iter()
+                                                .find(|i| {
+                                                    interface_def(self.db, *i)
+                                                        .assoc
+                                                        .iter()
+                                                        .any(|n| n == name.as_ref())
+                                                })
+                                                .unwrap_or(*iface);
                                             let projection = self.normalize(&Ty::Assoc(
                                                 Arc::new(subject.clone()),
-                                                *iface,
+                                                owner,
                                                 name.clone(),
                                             ));
-                                            self.coerce(&projection, &subst(ty), span);
+                                            let want = self.normalize(&self.resolve(&subst(ty)));
+                                            if !self.unify_index_types(&projection, &want) {
+                                                self.mismatch(&projection, &want, span);
+                                            }
                                         }
                                     }
                                     Bound::Fn(f) => {
@@ -2571,17 +2601,59 @@ impl Infer<'_> {
                                         if let Ty::Fn(actual) = &callable {
                                             effects = effects.union(actual.effects);
                                         }
-                                        self.coerce(&callable, &subst(&Ty::Fn(f.clone())), span);
+                                        let want = self
+                                            .normalize(&self.resolve(&subst(&Ty::Fn(f.clone()))));
+                                        let actual =
+                                            Self::widened_fn(&callable, &want).unwrap_or(callable);
+                                        if !self.unify_index_types(&actual, &want) {
+                                            self.mismatch(&actual, &want, span);
+                                        }
                                     }
                                 }
+                            }
+                            let result = self.normalize(&self.resolve(&subst(output)));
+                            let mut open = false;
+                            result.walk(&mut |t| {
+                                open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns())
+                            });
+                            if open {
+                                self.err(Diagnostic::error(
+                                    "E0301",
+                                    self.loc(span),
+                                    "cannot infer the index result associated type",
+                                ));
+                            }
+                            if self.diags.len() > diag_start {
+                                rejected = self.diags.split_off(diag_start);
+                                self.pending_bounds.truncate(bounds_start);
+                                self.pending_index_args.truncate(args_start);
+                                (self.vars, self.kinds) = saved;
+                                continue;
+                            }
+                            if callback_local.is_some() {
+                                let saved = self.star_ok;
+                                self.star_ok = fn_sig(self.db, method.item).sig.params.len() == 1
+                                    && *only_invokes_parameter(self.db, method.item, 0)
+                                    && self.data_result_type(
+                                        &self.normalize(&self.resolve(&subst(output))),
+                                        false,
+                                        &mut Vec::new(),
+                                    );
+                                self.expr(idx, None);
+                                self.star_ok = saved;
                             }
                             self.perform(effects, span, "index");
                             if let Some(rec) = &mut self.rec {
                                 rec.index_methods
                                     .insert(crate::record::key(n), method.clone());
                             }
-                            return self.normalize(&self.resolve(&subst(output)));
+                            return result;
                         }
+                        (self.vars, self.kinds) = saved;
+                    }
+                    if !rejected.is_empty() {
+                        self.diags.extend(rejected);
+                        return Ty::Error;
                     }
                     let ts = self.show(&t);
                     let accepted = candidates

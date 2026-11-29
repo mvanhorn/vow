@@ -327,11 +327,24 @@ impl Env<'_> {
     /// Whether `ty` implements `iface` with the interface arguments `args`
     /// (7.6). Arguments that are not fully known are taken to match.
     pub fn implements_with_args(&self, ty: &Ty, iface: ItemId, args: &[Ty]) -> bool {
-        if args.is_empty() || args.iter().any(|a| a.has_unknowns() || has_param(a)) {
-            return self.missing(ty, iface, 0).is_none();
+        if args.is_empty() {
+            return self.implements(ty, iface);
         }
         let Ty::Named(head, _) = ty else {
-            return self.missing(ty, iface, 0).is_none();
+            return self
+                .params
+                .iter()
+                .filter(|p| &p.ty == ty)
+                .flat_map(|p| &p.bounds)
+                .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                .any(|bound| match bound {
+                    Bound::Iface {
+                        iface: i,
+                        args: actual,
+                        ..
+                    } => self.bound_has_args(*i, actual, ty, iface, args, &mut Vec::new()),
+                    Bound::Fn(_) => false,
+                });
         };
         let idx = impl_index(self.db, Workspace::get(self.db));
         idx.with_blanket(*head).into_iter().any(|imp| {
@@ -343,21 +356,58 @@ impl Env<'_> {
             if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
                 return false;
             }
-            if !self.bounds_hold(d, &subst, 0) {
-                return false;
-            }
             iargs.len() == args.len()
-                && iargs.iter().zip(args).all(|(x, want)| {
-                    let x = x.subst(&|o, k| {
-                        if o == imp {
-                            subst.get(k as usize).cloned().flatten()
-                        } else {
-                            None
-                        }
-                    });
-                    has_param(&x) || x == *want
-                })
+                && iargs
+                    .iter()
+                    .zip(args)
+                    .all(|(p, t)| match_ty(p, t, imp, &mut subst))
+                && iargs
+                    .iter()
+                    .zip(args)
+                    .all(|(p, t)| inst(p, imp, &subst) == *t)
+                && self.bounds_hold(d, &subst, 0)
         })
+    }
+
+    fn bound_has_args(
+        &self,
+        current: ItemId,
+        actual: &[Ty],
+        subject: &Ty,
+        target: ItemId,
+        expected: &[Ty],
+        path: &mut Vec<ItemId>,
+    ) -> bool {
+        if current == target {
+            return actual == expected;
+        }
+        if path.contains(&current) {
+            return false;
+        }
+        path.push(current);
+        let found = interface_def(self.db, current).supers.iter().any(|bound| {
+            let Bound::Iface { iface, args, .. } = bound else {
+                return false;
+            };
+            let args: Vec<_> = args
+                .iter()
+                .map(|arg| {
+                    arg.subst(&|owner, index| {
+                        if owner != current {
+                            return None;
+                        }
+                        if index == u32::MAX {
+                            Some(subject.clone())
+                        } else {
+                            actual.get(index as usize).cloned()
+                        }
+                    })
+                })
+                .collect();
+            self.bound_has_args(*iface, &args, subject, target, expected, path)
+        });
+        path.pop();
+        found
     }
 
     /// Whether the impl's type parameters, bound to `subst` by matching its
@@ -505,29 +555,18 @@ impl Env<'_> {
             if *iface != index {
                 continue;
             }
-            let mut sub = Vec::new();
-            if !match_ty(&d.self_ty, ty, imp, &mut sub) {
-                continue;
-            }
             if let (Some(key), Some((_, output)), Some((_, item))) = (
                 keys.first(),
                 d.assoc.iter().find(|(n, _)| n.as_ref() == "Output"),
                 d.methods.iter().find(|(n, _)| n == "index"),
             ) {
-                if !self.bounds_hold(d, &sub, 0) {
-                    continue;
-                }
-                sub.resize(d.generics.params.len(), None);
-                for (slot, param) in sub.iter_mut().zip(&d.generics.params) {
-                    slot.get_or_insert_with(|| param.ty.clone());
-                }
                 candidates.push((
-                    inst(key, imp, &sub),
-                    inst(output, imp, &sub),
+                    key.clone(),
+                    output.clone(),
                     MethodRef {
                         item: *item,
                         owner: imp,
-                        owner_args: sub.into_iter().map(|t| t.unwrap_or(Ty::Error)).collect(),
+                        owner_args: Vec::new(),
                         self_ty: ty.clone(),
                     },
                 ));
@@ -753,6 +792,21 @@ impl Env<'_> {
                 .iter()
                 .find(|(n, _)| &**n == name)
                 .map(|(_, t)| t.clone()),
+            Ty::Param(..) | Ty::Assoc(..) => self
+                .params
+                .iter()
+                .filter(|p| &p.ty == ty)
+                .flat_map(|p| &p.bounds)
+                .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                .find_map(|bound| match bound {
+                    Bound::Iface {
+                        iface: i, assoc, ..
+                    } if with_supers(self.db, *i).contains(&iface) => assoc
+                        .iter()
+                        .find(|(n, _)| n.as_ref() == name)
+                        .map(|(_, t)| t.clone()),
+                    _ => None,
+                }),
             _ => None,
         }
     }
@@ -786,10 +840,4 @@ pub fn is_ffi_int(db: &dyn Db, b: &Builtins, head: ItemId) -> bool {
                 "CInt" | "CUInt" | "CLong" | "CULong" | "CSize" | "CChar"
             )
         })
-}
-
-fn has_param(t: &Ty) -> bool {
-    let mut p = false;
-    t.walk(&mut |x| p |= matches!(x, Ty::Param(..)));
-    p
 }
