@@ -344,16 +344,7 @@ impl Infer<'_> {
     /// A callee for a value of function type.
     /// The function-type bound of a type parameter, if it has one.
     pub fn fn_bound(&self, t: &Ty) -> Option<std::sync::Arc<crate::ty::FnTy>> {
-        let from_params = self
-            .generics
-            .iter()
-            .filter(|g| &g.ty == t)
-            .flat_map(|g| g.bounds.iter());
-        let from_preds = self.preds.iter().filter(|(x, _)| x == t).map(|(_, b)| b);
-        from_params.chain(from_preds).find_map(|b| match b {
-            Bound::Fn(f) => Some(f.clone()),
-            _ => None,
-        })
+        self.env().fn_bound(t)
     }
 
     pub fn callee_of_fn(&self, name: String, f: &FnTy, star_value: bool) -> Callee {

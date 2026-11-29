@@ -163,6 +163,17 @@ fn derivable(b: &Builtins, iface: ItemId) -> bool {
 }
 
 impl Env<'_> {
+    pub fn fn_bound(&self, ty: &Ty) -> Option<std::sync::Arc<crate::ty::FnTy>> {
+        self.params
+            .iter()
+            .filter(|p| &p.ty == ty)
+            .flat_map(|p| &p.bounds)
+            .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+            .find_map(|b| match b {
+                Bound::Fn(f) => Some(f.clone()),
+                _ => None,
+            })
+    }
     /// The interfaces a type parameter is bounded by, with what they require.
     pub fn param_bounds(&self, ty: &Ty) -> Vec<ItemId> {
         let mut out = Vec::new();
@@ -439,7 +450,23 @@ impl Env<'_> {
                     let args: Vec<_> = args.iter().map(|ty| inst(ty, imp, subst)).collect();
                     self.implements_with_args_at(arg, *iface, &args, depth + 1)
                 }
-                Bound::Fn(_) => true,
+                Bound::Fn(required) => {
+                    let want = inst(&Ty::Fn(required.clone()), imp, subst);
+                    let found = self
+                        .fn_bound(arg)
+                        .map(Ty::Fn)
+                        .unwrap_or_else(|| arg.clone());
+                    let (Ty::Fn(actual), Ty::Fn(expected)) = (&found, &want) else {
+                        return false;
+                    };
+                    actual.ret.same_argument(&expected.ret)
+                        && actual.params.len() == expected.params.len()
+                        && actual
+                            .params
+                            .iter()
+                            .zip(&expected.params)
+                            .all(|(a, b)| a.inout == b.inout && a.ty.same_argument(&b.ty))
+                }
             })
         })
     }

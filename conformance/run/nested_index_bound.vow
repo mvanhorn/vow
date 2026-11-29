@@ -5,6 +5,9 @@ struct Number {}
 impl Marker[Int] for Number {}
 struct Boxed[T] { value: T }
 impl[T: Marker[Int]] Outer[Int] for Boxed[T] {}
+struct Callable[T] { value: T }
+impl[F: fn(Int) -> Int] Outer[Int] for Callable[F] {}
+fn twice(x: Int) -> Int { x + x }
 struct Reader {}
 impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
@@ -12,4 +15,5 @@ impl[K: Outer[Int]] Index[K] for Reader {
 }
 fn main() uses io {
     print(Reader {}[Boxed { value: Number {} }])
+    print(Reader {}[Callable { value: twice }])
 }
