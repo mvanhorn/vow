@@ -602,7 +602,8 @@ impl<'a> Infer<'a> {
                 // An associated type of a type still being inferred may
                 // become anything. One of a type parameter is rigid: it is
                 // only itself (7.6).
-                let open = |t: &Ty| matches!(t, Ty::Assoc(base, ..) if base.has_unknowns() || base.has_error());
+                let open =
+                    |t: &Ty| matches!(t, Ty::Assoc(..)) && (t.has_unknowns() || t.has_error());
                 match (&ra, &rb) {
                     _ if open(&ra) || open(&rb) => bottom || ra == rb,
                     (Ty::Assoc(..), Ty::Assoc(..)) => ra == rb,
@@ -801,7 +802,7 @@ impl<'a> Infer<'a> {
 
     fn has_open_projection(ty: &Ty) -> bool {
         let mut open = false;
-        ty.walk(&mut |t| open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns()));
+        ty.walk(&mut |t| open |= matches!(t, Ty::Assoc(..)) && t.has_unknowns());
         open
     }
 

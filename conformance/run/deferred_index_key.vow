@@ -1,0 +1,16 @@
+// spec: 7.6, 7.7
+interface Source { type Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int }
+impl Source for Row[Str] { type Item = Str }
+struct Holder[T] { items: T }
+impl[T: Source] Index[T.Item] for Holder[T] {
+    type Output = T.Item
+    fn index(self, key: T.Item) -> T.Item { key }
+}
+fn main() uses io {
+    let h = Holder { items: Row { values: [] } }
+    let out = h[7]
+    let _: Holder[Row[Int]] = h
+    print(out)
+}

@@ -1110,7 +1110,7 @@ impl Infer<'_> {
     /// Later uses constrain the result while the receiver of an associated
     /// type is still being inferred. Keep surrounding type structure visible.
     fn defer_result_projections(&mut self, result: Ty, span: Span) -> Ty {
-        if matches!(&result, Ty::Assoc(base, ..) if base.has_unknowns()) {
+        if matches!(&result, Ty::Assoc(..)) && result.has_unknowns() {
             let inferred = self.fresh();
             self.pending_projections
                 .push((span, result, inferred.clone()));
@@ -2761,11 +2761,16 @@ impl Infer<'_> {
                             continue;
                         }
                         let key = self.normalize(&self.resolve(&subst(key)));
+                        let projections_start = self.pending_projections.len();
+                        let key = if candidates.len() == 1 {
+                            self.defer_result_projections(key, n.trimmed_span())
+                        } else {
+                            key
+                        };
                         let widened = Self::widened_fn(&actual_key, &key);
                         if self.unify_index_types(widened.as_ref().unwrap_or(&actual_key), &key) {
                             let diag_start = self.diags.len();
                             let bounds_start = self.pending_bounds.len();
-                            let projections_start = self.pending_projections.len();
                             let args_start = self.pending_index_args.len();
                             let index_effects_start = self.pending_index_effects.len();
                             let span = n.trimmed_span();
@@ -2935,6 +2940,7 @@ impl Infer<'_> {
                             }
                             return self.defer_result_projections(result, span);
                         }
+                        self.pending_projections.truncate(projections_start);
                         (self.vars, self.kinds) = saved;
                     }
                     if !rejected.is_empty() {
