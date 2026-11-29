@@ -8,24 +8,17 @@ use vow_hir::items::{file_items, ItemKind};
 use vow_syntax::SyntaxKind::{ARG_LIST, CALL_EXPR, CONTRACT, IDENT, METHOD_CALL_EXPR, PATH_EXPR};
 use vow_types::record::{body_kind, typed_body};
 
-pub(super) fn change(o: Opts) -> ExitCode {
-    if o.symbols.is_empty() {
-        return usage("query change requires --symbol PACKAGE::MODULE::ITEM");
-    }
-    if o.rename_to.is_some() && o.symbols.len() != 1 {
-        return usage("a rename requires exactly one --symbol");
-    }
-    let analysis = match analyze(&o.path) {
-        Ok(a) => a,
-        Err(code) => return code,
-    };
+fn checked(o: &Opts) -> Result<vow_types::driver::Analysis, ExitCode> {
+    let analysis = analyze(&o.path)?;
     if has_errors(&analysis.diagnostics) {
         print_diagnostics(&analysis.sources, &analysis.diagnostics, true, o.max);
-        return ExitCode::from(EXIT_ERRORS);
+        return Err(ExitCode::from(EXIT_ERRORS));
     }
-    let db = &analysis.db;
+    Ok(analysis)
+}
+
+fn workspace_bodies(db: &vow_db::Database) -> BTreeMap<String, vow_hir::items::ItemEntry> {
     let ws = Workspace::get(db);
-    let mut ids = std::collections::HashMap::new();
     let mut bodies = BTreeMap::new();
     for m in ws.modules(db) {
         let pkg = &ws.packages(db)[m.package as usize];
@@ -37,10 +30,39 @@ pub(super) fn change(o: Opts) -> ExitCode {
                 continue;
             }
             let id = format!("{}::{}::{}", pkg.name, m.name, item.id.path(db));
-            ids.insert(item.id, id.clone());
             bodies.insert(id, item.clone());
         }
     }
+    bodies
+}
+
+pub(super) fn symbols(o: Opts) -> ExitCode {
+    let analysis = match checked(&o) {
+        Ok(a) => a,
+        Err(code) => return code,
+    };
+    let ids: Vec<_> = workspace_bodies(&analysis.db).into_keys().collect();
+    println!("{}", json!({"schema":1,"symbols":ids}));
+    ExitCode::SUCCESS
+}
+
+pub(super) fn change(o: Opts) -> ExitCode {
+    if o.symbols.is_empty() {
+        return usage("query change requires --symbol PACKAGE::MODULE::ITEM");
+    }
+    if o.rename_to.is_some() && o.symbols.len() != 1 {
+        return usage("a rename requires exactly one --symbol");
+    }
+    let analysis = match checked(&o) {
+        Ok(a) => a,
+        Err(code) => return code,
+    };
+    let db = &analysis.db;
+    let bodies = workspace_bodies(db);
+    let ids: std::collections::HashMap<_, _> = bodies
+        .iter()
+        .map(|(id, item)| (item.id, id.clone()))
+        .collect();
     let unknown: Vec<_> = o
         .symbols
         .iter()
@@ -49,7 +71,7 @@ pub(super) fn change(o: Opts) -> ExitCode {
         .collect();
     if !unknown.is_empty() {
         return usage(&format!(
-            "unknown workspace symbols: {}. Repeat --symbol for each item.",
+            "unknown workspace symbols: {}. Use vow query symbols to list identities and repeat --symbol for each item.",
             unknown.join(", ")
         ));
     }

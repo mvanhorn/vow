@@ -478,6 +478,32 @@ fn batched_change_query_returns_each_shared_caller_once_with_exact_source() {
 }
 
 #[test]
+fn discovered_symbol_ids_round_trip_across_modules() {
+    let path = file(
+        "main.vow",
+        "import jobs\nfn main() uses io { print(jobs.amount()) }\n",
+    );
+    let dir = path.parent().unwrap();
+    std::fs::write(dir.join("jobs.vow"), "pub fn amount() -> Int { 2 }\n").unwrap();
+    let dir = dir.to_str().unwrap();
+    let symbols = json(&vow(&["query", "symbols", dir]));
+    assert_eq!(
+        symbols["symbols"],
+        serde_json::json!(["main::jobs::amount", "main::main::main"])
+    );
+    for id in symbols["symbols"].as_array().unwrap() {
+        let slice = json(&vow(&[
+            "query",
+            "change",
+            "--symbol",
+            id.as_str().unwrap(),
+            dir,
+        ]));
+        assert_eq!(&slice["target"], id);
+    }
+}
+
+#[test]
 fn query_validates_flags_and_preserves_distinct_target_order() {
     let path = file("main.vow", "fn a() {}\nfn main() { a() }\n");
     let query = |options: &[&str]| {

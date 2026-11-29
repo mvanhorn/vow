@@ -37,7 +37,7 @@ Commands:
   fix       apply safe fixes
   explain   explain a diagnostic code
   api       show a standard library module, type or member: vow api MODULE [TYPE [MEMBER]]
-  query     answer questions about a program
+  query     list symbols and retrieve their callers
   help      print this message
 
 Options:
@@ -61,10 +61,13 @@ fn main() -> ExitCode {
         }
         Some("api") => api::run(&args[1..]),
         Some("check") => guarded(&args[1..], "check", check),
+        Some("query") if args.get(1).map(String::as_str) == Some("symbols") => {
+            guarded(&args[2..], "query symbols", query::symbols)
+        }
         Some("query") if args.get(1).map(String::as_str) == Some("change") => {
             guarded(&args[2..], "query change", query::change)
         }
-        Some("query") => usage("expected vow query change --symbol PACKAGE::MODULE::ITEM [--symbol ID ...] [--include-source] [--rename-to NAME] [path]"),
+        Some("query") => usage("expected vow query symbols [path] or vow query change --symbol PACKAGE::MODULE::ITEM [--symbol ID ...] [--include-source] [--rename-to NAME] [path]"),
         Some("fix") => guarded(&args[1..], "fix", fix),
         Some("explain") => explain(&args[1..]),
         Some("run") => match build::parse(&args[1..], "run") {
