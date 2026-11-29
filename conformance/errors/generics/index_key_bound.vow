@@ -9,6 +9,9 @@ impl[F: fn(Int) -> Int] Index[F] for Call {
     type Output = Int
     fn index(self, key: F) -> Int { key(1) }
 }
+fn wrong[G: fn(Str) -> Int](g: G) -> Int {
+    Call {}[g] // error: E0301 @5-15
+}
 struct OnlyInts {}
 impl[K: Iterable] Index[K] for OnlyInts where K.Item == Int {
     type Output = Int

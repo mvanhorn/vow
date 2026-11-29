@@ -48,6 +48,13 @@ fn mixed_labels(a: fn(a: Int) -> Int, b: fn(b: Int) -> Int) -> Int {
 fn stopped_pair(p: Same) -> Int { p[return 42] }
 fn stopped_base() -> Int { (return 42)[0] }
 
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(5) }
+}
+fn use_it[G: fn(Int) -> Int](g: G) -> Int { Call {}[g] }
+
 struct Apply {}
 impl Index[fn(a: Int) -> Int] for Apply {
     type Output = Int
@@ -69,6 +76,7 @@ fn main() uses io {
     print(mixed_labels(twice, twice))
     print(stopped_pair(Same {}))
     print(stopped_base())
+    print(use_it(twice))
     let echo = Echo {}
     print(echo["ok"])
     let holder = Holder { items: [1, 2] }

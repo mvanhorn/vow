@@ -2479,7 +2479,18 @@ impl Infer<'_> {
             }
             _ => {
                 let s = self.show(&r);
-                let t = self.expr(idx, None);
+                // A direct callback key can be validated as a use of the local
+                // once we know which index implementation receives it.
+                let key_expr = unparenthesized(idx.clone());
+                let callback_local = (key_expr.kind() == PATH_EXPR)
+                    .then(|| self.find_local(key_expr.text().trim()))
+                    .flatten()
+                    .map(|at| self.local(at))
+                    .filter(|local| local.star && self.fn_bound(&local.ty).is_some())
+                    .map(|local| local.ty.clone());
+                let t = callback_local
+                    .clone()
+                    .unwrap_or_else(|| self.expr(idx, None));
                 let actual_key = self.normalize(&self.resolve(&t));
                 if self.is_never(&actual_key) {
                     return actual_key;
@@ -2504,6 +2515,18 @@ impl Infer<'_> {
                         let key = self.normalize(&subst(key));
                         if self.unify_probe(&actual_key, &key) {
                             self.unify(&actual_key, &key);
+                            if callback_local.is_some() {
+                                let saved = self.star_ok;
+                                self.star_ok = fn_sig(self.db, method.item).sig.params.len() == 1
+                                    && *only_invokes_parameter(self.db, method.item, 0)
+                                    && self.data_result_type(
+                                        &self.normalize(&self.resolve(&subst(output))),
+                                        false,
+                                        &mut Vec::new(),
+                                    );
+                                self.expr(idx, None);
+                                self.star_ok = saved;
+                            }
                             let span = n.trimmed_span();
                             for (lhs, rhs) in &generics.eqs {
                                 let lhs = self.normalize(&self.resolve(&subst(lhs)));
@@ -2538,7 +2561,11 @@ impl Infer<'_> {
                                         }
                                     }
                                     Bound::Fn(f) => {
-                                        self.coerce(&subject, &subst(&Ty::Fn(f.clone())), span);
+                                        let callable = self
+                                            .fn_bound(&subject)
+                                            .map(Ty::Fn)
+                                            .unwrap_or(subject.clone());
+                                        self.coerce(&callable, &subst(&Ty::Fn(f.clone())), span);
                                     }
                                 }
                             }
