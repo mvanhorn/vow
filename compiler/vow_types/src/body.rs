@@ -423,6 +423,25 @@ impl Infer<'_> {
         self.pending_projections = pending;
     }
 
+    fn apply_projection_coercions(&mut self) {
+        loop {
+            self.apply_projections();
+            let pending = std::mem::take(&mut self.pending_projection_coercions);
+            let mut applied = false;
+            for (span, found, want) in pending {
+                if !matches!(self.shallow(&found), Ty::Var(_)) {
+                    self.coerce(&found, &want, span);
+                    applied = true;
+                } else {
+                    self.pending_projection_coercions.push((span, found, want));
+                }
+            }
+            if !applied {
+                break;
+            }
+        }
+    }
+
     pub(crate) fn dispatch_type(&mut self, ty: &Ty) -> Ty {
         if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_projections.is_empty() {
             self.apply_projections();
@@ -434,24 +453,9 @@ impl Infer<'_> {
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
-    loop {
-        cx.apply_projections();
-        let pending = std::mem::take(&mut cx.pending_projection_coercions);
-        let mut applied = false;
-        for (span, found, want) in pending {
-            if matches!(cx.shallow(&found), Ty::Fn(_)) {
-                cx.coerce(&found, &want, span);
-                applied = true;
-            } else {
-                cx.pending_projection_coercions.push((span, found, want));
-            }
-        }
-        if !applied {
-            break;
-        }
-    }
+    cx.apply_projection_coercions();
     cx.default_literals();
-    cx.apply_projections();
+    cx.apply_projection_coercions();
     let pending = std::mem::take(&mut cx.pending_projections);
     for (span, projection, inferred) in pending {
         let actual = cx.normalize(&cx.resolve(&projection));
