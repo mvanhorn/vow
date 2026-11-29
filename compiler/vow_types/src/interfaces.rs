@@ -281,7 +281,10 @@ impl Env<'_> {
                     .filter(|d| d.name.as_str() == &**name)
                     .flat_map(|d| d.bounds.iter())
                     .any(|bd| matches!(bd, Bound::Iface { iface: i, .. } if with_supers(self.db, *i).contains(&iface)));
-                if declared || self.param_bounds(ty).contains(&iface) {
+                if declared
+                    || self.param_bounds(ty).contains(&iface)
+                    || self.blanket_with_args(ty, iface, &[], depth).is_some()
+                {
                     None
                 } else {
                     Some(String::new())
@@ -290,7 +293,9 @@ impl Env<'_> {
             // A type parameter is sendable only when bounded by `Send`
             // (3.8, 13.8).
             Ty::Param(..) => {
-                if self.param_bounds(ty).contains(&iface) {
+                if self.param_bounds(ty).contains(&iface)
+                    || self.blanket_with_args(ty, iface, &[], depth).is_some()
+                {
                     None
                 } else {
                     Some(String::new())
@@ -507,7 +512,7 @@ impl Env<'_> {
                     Bound::Fn(_) => false,
                 });
             return declared_match
-                || (matches!(ty, Ty::Param(..))
+                || (matches!(ty, Ty::Param(..) | Ty::Assoc(..))
                     && self.blanket_with_args(ty, iface, args, depth).is_some());
         };
         self.impl_with_args(*head, ty, iface, args, depth).is_some()

@@ -1,0 +1,27 @@
+// spec: 7.4, 7.7
+interface Source {}
+interface Marker { fn mark(self) -> Int }
+interface MarkerArg[T] { fn mark_arg(self) -> T }
+impl[T: Source] Marker for T { fn mark(self) -> Int { 17 } }
+impl[T: Source] MarkerArg[Int] for T { fn mark_arg(self) -> Int { 17 } }
+interface Holder { type Item: Source }
+struct Row {}
+impl Source for Row {}
+struct Box {}
+impl Holder for Box { type Item = Row }
+struct LookupPlain {}
+impl[K: Marker] Index[K] for LookupPlain {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.mark() }
+}
+struct LookupArg {}
+impl[K: MarkerArg[Int]] Index[K] for LookupArg {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.mark_arg() }
+}
+fn via_param[K: Source](value: K) -> Int { LookupPlain {}[value] }
+fn via_assoc[H: Holder](value: H.Item) -> Int { LookupArg {}[value] }
+fn main() uses io {
+    print(via_param(Row {}))
+    print(via_assoc[Box](Row {}))
+}

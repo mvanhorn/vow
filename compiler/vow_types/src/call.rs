@@ -1185,7 +1185,7 @@ impl Infer<'_> {
                 self.env().impl_with_args(*h, &r, iface, required, 0)
             }
             Ty::Named(h, args) => self.env().explicit_impl(*h, args, iface, 0),
-            Ty::Param(..) => self.env().blanket_with_args(&r, iface, required, 0),
+            Ty::Param(..) | Ty::Assoc(..) => self.env().blanket_with_args(&r, iface, required, 0),
             _ => None,
         };
         if let Some((imp, subst)) = selected {
