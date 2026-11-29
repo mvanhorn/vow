@@ -271,7 +271,8 @@ fn malformed_input_never_panics_or_hangs() {
             .map(|(n, d)| (format!("{n} ({SHALLOW})"), d, Expect::WithinLimit)),
     );
 
-    let scratch = std::env::temp_dir().join(format!("vow-robustness-{}", std::process::id()));
+    let scratch = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("vow-robustness-{}", std::process::id()));
     std::panic::set_hook(Box::new(|_| {}));
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
