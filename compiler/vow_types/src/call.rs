@@ -2448,48 +2448,20 @@ impl Infer<'_> {
             }
             _ => {
                 let s = self.show(&r);
-                let Some(ix) = self.b.index else {
-                    return Ty::Error;
-                };
                 let t = self.expr(idx, None);
-                // The key types `r` accepts: `K` of each `impl Index[K]`.
-                let mut keys: Vec<Ty> = Vec::new();
-                if let Ty::Named(h, _) = &r {
-                    for imp in impl_index(self.db, Workspace::get(self.db))
-                        .for_head(*h)
-                        .to_vec()
+                let candidates = self.env().index_methods(&r);
+                if !candidates.is_empty() {
+                    if let Some((key, output, _)) = candidates
+                        .iter()
+                        .find(|(key, _, _)| self.unify_probe(&t, key))
                     {
-                        let d = impl_def(self.db, imp);
-                        let Some((i, args)) = &d.iface else { continue };
-                        if *i != ix {
-                            continue;
-                        }
-                        let mut sub = Vec::new();
-                        if crate::interfaces::match_ty(&d.self_ty, &r, imp, &mut sub) {
-                            if let Some(k) = args.first() {
-                                keys.push(k.subst(&|o, j| {
-                                    if o == imp {
-                                        sub.get(j as usize).cloned().flatten()
-                                    } else {
-                                        None
-                                    }
-                                }));
-                            }
-                        }
-                    }
-                }
-                if !keys.is_empty() {
-                    let fits = keys.iter().any(|k| self.unify_probe(&t, k));
-                    if fits && self.env().implements(&r, ix) {
-                        if let Some(k) = keys.iter().find(|k| self.unify_probe(&t, k)).cloned() {
-                            self.unify(&t, &k);
-                        }
-                        return self.env().assoc(&r, ix, "Output").unwrap_or(Ty::Error);
+                        self.unify(&t, key);
+                        return output.clone();
                     }
                     let ts = self.show(&t);
-                    let accepted = keys
+                    let accepted = candidates
                         .iter()
-                        .map(|k| format!("`{}`", self.show(k)))
+                        .map(|(key, _, _)| format!("`{}`", self.show(key)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     let mut d = Diagnostic::error(

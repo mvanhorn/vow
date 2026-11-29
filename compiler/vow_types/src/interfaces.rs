@@ -491,6 +491,44 @@ pub struct MethodRef {
 }
 
 impl Env<'_> {
+    /// Key, output and method from each applicable Index implementation.
+    pub fn index_methods(&self, ty: &Ty) -> Vec<(Ty, Ty, MethodRef)> {
+        let (Ty::Named(head, _), Some(index)) = (ty, self.b.index) else {
+            return Vec::new();
+        };
+        let mut candidates = Vec::new();
+        for imp in impl_index(self.db, Workspace::get(self.db)).with_blanket(*head) {
+            let d = impl_def(self.db, imp);
+            let Some((iface, keys)) = &d.iface else {
+                continue;
+            };
+            if *iface != index {
+                continue;
+            }
+            let mut sub = Vec::new();
+            if !match_ty(&d.self_ty, ty, imp, &mut sub) || !self.bounds_hold(d, &sub, 0) {
+                continue;
+            }
+            if let (Some(key), Some((_, output)), Some((_, item))) = (
+                keys.first(),
+                d.assoc.iter().find(|(n, _)| n.as_ref() == "Output"),
+                d.methods.iter().find(|(n, _)| n == "index"),
+            ) {
+                candidates.push((
+                    inst(key, imp, &sub),
+                    inst(output, imp, &sub),
+                    MethodRef {
+                        item: *item,
+                        owner: imp,
+                        owner_args: sub.into_iter().map(|t| t.unwrap_or(Ty::Error)).collect(),
+                        self_ty: ty.clone(),
+                    },
+                ));
+            }
+        }
+        candidates
+    }
+
     /// Finds `name` on `ty`: inherent methods first, then interface methods.
     /// `assoc` also finds functions without `self`.
     pub fn method(&self, ty: &Ty, name: &str) -> Option<MethodRef> {

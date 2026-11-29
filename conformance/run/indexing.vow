@@ -1,6 +1,11 @@
 // spec: 4.7, 7.7
 struct Scale { factor: Int }
 
+impl Index[Int] for Scale {
+    type Output = Str
+    fn index(self, key: Int) -> Str { "{self.factor * key}" }
+}
+
 impl Index[Range[Int]] for Scale {
     type Output = Int
     fn index(self, key: Range[Int]) -> Int {
@@ -12,6 +17,8 @@ impl Index[Range[Int]] for Scale {
 
 fn main() uses io {
     let scale = Scale { factor: 3 }
+    let single: Str = scale[7]
+    print(single)
     print(scale[2..=4])
     let xs = [5, 3, 8, 1]
     print(xs[0])

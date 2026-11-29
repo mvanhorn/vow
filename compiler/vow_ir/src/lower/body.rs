@@ -2187,7 +2187,19 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 return self.call_fn(f, vec![Arg::Val(bv), Arg::Val(kv)], ty, loc);
             }
         }
-        self.call_method_named(&bt, "index", vec![Arg::Val(bv), Arg::Val(kv)], loc)
+        let methods = self.l.env().index_methods(&bt);
+        if let Some((_, _, method)) = methods.into_iter().find(|(key, _, _)| *key == kt) {
+            let sub = Subst {
+                self_ty: Some(bt),
+                ..Default::default()
+            }
+            .with(method.owner, &method.owner_args);
+            let f = self.l.func(method.item, sub);
+            return self.call_fn(f, vec![Arg::Val(bv), Arg::Val(kv)], ty, loc);
+        }
+        self.l
+            .error(format!("no index method for `{bt:?}` with key `{kt:?}`"));
+        self.unit_const()
     }
 
     fn try_expr(&mut self, n: &SyntaxNode, ty: TyId, loc: u32) -> Operand {
