@@ -75,10 +75,9 @@ pub(super) fn run(args: &[String]) -> ExitCode {
                 found = true;
             }
         }
-        if !found {
+        if let Some(member) = member.filter(|_| !found) {
             return usage(&format!(
-                "unknown public member `{}` on `{module}.{ty}`",
-                member.unwrap_or_default()
+                "unknown public member `{member}` on `{module}.{ty}`"
             ));
         }
     } else {
@@ -114,6 +113,7 @@ fn header(node: &SyntaxNode) -> String {
 }
 
 fn declaration(node: &SyntaxNode, filter: Option<&str>) -> Option<String> {
+    let interface_impl = node.kind() == IMPL && node.token(FOR_KW).is_some();
     let mut lines = vec![header(node)];
     for list in node
         .children()
@@ -122,7 +122,7 @@ fn declaration(node: &SyntaxNode, filter: Option<&str>) -> Option<String> {
         for member in list.children() {
             let visible = match member.kind() {
                 VARIANT | ASSOC_TYPE => true,
-                FN if node.kind() == INTERFACE => true,
+                FN if node.kind() == INTERFACE || interface_impl => true,
                 FIELD | FN | CONST => visibility(&member) == Vis::Pub,
                 _ => false,
             };
@@ -133,5 +133,6 @@ fn declaration(node: &SyntaxNode, filter: Option<&str>) -> Option<String> {
             }
         }
     }
-    (filter.is_none() || lines.len() > 1).then(|| lines.join("\n"))
+    let show_header = filter.is_none() && (node.kind() != IMPL || interface_impl);
+    (show_header || lines.len() > 1).then(|| lines.join("\n"))
 }
