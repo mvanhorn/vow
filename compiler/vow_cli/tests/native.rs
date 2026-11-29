@@ -263,8 +263,14 @@ fn main() uses io {
     io.write_bytes(bytes)
 }"#;
     let expected: Vec<_> = (0..=255u8).cycle().take(512).collect();
-    let (native, interpreted) = both(src);
-    for output in [native, interpreted] {
+    let source = file(src);
+    for backend in ["cranelift", "interp"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend])
+            .arg(&source)
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
         assert!(
             output.status.success(),
             "{}",
