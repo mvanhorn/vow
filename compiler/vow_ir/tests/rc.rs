@@ -129,3 +129,19 @@ fn main() uses io {
     assert_eq!(o.copies, 1);
     assert_eq!(o.live_cells, 0);
 }
+
+#[test]
+fn writing_bytes_preserves_unique_ownership_for_later_mutation() {
+    let o = run(r#"
+import io
+fn main() uses io {
+    var bytes: [Byte] = [255]
+    io.write_bytes(bytes)
+    bytes.push(0)
+    io.write_bytes(bytes)
+}
+"#);
+    assert_eq!(o.stdout, [255, 255, 0]);
+    assert_eq!(o.copies, 0);
+    assert_eq!(o.live_cells, 0);
+}

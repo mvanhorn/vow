@@ -437,6 +437,12 @@ fn api_reports_embedded_public_signatures_and_effects() {
     assert!(env.contains("pub fn args() -> [Str] uses env"));
     assert!(env.contains("pub enum EnvError\n    NotFound(Str)"));
 
+    let io = vow(&["api", "io"]);
+    assert_eq!(code(&io), 0);
+    let io = String::from_utf8(io.stdout).unwrap();
+    assert!(io.contains("pub fn write_bytes(bytes: [Byte]) uses io"));
+    assert!(!io.contains("__write_bytes"));
+
     let proc = vow(&["api", "proc"]);
     assert!(String::from_utf8(proc.stdout)
         .unwrap()

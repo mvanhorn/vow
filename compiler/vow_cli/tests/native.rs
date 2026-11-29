@@ -248,3 +248,34 @@ fn a_missing_sysroot_says_how_to_build_it() {
         "{err}"
     );
 }
+
+#[test]
+fn binary_stdout_preserves_every_byte_without_a_newline() {
+    if !native() {
+        return;
+    }
+    let src = r#"import io
+fn main() uses io {
+    var bytes: [Byte] = []
+    io.write_bytes(bytes)
+    for i in 0..256 { bytes.push(i.to_uint8()) }
+    io.write_bytes(bytes)
+    io.write_bytes(bytes)
+}"#;
+    let expected: Vec<_> = (0..=255u8).cycle().take(512).collect();
+    let source = file(src);
+    for backend in ["cranelift", "interp"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vow"))
+            .args(["run", "--backend", backend])
+            .arg(&source)
+            .env("VOW_LEAK_CHECK", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected);
+    }
+}

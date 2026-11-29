@@ -124,7 +124,7 @@ Leveled logging (`debug`, `info`, `warn`, `error`) with key-value fields, writte
 
 ## 15.21 io
 
-Operations of the `io` effect: `io.read_line() -> Str?`, `io.read_all()`, `io.read_lines()`, `io.read_bytes()`, `io.write(s)` (no newline), `io.write_err(s)`, `io.flush()`, `io.is_terminal() -> Bool`. `read_lines` follows `Str.lines()` (15.2). Standard output is line-buffered when it is a terminal and block-buffered otherwise, and is flushed at exit (6.9, 10.5).
+Operations of the `io` effect: `io.read_line() -> Str?`, `io.read_all()`, `io.read_lines()`, `io.read_bytes()`, `io.write_bytes(bytes: [Byte])` (exact bytes on stdout, no newline), `io.write(s)` (no newline), `io.write_err(s)`, `io.flush()`, `io.is_terminal() -> Bool`. `read_lines` follows `Str.lines()` (15.2). Standard output is line-buffered when it is a terminal and block-buffered otherwise, and is flushed at exit (6.9, 10.5).
 
 ## 15.22 task and testing
 
