@@ -317,7 +317,7 @@ impl Env<'_> {
             if !match_ty(&d.self_ty, &ty, imp, &mut subst) {
                 continue;
             }
-            if self.bounds_hold(d, &subst, depth) {
+            if self.bounds_hold(imp, d, &subst, depth) {
                 return Some((imp, subst));
             }
         }
@@ -327,8 +327,15 @@ impl Env<'_> {
     /// Whether `ty` implements `iface` with the interface arguments `args`
     /// (7.6). Arguments that are not fully known are taken to match.
     pub fn implements_with_args(&self, ty: &Ty, iface: ItemId, args: &[Ty]) -> bool {
+        self.implements_with_args_at(ty, iface, args, 0)
+    }
+
+    fn implements_with_args_at(&self, ty: &Ty, iface: ItemId, args: &[Ty], depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
         if args.is_empty() {
-            return self.implements(ty, iface);
+            return self.missing(ty, iface, depth).is_none();
         }
         let Ty::Named(head, _) = ty else {
             let declared = match ty {
@@ -374,7 +381,7 @@ impl Env<'_> {
                     .iter()
                     .zip(args)
                     .all(|(p, t)| inst(p, imp, &subst).same_argument(t))
-                && self.bounds_hold(d, &subst, 0)
+                && self.bounds_hold(imp, d, &subst, depth)
         })
     }
 
@@ -422,13 +429,16 @@ impl Env<'_> {
 
     /// Whether the impl's type parameters, bound to `subst` by matching its
     /// self type, satisfy the impl's bounds.
-    fn bounds_hold(&self, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+    fn bounds_hold(&self, imp: ItemId, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
         d.generics.params.iter().enumerate().all(|(k, gp)| {
             let Some(Some(arg)) = subst.get(k) else {
                 return true;
             };
             gp.bounds.iter().all(|bd| match bd {
-                Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
+                Bound::Iface { iface, args, .. } => {
+                    let args: Vec<_> = args.iter().map(|ty| inst(ty, imp, subst)).collect();
+                    self.implements_with_args_at(arg, *iface, &args, depth + 1)
+                }
                 Bound::Fn(_) => true,
             })
         })
@@ -654,7 +664,7 @@ impl Env<'_> {
                         }
                         // An impl whose bounds `ty` does not meet provides
                         // nothing, as in `method_ifaces`.
-                        if !generic_head && !self.bounds_hold(d, &subst, 0) {
+                        if !generic_head && !self.bounds_hold(imp, d, &subst, 0) {
                             continue;
                         }
                         if let Some(m) = self.in_impl(imp, d, ty, generic_head, name) {
@@ -700,7 +710,7 @@ impl Env<'_> {
                 continue;
             }
             // An impl whose bounds `ty` does not meet provides nothing.
-            if d.iface.is_some() && !self.bounds_hold(d, &subst, 0) {
+            if d.iface.is_some() && !self.bounds_hold(imp, d, &subst, 0) {
                 continue;
             }
             match &d.iface {
@@ -788,7 +798,8 @@ impl Env<'_> {
                         continue;
                     }
                     let mut subst = Vec::new();
-                    if !match_ty(&d.self_ty, ty, imp, &mut subst) || !self.bounds_hold(d, &subst, 0)
+                    if !match_ty(&d.self_ty, ty, imp, &mut subst)
+                        || !self.bounds_hold(imp, d, &subst, 0)
                     {
                         continue;
                     }

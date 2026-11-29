@@ -1,0 +1,15 @@
+// spec: 7.6, 7.7
+interface Marker[T] {}
+interface Outer[T] {}
+struct Number {}
+impl Marker[Int] for Number {}
+struct Boxed[T] { value: T }
+impl[T: Marker[Int]] Outer[Int] for Boxed[T] {}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { 7 }
+}
+fn main() uses io {
+    print(Reader {}[Boxed { value: Number {} }])
+}
