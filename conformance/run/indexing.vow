@@ -15,7 +15,16 @@ impl Index[Range[Int]] for Scale {
     }
 }
 
+struct Holder[T] { items: T }
+
+impl[T: Iterable] Index[T.Item] for Holder[T] {
+    type Output = T.Item
+    fn index(self, key: T.Item) -> T.Item { key }
+}
+
 fn main() uses io {
+    let holder = Holder { items: [1, 2] }
+    print(holder[9])
     let scale = Scale { factor: 3 }
     let single: Str = scale[7]
     print(single)

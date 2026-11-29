@@ -2188,7 +2188,10 @@ impl<'l, 'a> FnCx<'l, 'a> {
             }
         }
         let methods = self.l.env().index_methods(&bt);
-        if let Some((_, _, method)) = methods.into_iter().find(|(key, _, _)| *key == kt) {
+        if let Some((_, _, method)) = methods
+            .into_iter()
+            .find(|(key, _, _)| self.l.normalize(key) == kt)
+        {
             let sub = Subst {
                 self_ty: Some(bt),
                 ..Default::default()

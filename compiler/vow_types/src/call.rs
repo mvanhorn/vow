@@ -2451,12 +2451,12 @@ impl Infer<'_> {
                 let t = self.expr(idx, None);
                 let candidates = self.env().index_methods(&r);
                 if !candidates.is_empty() {
-                    if let Some((key, output, _)) = candidates
-                        .iter()
-                        .find(|(key, _, _)| self.unify_probe(&t, key))
-                    {
-                        self.unify(&t, key);
-                        return output.clone();
+                    for (key, output, _) in &candidates {
+                        let key = self.normalize(key);
+                        if self.unify_probe(&t, &key) {
+                            self.unify(&t, &key);
+                            return self.normalize(output);
+                        }
                     }
                     let ts = self.show(&t);
                     let accepted = candidates
