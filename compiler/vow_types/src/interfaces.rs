@@ -23,6 +23,8 @@ pub struct ImplIndex {
     /// Interface impls for a bare type parameter, `impl[T] I for T`, which
     /// apply to every head (7.4).
     pub blanket: Vec<ItemId>,
+    /// Implementations of each interface, in program order.
+    pub by_iface: std::collections::BTreeMap<salsa::Id, Vec<ItemId>>,
     /// Every impl, in program order.
     pub seq: Vec<ItemId>,
     /// Each impl's place in `seq`.
@@ -53,6 +55,7 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
     let mut order: Vec<ItemId> = Vec::new();
     let mut other = Vec::new();
     let mut blanket = Vec::new();
+    let mut by_iface = std::collections::BTreeMap::<_, Vec<_>>::new();
     let mut seq = Vec::new();
     for i in 0..ws.modules(db).len() {
         let file = module(db, i as u32).file;
@@ -61,7 +64,14 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
                 continue;
             }
             seq.push(it.id);
-            match &impl_def(db, it.id).self_ty {
+            let def = impl_def(db, it.id);
+            if let Some((iface, _)) = &def.iface {
+                by_iface
+                    .entry(salsa::plumbing::AsId::as_id(iface))
+                    .or_default()
+                    .push(it.id);
+            }
+            match &def.self_ty {
                 Ty::Named(h, _) => {
                     if !by_head.contains_key(h) {
                         order.push(*h);
@@ -69,7 +79,7 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
                     by_head.entry(*h).or_default().push(it.id);
                 }
                 Ty::Param(..) => {
-                    if impl_def(db, it.id).iface.is_some() {
+                    if def.iface.is_some() {
                         blanket.push(it.id);
                     }
                     other.push(it.id)
@@ -91,6 +101,7 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
         by_head,
         other,
         blanket,
+        by_iface,
         seq,
         pos,
     })
