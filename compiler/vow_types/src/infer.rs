@@ -142,6 +142,7 @@ pub struct Infer<'a> {
     /// Bounds whose types were not known when the call was checked.
     pub pending_index_args: Vec<(Span, Ty, ItemId, Vec<Ty>)>,
     pub pending_index_effects: Vec<(Span, Ty, IndexEffectSource, Contract)>,
+    pub pending_index_coercions: Vec<(Span, Ty, Ty)>,
     pub pending_index_results: Vec<(Span, Ty, Ty)>,
     pub pending_bounds: Vec<(Span, Ty, ItemId, Option<String>)>,
     /// Comparisons whose operand types were not yet known.
@@ -244,6 +245,7 @@ impl<'a> Infer<'a> {
             diverged: false,
             pending_index_args: Vec::new(),
             pending_index_effects: Vec::new(),
+            pending_index_coercions: Vec::new(),
             pending_index_results: Vec::new(),
             pending_bounds: Vec::new(),
             pending_negation: Vec::new(),
@@ -605,6 +607,18 @@ impl<'a> Infer<'a> {
     pub fn coerce(&mut self, found: &Ty, want: &Ty, span: Span) -> bool {
         let w = self.shallow(want);
         let f = self.shallow(found);
+        // A conversion belongs to this use site. Binding the projection variable
+        // to the destination would also convert other uses of the same value.
+        if matches!(f, Ty::Var(_))
+            && matches!(w, Ty::Any(..) | Ty::Fn(_))
+            && self
+                .pending_index_results
+                .iter()
+                .any(|(_, _, result)| self.shallow(result) == f)
+        {
+            self.pending_index_coercions.push((span, f, w));
+            return true;
+        }
         if self.is_never(&f) {
             return true;
         }

@@ -70,4 +70,14 @@ fn main() uses io {
     let list = Reader {}[lists]
     let _: Row[Bool] = lists
     print(list[0])
+    let callbacks2 = Row { values: [] }
+    let widened: fn(Int) -> Int uses io = Reader {}[callbacks2]
+    let _: Row[FunctionKey] = callbacks2
+    print(widened(25))
+    let integers = Row { values: [] }
+    let original = Reader {}[integers]
+    let display: any Show = original
+    let _: Row[Int] = integers
+    print(original + 1)
+    print(display)
 }

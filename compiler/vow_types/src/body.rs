@@ -444,6 +444,9 @@ fn finish(mut cx: Infer) -> Checked {
             cx.mismatch(&actual, &inferred, span);
         }
     }
+    for (span, found, want) in std::mem::take(&mut cx.pending_index_coercions) {
+        cx.coerce(&found, &want, span);
+    }
     cx.finish_index_effects(0);
     for (span, ty, op, text) in std::mem::take(&mut cx.pending_operators) {
         let ty = cx.resolve(&ty);
