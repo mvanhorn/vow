@@ -1240,6 +1240,7 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
         .child(PARAM_LIST)
         .map(|l| l.children_of(PARAM).collect())
         .unwrap_or_default();
+    let mut patterns = None;
     for (i, p) in sig.params.iter().enumerate() {
         if !p.pattern {
             binds.push((p.name.clone(), p.ty.clone()));
@@ -1249,7 +1250,12 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
             .get(i)
             .and_then(|pn| pn.children().find(|c| crate::pats::is_pattern(c.kind())))
         {
-            pattern_binds(&pat, &p.ty, &mut binds);
+            let cx = patterns.get_or_insert_with(|| {
+                crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
+            });
+            let mut fields = Vec::new();
+            cx.pattern_bindings(&pat, &p.ty, &mut fields);
+            binds.extend(fields.into_iter().map(|(name, ty, _, _)| (name, ty)));
         }
     }
     let mut used = std::collections::HashSet::new();
@@ -1305,41 +1311,6 @@ fn collect_parameter_uses(
         }
     }
     locals.truncate(start);
-}
-
-/// The names a parameter pattern binds, each with the part of `t` it holds.
-/// Where the pattern and type do not line up, a name gets all of `t`.
-fn pattern_binds(p: &SyntaxNode, t: &Ty, out: &mut Vec<(String, Ty)>) {
-    match (p.kind(), t) {
-        (BIND_PAT, _) => {
-            if let Some(name) = p.child_tokens().find(|t| t.kind() == IDENT) {
-                out.push((name.text().to_string(), t.clone()));
-            }
-            for c in p.children().filter(|c| crate::pats::is_pattern(c.kind())) {
-                pattern_binds(&c, t, out);
-            }
-        }
-        (TUPLE_PAT, Ty::Tuple(xs)) => {
-            let subs: Vec<SyntaxNode> = p
-                .children()
-                .filter(|c| crate::pats::is_pattern(c.kind()))
-                .collect();
-            if subs.len() == xs.len() && !subs.iter().any(|s| s.kind() == REST_PAT) {
-                for (s, x) in subs.iter().zip(xs.iter()) {
-                    pattern_binds(s, x, out);
-                }
-            } else {
-                for s in &subs {
-                    pattern_binds(s, t, out);
-                }
-            }
-        }
-        _ => {
-            for c in p.children() {
-                pattern_binds(&c, t, out);
-            }
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
