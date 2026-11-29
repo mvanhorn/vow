@@ -85,7 +85,7 @@ pub enum Ty {
     /// `any I`, with associated type bindings.
     Any(ItemId, Arc<[(Arc<str>, Ty)]>),
     /// `T.Item`: an associated type of a type parameter through interface.
-    Assoc(Arc<Ty>, ItemId, Arc<str>),
+    Assoc(Arc<Ty>, ItemId, Arc<str>, Arc<[Ty]>),
     /// An inference variable.
     Var(u32),
     /// A type that could not be determined; never reported again.
@@ -116,7 +116,7 @@ impl Ty {
             Ty::Named(_, a) | Ty::Tuple(a) => a.iter().any(Ty::has_unknowns),
             Ty::Fn(f) => f.ret.has_unknowns() || f.params.iter().any(|p| p.ty.has_unknowns()),
             Ty::Any(_, b) => b.iter().any(|(_, t)| t.has_unknowns()),
-            Ty::Assoc(t, ..) => t.has_unknowns(),
+            Ty::Assoc(t, _, _, args) => t.has_unknowns() || args.iter().any(Ty::has_unknowns),
             Ty::Param(..) => false,
         }
     }
@@ -128,7 +128,7 @@ impl Ty {
             Ty::Named(_, a) | Ty::Tuple(a) => a.iter().any(Ty::has_error),
             Ty::Fn(f) => f.ret.has_error() || f.params.iter().any(|p| p.ty.has_error()),
             Ty::Any(_, b) => b.iter().any(|(_, t)| t.has_error()),
-            Ty::Assoc(t, ..) => t.has_error(),
+            Ty::Assoc(t, _, _, args) => t.has_error() || args.iter().any(Ty::has_error),
         }
     }
 
@@ -159,7 +159,9 @@ impl Ty {
                 star: ft.star,
             })),
             Ty::Any(i, b) => Ty::Any(*i, b.iter().map(|(n, t)| (n.clone(), f(t))).collect()),
-            Ty::Assoc(t, i, n) => Ty::Assoc(Arc::new(f(t)), *i, n.clone()),
+            Ty::Assoc(t, i, n, args) => {
+                Ty::Assoc(Arc::new(f(t)), *i, n.clone(), args.iter().map(f).collect())
+            }
             Ty::Param(..) | Ty::Var(_) | Ty::Error => self.clone(),
         }
     }
@@ -190,7 +192,13 @@ impl Ty {
                         .iter()
                         .all(|(name, x)| ys.iter().any(|(n, y)| name == n && x.same_argument(y)))
             }
-            (Ty::Assoc(x, a, m), Ty::Assoc(y, b, n)) => a == b && m == n && x.same_argument(y),
+            (Ty::Assoc(x, a, m, xs), Ty::Assoc(y, b, n, ys)) => {
+                a == b
+                    && m == n
+                    && x.same_argument(y)
+                    && xs.len() == ys.len()
+                    && xs.iter().zip(ys.iter()).all(|(x, y)| x.same_argument(y))
+            }
             _ => self == other,
         }
     }
@@ -204,7 +212,12 @@ impl Ty {
                 ft.ret.walk(f);
             }
             Ty::Any(_, b) => b.iter().for_each(|(_, t)| t.walk(f)),
-            Ty::Assoc(t, ..) => t.walk(f),
+            Ty::Assoc(t, _, _, args) => {
+                t.walk(f);
+                for arg in args.iter() {
+                    arg.walk(f);
+                }
+            }
             _ => {}
         }
     }
@@ -288,7 +301,7 @@ impl fmt::Display for Show<'_> {
                 }
                 Ok(())
             }
-            Ty::Assoc(t, _, n) => write!(f, "{}.{n}", s(t)),
+            Ty::Assoc(t, _, n, _) => write!(f, "{}.{n}", s(t)),
             Ty::Var(_) => write!(f, "_"),
             Ty::Error => write!(f, "_"),
         }

@@ -301,12 +301,13 @@ impl Infer<'_> {
         }
         let next = |ty: &Ty| self.normalize_at(ty, depth + 1);
         match t {
-            Ty::Assoc(base, iface, name) => {
+            Ty::Assoc(base, iface, name, args) => {
                 let b = next(&self.resolve(base));
-                let projection = Ty::Assoc(Arc::new(b.clone()), *iface, name.clone());
+                let args: Arc<[Ty]> = args.iter().map(|a| next(&self.resolve(a))).collect();
+                let projection = Ty::Assoc(Arc::new(b.clone()), *iface, name.clone(), args.clone());
                 let resolved = self
                     .env()
-                    .assoc(&b, *iface, name)
+                    .projected_assoc(&b, *iface, name, &args, depth as u32)
                     .unwrap_or_else(|| self.where_eq(&projection));
                 if resolved == projection {
                     projection
@@ -2838,6 +2839,11 @@ impl Infer<'_> {
                                                 Arc::new(subject.clone()),
                                                 owner,
                                                 name.clone(),
+                                                if owner == *iface {
+                                                    args.clone().into()
+                                                } else {
+                                                    Default::default()
+                                                },
                                             );
                                             let actual = match &subject {
                                                 Ty::Named(head, _)

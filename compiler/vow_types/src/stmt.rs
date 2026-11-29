@@ -1086,6 +1086,7 @@ impl Infer<'_> {
                         std::sync::Arc::new(r.clone()),
                         iface,
                         "Item".into(),
+                        Default::default(),
                     ));
                 }
                 return Ty::Error;

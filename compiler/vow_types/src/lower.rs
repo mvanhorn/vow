@@ -685,7 +685,7 @@ impl<'a> Lower<'a> {
             };
             let mut found = None;
             match &base {
-                Ty::Assoc(_, iface, an) => {
+                Ty::Assoc(_, iface, an, _) => {
                     'outer: for bi in assoc_bound_ifaces(self.db, *iface, an.clone()).clone() {
                         for i in with_supers(self.db, bi) {
                             if interface_assoc_names(self.db, i).iter().any(|n| n == name) {
@@ -693,6 +693,7 @@ impl<'a> Lower<'a> {
                                     Arc::new(base.clone()),
                                     i,
                                     Arc::from(name.as_str()),
+                                    Default::default(),
                                 ));
                                 break 'outer;
                             }
@@ -752,7 +753,12 @@ impl<'a> Lower<'a> {
                     .iter()
                     .any(|n| n == name)
                 {
-                    return Resolved::Ty(Ty::Assoc(Arc::new(base), iface, Arc::from(name)));
+                    return Resolved::Ty(Ty::Assoc(
+                        Arc::new(base),
+                        iface,
+                        Arc::from(name),
+                        Default::default(),
+                    ));
                 }
             }
         }
@@ -764,10 +770,19 @@ impl<'a> Lower<'a> {
                 .flat_map(|p| p.bounds.clone())
                 .collect();
             for bd in bounds {
-                if let Bound::Iface { iface, .. } = bd {
+                if let Bound::Iface { iface, args, .. } = bd {
                     for i in with_supers(self.db, iface) {
                         if interface_assoc_names(self.db, i).iter().any(|n| n == name) {
-                            return Resolved::Ty(Ty::Assoc(Arc::new(base), i, Arc::from(name)));
+                            return Resolved::Ty(Ty::Assoc(
+                                Arc::new(base),
+                                i,
+                                Arc::from(name),
+                                if i == iface {
+                                    args.clone().into()
+                                } else {
+                                    Default::default()
+                                },
+                            ));
                         }
                     }
                 }

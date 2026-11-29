@@ -1,0 +1,17 @@
+// spec: 7.6, 7.7
+struct Multi { n: Int }
+impl Index[Str] for Multi {
+    type Output = Str
+    fn index(self, key: Str) -> Str { key }
+}
+impl Index[Int] for Multi {
+    type Output = Int
+    fn index(self, key: Int) -> Int { self.n + key }
+}
+fn get_int[T: Index[Int]](x: T) -> T.Output { x.index(1) }
+fn only_str[T: Index[Int]](x: T) -> Str where T.Output == Str { x.index(1) }
+fn main() uses io {
+    let s: Str = get_int(Multi { n: 7 }) // error: E0301 @18-41
+    print(only_str(Multi { n: 7 })) // error: E0301 @11-35
+    print(s)
+}

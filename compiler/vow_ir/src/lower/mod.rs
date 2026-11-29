@@ -314,11 +314,15 @@ impl<'a> Lowerer<'a> {
         }
         let next = |ty: &Ty| self.normalize_at(ty, depth + 1);
         match t {
-            Ty::Assoc(base, iface, name) => {
+            Ty::Assoc(base, iface, name, args) => {
                 let b = next(base);
-                match self.env().assoc(&b, *iface, name) {
+                let args: Arc<[Ty]> = args.iter().map(next).collect();
+                match self
+                    .env()
+                    .projected_assoc(&b, *iface, name, &args, depth as u32)
+                {
                     Some(x) => next(&x),
-                    None => Ty::Assoc(Arc::new(b), *iface, name.clone()),
+                    None => Ty::Assoc(Arc::new(b), *iface, name.clone(), args),
                 }
             }
             Ty::Named(h, a) => Ty::Named(*h, a.iter().map(next).collect()),

@@ -416,13 +416,17 @@ impl<'a> Infer<'a> {
                     .map(|(n, t)| (n.clone(), self.resolve_with_path(t, path)))
                     .collect(),
             ),
-            Ty::Assoc(t, i, n) => {
+            Ty::Assoc(t, i, n, args) => {
                 let base = self.resolve_with_path(&t, path);
-                let projection = Ty::Assoc(Arc::new(base.clone()), i, n.clone());
+                let args: Arc<[Ty]> = args
+                    .iter()
+                    .map(|a| self.resolve_with_path(a, path))
+                    .collect();
+                let projection = Ty::Assoc(Arc::new(base.clone()), i, n.clone(), args.clone());
                 if path.contains(&projection) || path.len() >= 64 {
                     return projection;
                 }
-                let Some(value) = self.env().assoc(&base, i, &n) else {
+                let Some(value) = self.env().projected_assoc(&base, i, &n, &args, 0) else {
                     return projection;
                 };
                 path.push(projection);
@@ -681,7 +685,12 @@ impl<'a> Infer<'a> {
                             // A type parameter's associated type is fixed only
                             // by a `where` clause; otherwise it is opaque.
                             None if matches!(rf, Ty::Param(..) | Ty::Assoc(..)) => {
-                                self.where_eq(&Ty::Assoc(Arc::new(rf.clone()), owner, name.clone()))
+                                self.where_eq(&Ty::Assoc(
+                                    Arc::new(rf.clone()),
+                                    owner,
+                                    name.clone(),
+                                    Default::default(),
+                                ))
                             }
                             None => continue,
                         };

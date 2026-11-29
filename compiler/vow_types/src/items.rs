@@ -1328,7 +1328,7 @@ fn c_type(db: &dyn Db, bi: &crate::builtins::Builtins, t: &Ty) -> bool {
 
 fn resolve_assoc(t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
     match t {
-        Ty::Assoc(base, _, name) if &**base == self_ty => assoc
+        Ty::Assoc(base, _, name, _) if &**base == self_ty => assoc
             .iter()
             .find(|(n, _)| n == name)
             .map(|(_, t)| t.clone())
@@ -1345,15 +1345,15 @@ fn resolve_assoc(t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
 /// `t` with associated types of `self_ty` and of concrete types resolved.
 fn norm_assoc(env: &crate::interfaces::Env, t: &Ty, self_ty: &Ty, assoc: &[(Arc<str>, Ty)]) -> Ty {
     match t {
-        Ty::Assoc(base, i, name) => {
+        Ty::Assoc(base, i, name, args) => {
             let base = norm_assoc(env, base, self_ty, assoc);
             if &base == self_ty {
                 if let Some((_, t)) = assoc.iter().find(|(n, _)| n == name) {
                     return t.clone();
                 }
             }
-            env.assoc(&base, *i, name)
-                .unwrap_or_else(|| Ty::Assoc(Arc::new(base), *i, name.clone()))
+            env.projected_assoc(&base, *i, name, args, 0)
+                .unwrap_or_else(|| Ty::Assoc(Arc::new(base), *i, name.clone(), args.clone()))
         }
         Ty::Named(h, a) => Ty::Named(
             *h,
@@ -1476,7 +1476,9 @@ fn occurs(v: (ItemId, u32), t: &Ty, owners: &[ItemId], s: &Bindings) -> bool {
             f.params.iter().any(|p| occurs(v, &p.ty, owners, s)) || occurs(v, &f.ret, owners, s)
         }
         Ty::Any(_, bs) => bs.iter().any(|(_, x)| occurs(v, x, owners, s)),
-        Ty::Assoc(x, _, _) => occurs(v, &x, owners, s),
+        Ty::Assoc(x, _, _, args) => {
+            occurs(v, &x, owners, s) || args.iter().any(|a| occurs(v, a, owners, s))
+        }
         Ty::Var(_) | Ty::Error => false,
     }
 }

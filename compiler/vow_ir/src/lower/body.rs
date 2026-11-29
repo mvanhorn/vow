@@ -3038,6 +3038,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
             Arc::new(iter_t.clone()),
             b.iterator.expect("Iterator"),
             "Item".into(),
+            Default::default(),
         ));
         let opt_t = self.l.option_of(item_t.clone());
         let opt = self.l.ty(&opt_t);

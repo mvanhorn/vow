@@ -193,8 +193,15 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                         .is_some_and(|(_, y)| match_ty(x, y, owner, subst))
                 })
         }
-        (Ty::Assoc(x, a, m), Ty::Assoc(y, b, n)) => {
-            a == b && m == n && match_ty(x, y, owner, subst)
+        (Ty::Assoc(x, a, m, xs), Ty::Assoc(y, b, n, ys)) => {
+            a == b
+                && m == n
+                && match_ty(x, y, owner, subst)
+                && xs.len() == ys.len()
+                && xs
+                    .iter()
+                    .zip(ys.iter())
+                    .all(|(x, y)| match_ty(x, y, owner, subst))
         }
         (Ty::Param(..), Ty::Param(..)) => pat == ty,
         _ => false,
@@ -269,7 +276,7 @@ impl Env<'_> {
         let b = self.b;
         match ty {
             Ty::Var(_) | Ty::Error => None,
-            Ty::Assoc(base, owner, name) => {
+            Ty::Assoc(base, owner, name, _) => {
                 // Not known yet: decided once the base is.
                 if base.has_unknowns() || base.has_error() {
                     return None;
@@ -417,14 +424,16 @@ impl Env<'_> {
                 }
             }
             let declared = match ty {
-                Ty::Assoc(_, owner, name) => crate::lower::interface_assoc_decls(self.db, *owner)
-                    .iter()
-                    .find(|d| d.name.as_str() == name.as_ref())
-                    .map(|d| d.bounds.as_slice())
-                    .unwrap_or_default(),
+                Ty::Assoc(_, owner, name, _) => {
+                    crate::lower::interface_assoc_decls(self.db, *owner)
+                        .iter()
+                        .find(|d| d.name.as_str() == name.as_ref())
+                        .map(|d| d.bounds.as_slice())
+                        .unwrap_or_default()
+                }
                 _ => &[],
             };
-            if let Ty::Assoc(base, owner, _) = ty {
+            if let Ty::Assoc(base, owner, _, _) = ty {
                 // Interpret the declaration in the projected receiver's scope.
                 // For S: Source[Int], Source[A]'s Read[A] means Read[Int].
                 for bound in self
@@ -673,7 +682,12 @@ impl Env<'_> {
                                         self.assoc_at(arg, owner, name, depth + 1)
                                     }
                                 } else {
-                                    Some(Ty::Assoc(arg.clone().into(), owner, name.clone()))
+                                    Some(Ty::Assoc(
+                                        arg.clone().into(),
+                                        owner,
+                                        name.clone(),
+                                        Default::default(),
+                                    ))
                                 };
                                 actual.is_some_and(|ty| {
                                     self.resolve_projections(&ty, depth + 1)
@@ -726,13 +740,16 @@ impl Env<'_> {
             return ty.clone();
         }
         let ty = ty.map_children(|child| self.resolve_projections(child, depth + 1));
-        if let Ty::Assoc(base, iface, name) = &ty {
-            if let Some(resolved) = self.assoc_at(base, *iface, name, depth + 1).or_else(|| {
-                self.eqs
-                    .iter()
-                    .find(|(lhs, _)| lhs == &ty)
-                    .map(|(_, rhs)| rhs.clone())
-            }) {
+        if let Ty::Assoc(base, iface, name, args) = &ty {
+            if let Some(resolved) = self
+                .projected_assoc(base, *iface, name, args, depth + 1)
+                .or_else(|| {
+                    self.eqs
+                        .iter()
+                        .find(|(lhs, _)| lhs == &ty)
+                        .map(|(_, rhs)| rhs.clone())
+                })
+            {
                 if resolved != ty {
                     return self.resolve_projections(&resolved, depth + 1);
                 }
@@ -1116,6 +1133,25 @@ impl Env<'_> {
     }
 
     /// The type bound to `name` by `ty`'s implementation of `iface`.
+    pub fn projected_assoc(
+        &self,
+        base: &Ty,
+        iface: ItemId,
+        name: &str,
+        args: &[Ty],
+        depth: u32,
+    ) -> Option<Ty> {
+        if let Ty::Named(head, _) = base {
+            if !args.is_empty() {
+                if base.has_unknowns() || args.iter().any(Ty::has_unknowns) {
+                    return None;
+                }
+                return self.selected_assoc(*head, base, iface, args, name, depth);
+            }
+        }
+        self.assoc_at(base, iface, name, depth)
+    }
+
     pub fn assoc(&self, ty: &Ty, iface: ItemId, name: &str) -> Option<Ty> {
         self.assoc_at(ty, iface, name, 0)
     }
