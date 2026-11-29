@@ -1,0 +1,19 @@
+// spec: 7.7, 8.5
+interface Outer[T] { fn run(self) -> Int uses * }
+struct Callable[T] { value: T }
+impl[F: fn(Int) -> Int] Outer[Int] for Callable[F] {
+    fn run(self) -> Int {
+        7
+    }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.run() }
+}
+fn noisy(x: Int) -> Int uses io {
+    print("leaked-nested-fn")
+    x
+}
+fn pure_read() -> Int { Reader {}[Callable { value: noisy }] }
+fn main() uses io { print(pure_read()) }

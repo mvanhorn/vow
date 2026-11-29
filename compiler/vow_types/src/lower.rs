@@ -1187,20 +1187,29 @@ impl FnSig {
     }
 }
 
-/// The type parameters of `id` with function bounds whose values the body
+/// The type parameters of `owner` with function bounds whose values the body of `id`
 /// can run: those whose type appears in the type of a parameter binding the
 /// body mentions (8.5). A call performs the effects of what these are
 /// instantiated with, and no others. Found from the syntax, so it needs no
 /// other body's types; a function without a body runs all of them.
 #[salsa::tracked]
-pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
-    let sig = fn_sig(db, id).sig.clone();
-    let bounded: Vec<u32> = sig
-        .generics
+pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>> {
+    let sig = &fn_sig(db, id).sig;
+    let implementation = (owner != id).then(|| impl_def(db, owner));
+    let generics = implementation
+        .as_ref()
+        .map_or(&sig.generics, |d| &d.generics);
+    let bounded: Vec<u32> = generics
         .params
         .iter()
         .enumerate()
-        .filter(|(_, g)| g.bounds.iter().any(|b| matches!(b, Bound::Fn(_))))
+        .filter(|(_, g)| {
+            g.bounds.iter().any(|b| matches!(b, Bound::Fn(_)))
+                || generics
+                    .preds
+                    .iter()
+                    .any(|(ty, bound)| ty == &g.ty && matches!(bound, Bound::Fn(_)))
+        })
         .map(|(k, _)| k as u32)
         .collect();
     if bounded.is_empty() {
@@ -1213,7 +1222,7 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
         let mut out = Vec::new();
         t.walk(&mut |x| {
             if let Ty::Param(o, k, _) = x {
-                if *o == id && bounded.contains(k) && !out.contains(k) {
+                if *o == owner && bounded.contains(k) && !out.contains(k) {
                     out.push(*k);
                 }
             }
@@ -1222,6 +1231,11 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
     };
     // Each name a parameter binds, with its type.
     let mut binds: Vec<(String, Ty)> = Vec::new();
+    if let Some(d) = &implementation {
+        if sig.self_param.is_some() {
+            binds.push(("self".into(), d.self_ty.clone()));
+        }
+    }
     let pnodes: Vec<SyntaxNode> = n
         .child(PARAM_LIST)
         .map(|l| l.children_of(PARAM).collect())
@@ -1240,7 +1254,7 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
     }
     let used: std::collections::HashSet<String> = n
         .descendants()
-        .filter(|d| d.kind() == PATH_EXPR)
+        .filter(|d| matches!(d.kind(), PATH_EXPR | SELF_EXPR))
         .map(|d| d.text().trim().to_string())
         .collect();
     let mut out = Vec::new();

@@ -266,7 +266,7 @@ impl Infer<'_> {
             .copied()
             .filter(|&i| matches!(sig.params[i].ty, Ty::Param(..)))
             .collect();
-        let forwarded = crate::lower::reached_fn_params(self.db, id)
+        let forwarded = crate::lower::reached_fn_params(self.db, id, id)
             .iter()
             .map(|&k| k as usize)
             .collect();
@@ -1150,6 +1150,21 @@ impl Infer<'_> {
                         out = out.union(self.instance_effects_at(&actual, *iface, path));
                     }
                     Bound::Fn(_) => {
+                        if let Ty::Param(owner, k, _) = subject {
+                            if *owner == imp
+                                && !interface_def(self.db, i).methods.iter().any(|(name, _)| {
+                                    d.methods
+                                        .iter()
+                                        .find(|(method, _)| method == name)
+                                        .is_none_or(|(_, method)| {
+                                            crate::lower::reached_fn_params(self.db, *method, imp)
+                                                .contains(k)
+                                        })
+                                })
+                            {
+                                continue;
+                            }
+                        }
                         if let Ty::Fn(f) = self.fn_bound(&actual).map(Ty::Fn).unwrap_or(actual) {
                             out = out.union(f.effects);
                         }
