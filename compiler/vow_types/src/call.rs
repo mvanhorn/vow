@@ -1687,6 +1687,8 @@ impl Infer<'_> {
             let d = Diagnostic::error("E0307", self.loc(span), format!("`{ts}` does not implement `{required}`"))
                     .label(format!("`{iname}.{name}` requires `{required}`"))
                     .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
+            self.failed_qualified_instances
+                .push((st.clone(), owner, owner_args.to_vec()));
             self.err(d);
         } else {
             let need = self.instance_effects_at(st, owner, owner_args, &mut Vec::new());

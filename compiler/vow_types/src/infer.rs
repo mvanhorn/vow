@@ -149,6 +149,8 @@ pub struct Infer<'a> {
     /// Bounds whose types were not known when the call was checked.
     pub pending_index_args: Vec<(Span, Ty, ItemId, Vec<Ty>)>,
     pub pending_index_instantiations: Vec<(Span, Vec<Ty>)>,
+    /// Concrete interface instances already diagnosed on a qualified call.
+    pub failed_qualified_instances: Vec<(Ty, ItemId, Vec<Ty>)>,
     pub pending_index_effects: Vec<(Span, Ty, IndexEffectSource, Contract)>,
     pub pending_projection_coercions: Vec<(Span, Ty, Ty)>,
     pub pending_projections: Vec<(Span, Ty, Ty)>,
@@ -254,6 +256,7 @@ impl<'a> Infer<'a> {
             diverged: false,
             pending_index_args: Vec::new(),
             pending_index_instantiations: Vec::new(),
+            failed_qualified_instances: Vec::new(),
             pending_index_effects: Vec::new(),
             pending_projection_coercions: Vec::new(),
             pending_projections: Vec::new(),
@@ -422,6 +425,15 @@ impl<'a> Infer<'a> {
                     .iter()
                     .map(|a| self.resolve_with_path(a, path))
                     .collect();
+                if self
+                    .failed_qualified_instances
+                    .iter()
+                    .any(|(ty, iface, inputs)| {
+                        ty == &base && *iface == i && inputs.as_slice() == args.as_ref()
+                    })
+                {
+                    return Ty::Error;
+                }
                 let projection = Ty::Assoc(Arc::new(base.clone()), i, n.clone(), args.clone());
                 if path.contains(&projection) || path.len() >= 64 {
                     return projection;
