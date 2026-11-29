@@ -1,0 +1,17 @@
+// spec: 2.11, 7.7, 8.5
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(4) }
+}
+struct Store {}
+impl Index[fn(Int) -> Int uses io] for Store {
+    type Output = Int
+    fn index(self, key: fn(Int) -> Int uses io) -> Int { 6 }
+}
+fn use_star(f: fn(Int) -> Int uses *) -> Int { Call {}[f] }
+fn increment(x: Int) -> Int { x + 1 }
+fn main() uses io {
+    print(use_star(increment))
+    print(Store {}[increment])
+}

@@ -2577,7 +2577,10 @@ impl Infer<'_> {
                     .then(|| self.find_local(key_expr.text().trim()))
                     .flatten()
                     .map(|at| self.local(at))
-                    .filter(|local| local.star && self.fn_bound(&local.ty).is_some())
+                    .filter(|local| {
+                        local.star
+                            && (matches!(local.ty, Ty::Fn(_)) || self.fn_bound(&local.ty).is_some())
+                    })
                     .map(|local| local.ty.clone());
                 let t = callback_local
                     .clone()
@@ -2607,7 +2610,8 @@ impl Infer<'_> {
                             continue;
                         }
                         let key = self.normalize(&self.resolve(&subst(key)));
-                        if self.unify_index_types(&actual_key, &key) {
+                        let widened = Self::widened_fn(&actual_key, &key);
+                        if self.unify_index_types(widened.as_ref().unwrap_or(&actual_key), &key) {
                             let diag_start = self.diags.len();
                             let bounds_start = self.pending_bounds.len();
                             let args_start = self.pending_index_args.len();
