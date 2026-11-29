@@ -2820,7 +2820,7 @@ impl Infer<'_> {
                                                     span,
                                                     subject.clone(),
                                                     *iface,
-                                                    args,
+                                                    args.clone(),
                                                 ));
                                             }
                                         }
@@ -2834,11 +2834,26 @@ impl Infer<'_> {
                                                         .any(|n| n == name.as_ref())
                                                 })
                                                 .unwrap_or(*iface);
-                                            let projection = self.normalize(&Ty::Assoc(
+                                            let declared = Ty::Assoc(
                                                 Arc::new(subject.clone()),
                                                 owner,
                                                 name.clone(),
-                                            ));
+                                            );
+                                            let actual = match &subject {
+                                                Ty::Named(head, _)
+                                                    if owner == *iface
+                                                        && !args.is_empty()
+                                                        && !subject.has_unknowns()
+                                                        && !args.iter().any(Ty::has_unknowns) =>
+                                                {
+                                                    self.env().selected_assoc(
+                                                        *head, &subject, owner, &args, name, 0,
+                                                    )
+                                                }
+                                                _ => None,
+                                            };
+                                            let projection = self
+                                                .normalize(actual.as_ref().unwrap_or(&declared));
                                             let want = self.normalize(&self.resolve(&subst(ty)));
                                             self.check_index_equality(
                                                 projection,

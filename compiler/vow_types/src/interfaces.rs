@@ -530,6 +530,23 @@ impl Env<'_> {
         self.match_impl_args(idx.with_blanket(head).into_iter(), ty, iface, args, depth)
     }
 
+    pub(crate) fn selected_assoc(
+        &self,
+        head: ItemId,
+        ty: &Ty,
+        iface: ItemId,
+        args: &[Ty],
+        name: &str,
+        depth: u32,
+    ) -> Option<Ty> {
+        let (imp, values) = self.impl_with_args(head, ty, iface, args, depth)?;
+        impl_def(self.db, imp)
+            .assoc
+            .iter()
+            .find(|(n, _)| n.as_ref() == name)
+            .map(|(_, ty)| inst(ty, imp, &values))
+    }
+
     pub(crate) fn blanket_with_args(
         &self,
         ty: &Ty,
@@ -644,14 +661,14 @@ impl Env<'_> {
                             .is_some_and(|owner| {
                                 let actual = if let Ty::Named(head, _) = arg {
                                     if owner == *iface && !args.is_empty() {
-                                        self.impl_with_args(*head, arg, owner, &args, depth + 1)
-                                            .and_then(|(imp, values)| {
-                                                impl_def(self.db, imp)
-                                                    .assoc
-                                                    .iter()
-                                                    .find(|(n, _)| n.as_ref() == name.as_ref())
-                                                    .map(|(_, ty)| inst(ty, imp, &values))
-                                            })
+                                        self.selected_assoc(
+                                            *head,
+                                            arg,
+                                            owner,
+                                            &args,
+                                            name,
+                                            depth + 1,
+                                        )
                                     } else {
                                         self.assoc_at(arg, owner, name, depth + 1)
                                     }
