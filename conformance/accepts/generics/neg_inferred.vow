@@ -1,0 +1,10 @@
+// spec: 4.4, 7.6, 18.3
+// mode: check
+import ffi
+
+interface Container { type Item }
+fn negate_item[C: Container](x: C.Item) -> Int where C.Item == Int { -x }
+fn main() {
+    let x = 5
+    let _: ffi.CInt = -x
+}

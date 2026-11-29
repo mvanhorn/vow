@@ -2011,9 +2011,12 @@ impl Infer<'_> {
             if self.b.is_float(*h) {
                 heads.extend(self.b.float);
             }
-            for h in heads {
-                for &imp in idx.for_head(h) {
+            for head in heads {
+                for &imp in idx.for_head(head) {
                     let d = impl_def(self.db, imp);
+                    if head != *h && d.iface.is_some() {
+                        continue;
+                    }
                     out.extend(d.methods.iter().map(|m| m.0.clone()));
                     if let Some((i, _)) = &d.iface {
                         ifaces.extend(with_supers(self.db, *i));
@@ -2668,6 +2671,33 @@ impl Infer<'_> {
         })
     }
 
+    pub fn check_negation(&mut self, n: &SyntaxNode, ty: &Ty) -> bool {
+        if let Ty::Named(head, _) = ty {
+            let ffi = crate::interfaces::is_ffi_int(self.db, &self.b, *head);
+            let kind = self.b.int_kind(*head);
+            let unsigned = kind.is_some_and(|k| !k.signed)
+                || (ffi
+                    && info(self.db, *head)
+                        .is_some_and(|i| matches!(i.name.as_str(), "CUInt" | "CULong" | "CSize")));
+            if unsigned {
+                let name = self.b.display_name(self.db, *head);
+                let span = n.first_token().unwrap().span();
+                let text = exprs(n).next().unwrap().text();
+                let text = text.trim();
+                self.err(Diagnostic::error("E0303", self.loc(span), format!("`{name}` is unsigned, so it cannot be negated"))
+                    .label(format!("`{text}` is `{name}`"))
+                    .note("an unsigned value has no negative counterpart (4.4); convert to a signed type first"));
+                return false;
+            }
+            if kind.is_some() || self.b.is_float(*head) || ffi {
+                return true;
+            }
+        }
+        self.b
+            .neg
+            .is_none_or(|neg| self.require(ty, neg, n.trimmed_span(), None))
+    }
+
     pub fn prefix(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
         let Some(op) = n.first_token() else {
             return Ty::Error;
@@ -2677,31 +2707,18 @@ impl Infer<'_> {
         };
         match op.kind() {
             MINUS => {
-                if e.kind() == LITERAL {
+                if e.kind() == LITERAL
+                    && e.first_token()
+                        .is_some_and(|t| matches!(t.kind(), INT | FLOAT))
+                {
                     return self.literal(&e, want, true);
                 }
                 let t = self.expr(&e, want);
-                let r = self.resolve(&t);
-                let builtin_numeric = if let Ty::Named(h, _) = &r {
-                    if self.b.int_kind(*h).is_some_and(|k| !k.signed) {
-                        let tn = self.b.display_name(self.db, *h);
-                        let text = e.text().trim().to_string();
-                        let d = Diagnostic::error("E0303", self.loc(op.span()), format!("`{tn}` is unsigned, so it cannot be negated"))
-                            .label(format!("`{text}` is `{tn}`"))
-                            .note(format!("an unsigned value has no negative counterpart (4.4); convert first, `-{text}.to_int()`, or use `{text}.wrapping_neg()` if wrapping is intended"));
-                        self.err(d);
-                        return Ty::Error;
-                    }
-                    self.b.int_kind(*h).is_some_and(|k| k.signed)
-                        || self.b.is_float(*h)
-                        || crate::interfaces::is_ffi_int(self.db, &self.b, *h)
-                } else {
-                    false
-                };
-                if !builtin_numeric {
-                    if let Some(neg) = self.b.neg {
-                        self.require(&r, neg, n.trimmed_span(), None);
-                    }
+                let r = self.normalize(&self.resolve(&t));
+                if r.has_unknowns() {
+                    self.pending_negation.push((n.clone(), t.clone()));
+                } else if !self.check_negation(n, &r) {
+                    return Ty::Error;
                 }
                 t
             }
