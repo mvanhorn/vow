@@ -775,16 +775,22 @@ impl<'a> Lower<'a> {
                 if let Bound::Iface { iface, args, .. } = bd {
                     for i in with_supers(self.db, iface) {
                         if interface_assoc_names(self.db, i).iter().any(|n| n == name) {
-                            return Resolved::Ty(Ty::Assoc(
-                                Arc::new(base),
+                            if let Some(owner_args) = crate::interfaces::find_bound_args(
+                                self.db,
+                                iface,
+                                &args,
+                                &base,
                                 i,
-                                Arc::from(name),
-                                if i == iface {
-                                    args.clone().into()
-                                } else {
-                                    Default::default()
-                                },
-                            ));
+                                &mut Vec::new(),
+                                &|_| true,
+                            ) {
+                                return Resolved::Ty(Ty::Assoc(
+                                    Arc::new(base),
+                                    i,
+                                    Arc::from(name),
+                                    owner_args.into(),
+                                ));
+                            }
                         }
                     }
                 }

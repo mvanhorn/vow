@@ -24,7 +24,14 @@ impl[K: Outer[Int]] Index[K] for BoxReader {
     fn index(self, key: K) -> Int { key.get() }
 }
 fn get_int[T: Index[Int]](x: T) -> T.Output { x.index(1) }
+interface Derived[K]: Index[K] {}
+interface IntIndex: Derived[Int] {}
+impl Derived[Int] for Multi {}
+impl IntIndex for Multi {}
+fn inherited[T: IntIndex](x: T) -> T.Output { x.index(1) }
 fn main() uses io {
+    let via_parent: Int = inherited(Multi { n: 9 })
+    print(via_parent)
     print(DirectReader {}[Multi { n: 7 }])
     print(BoxReader {}[Boxed { value: Multi { n: 7 } }])
     let n: Int = get_int(Multi { n: 7 })
