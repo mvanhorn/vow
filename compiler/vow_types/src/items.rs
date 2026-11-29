@@ -669,7 +669,9 @@ impl Rules<'_> {
             Ty::Param(..) => me,
             _ => idx.other.len(),
         };
-        let candidates = if let Some(group) = by_iface.filter(|g| g.len() <= receiver_count) {
+        let candidates = if let Some(group) = by_iface
+            .filter(|g| !matches!(d.self_ty, Ty::Error | Ty::Var(_)) && g.len() <= receiver_count)
+        {
             group.iter().copied().take_while(|x| rank(x) < me).collect()
         } else {
             let mut candidates: Vec<ItemId> = match &d.self_ty {

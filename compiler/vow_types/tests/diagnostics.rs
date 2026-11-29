@@ -360,3 +360,14 @@ fn safe_fixes_resolve_catalog_examples() {
     assert!(tried > 5, "only {tried} examples have safe fixes");
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn unknown_impl_receiver_has_stable_diagnostics() {
+    for extra in ["", "struct S2 {}\nimpl I for S2 {}"] {
+        let src = format!("struct S {{}}\ninterface I {{}}\ninterface J {{}}\nimpl I for S {{}}\nimpl[T] J for T {{}}\n{extra}\nimpl I for Missing {{}}\nfn main() {{}}\n");
+        let path = scratch("main.vow", &src);
+        let codes = error_codes(&path);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        assert_eq!(codes, ["E0208"]);
+    }
+}
