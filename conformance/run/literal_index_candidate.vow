@@ -1,0 +1,10 @@
+// spec: 2.2, 7.7
+interface Source {}
+struct Boxed {}
+struct Witness { n: Int }
+impl Source for Witness {}
+impl[K: Source] Index[K] for Boxed { type Output = Int
+ fn index(self, key: K) -> Int { 11 } }
+impl Index[Int] for Boxed { type Output = Int
+ fn index(self, key: Int) -> Int { 22 } }
+fn main() uses io { print(Boxed {}[7]); print(Boxed {}[Witness { n: 3 }]) }

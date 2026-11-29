@@ -2615,7 +2615,15 @@ impl Infer<'_> {
                 if self.index_operand_diverges(idx, &actual_key) {
                     return self.never_ty();
                 }
-                let candidates = self.env().index_methods(&r);
+                let mut candidates = self.env().index_methods(&r);
+                // A concrete key matching the literal defaults can be checked
+                // immediately. A generic candidate may defer a failing bound.
+                if candidates.len() > 1 && actual_key.has_unknowns() && !r.has_unknowns() {
+                    let default_key = self.literal_defaults(&actual_key);
+                    if !default_key.has_unknowns() {
+                        candidates.sort_by_key(|(key, _, _)| !key.same_argument(&default_key));
+                    }
+                }
                 if !candidates.is_empty() {
                     let mut rejected = Vec::new();
                     for (key, output, template) in &candidates {
