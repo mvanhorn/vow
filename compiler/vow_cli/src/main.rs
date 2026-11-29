@@ -92,7 +92,8 @@ struct Opts {
     max: usize,
     plan: bool,
     code: Option<String>,
-    symbol: Option<String>,
+    symbols: Vec<String>,
+    include_source: bool,
     rename_to: Option<String>,
     path: PathBuf,
 }
@@ -108,7 +109,8 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
         max: render::DEFAULT_MAX,
         plan: false,
         code: None,
-        symbol: None,
+        symbols: Vec::new(),
+        include_source: false,
         rename_to: None,
         path: PathBuf::from("."),
     };
@@ -116,6 +118,7 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
+            "--include-source" if cmd == "query change" => o.include_source = true,
             "--rename-to" if cmd == "query change" => {
                 i += 1;
                 o.rename_to = Some(
@@ -126,7 +129,7 @@ fn parse_opts(args: &[String], cmd: &str) -> Result<Opts, String> {
             }
             "--symbol" if cmd == "query change" => {
                 i += 1;
-                o.symbol = Some(
+                o.symbols.push(
                     args.get(i)
                         .ok_or("--symbol needs an item identity")?
                         .clone(),

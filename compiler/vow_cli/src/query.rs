@@ -9,9 +9,12 @@ use vow_syntax::SyntaxKind::{ARG_LIST, CALL_EXPR, CONTRACT, IDENT, METHOD_CALL_E
 use vow_types::record::{body_kind, typed_body};
 
 pub(super) fn change(o: Opts) -> ExitCode {
-    let Some(target) = o.symbol else {
+    if o.symbols.is_empty() {
         return usage("query change requires --symbol PACKAGE::MODULE::ITEM");
-    };
+    }
+    if o.rename_to.is_some() && o.symbols.len() != 1 {
+        return usage("a rename requires exactly one --symbol");
+    }
     let analysis = match analyze(&o.path) {
         Ok(a) => a,
         Err(code) => return code,
@@ -38,7 +41,11 @@ pub(super) fn change(o: Opts) -> ExitCode {
             bodies.insert(id, item.clone());
         }
     }
-    if !bodies.contains_key(&target) {
+    if let Some(target) = o
+        .symbols
+        .iter()
+        .find(|target| !bodies.contains_key(*target))
+    {
         return usage(&format!("unknown workspace symbol {target}"));
     }
     let mut reverse = BTreeMap::<String, BTreeSet<String>>::new();
@@ -68,7 +75,7 @@ pub(super) fn change(o: Opts) -> ExitCode {
         }
     }
     let mut slice = BTreeSet::new();
-    let mut todo = vec![target.clone()];
+    let mut todo = o.symbols.clone();
     while let Some(id) = todo.pop() {
         if slice.insert(id.clone()) {
             if let Some(callers) = reverse.get(&id) {
@@ -77,7 +84,7 @@ pub(super) fn change(o: Opts) -> ExitCode {
         }
     }
     let rename = if let Some(new) = o.rename_to {
-        match rename_plan(&analysis, &bodies, &sites, &target, &new) {
+        match rename_plan(&analysis, &bodies, &sites, &o.symbols[0], &new) {
             Ok(plan) => Some(plan),
             Err(message) => return usage(message),
         }
@@ -93,19 +100,26 @@ pub(super) fn change(o: Opts) -> ExitCode {
             let signature = vow_types::lower::fn_sig(db, item.id);
             json!({"names": signature.sig.effects.names(), "polymorphic": signature.sig.star})
         });
-        json!({"id":id,"file":path.to_string_lossy().replace('\\', "/"),
+        let mut node = json!({"id":id,"file":path.to_string_lossy().replace('\\', "/"),
             "declaration_byte":item.offset + item.name_span.start,"kind":format!("{:?}",item.kind),
             "declared_effects":effects,"byte_range":[item.offset,item.offset+item.green.len()],
-            "contracts":item.syntax().children_of(CONTRACT).map(|c|c.text().trim().to_owned()).collect::<Vec<_>>() })
+            "contracts":item.syntax().children_of(CONTRACT).map(|c|c.text().trim().to_owned()).collect::<Vec<_>>() });
+        if o.include_source {
+            node["source"] = json!(item.syntax().text().to_string());
+        }
+        node
     }).collect();
     let edges: Vec<_> = sites.into_iter().filter(|(id, ..)|slice.contains(id))
         .map(|(callee,caller,start,end)|json!({"from":caller,"to":callee,"byte_range":[start,end]})).collect();
-    println!(
-        "{}",
-        json!({"schema":1,"target":target,"scope":"compiler-resolved workspace calls",
+    let mut response = json!({"schema":1,"scope":"compiler-resolved workspace calls",
         "nodes":nodes,"calls":edges,"rename":rename,"recorded_calls_without_item_in_workspace":unknown_calls,
-        "unresolved":["external consumers","dynamic dispatch and callbacks","wire compatibility and runtime behavior"]})
-    );
+        "unresolved":["external consumers","dynamic dispatch and callbacks","wire compatibility and runtime behavior"]});
+    if o.symbols.len() == 1 {
+        response["target"] = json!(o.symbols[0]);
+    } else {
+        response["targets"] = json!(o.symbols);
+    }
+    println!("{response}");
     ExitCode::SUCCESS
 }
 
