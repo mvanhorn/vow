@@ -135,6 +135,7 @@ pub struct Infer<'a> {
     pub cap: Option<Cap>,
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
+    pub pending_empty_literals: Vec<(Span, Ty)>,
     /// Expressions already reported, to avoid duplicates.
     pub reported: Vec<Span>,
     /// The current statement cannot finish normally.
@@ -241,6 +242,7 @@ impl<'a> Infer<'a> {
             assoc_eqs: Vec::new(),
             cap: None,
             pending_lets: Vec::new(),
+            pending_empty_literals: Vec::new(),
             reported: Vec::new(),
             diverged: false,
             pending_index_args: Vec::new(),

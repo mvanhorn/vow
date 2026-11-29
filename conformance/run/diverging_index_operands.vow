@@ -25,6 +25,8 @@ fn negate_key(p: Echo) -> Int { p[-(return 51)] }
 fn optional_text(x: Int) -> Str? { let _ = x; Some("wrong") }
 fn try_key(p: Echo) -> Int? { Some(p[optional_text(return Some(52))?]) }
 
+fn range_key(p: Echo) -> Int { p[(return 53)..(return 54)] }
+
 fn main() uses io {
     print(list_literal(Echo {}))
     print(struct_literal(Echo {}))
@@ -38,4 +40,5 @@ fn main() uses io {
     print(map_literal(Echo {}))
     print(negate_key(Echo {}))
     print(try_key(Echo {}))
+    print(range_key(Echo {}))
 }

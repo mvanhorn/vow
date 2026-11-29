@@ -1,0 +1,30 @@
+// spec: 2.8, 2.15, 7.7
+struct Echo {}
+struct Key[T] { a: Int, b: [T] }
+impl Index[Int] for Echo {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+fn tuple(e: Echo) -> Int {
+    e[(return 42, known([]))]
+}
+fn list(e: Echo) -> Int {
+    e[[(return 42, known([]))]]
+}
+fn record(e: Echo) -> Int {
+    e[Key { a: return 42, b: known([]) }]
+}
+fn map_key(e: Echo) -> Int {
+    e[{(return 42, known([])): 1}]
+}
+fn later_entry(e: Echo) -> Int {
+    e[{known([]): 1, return 42: 2}]
+}
+fn known(xs: [Int]) -> [Int] { xs }
+fn main() uses io {
+    print(tuple(Echo {}))
+    print(list(Echo {}))
+    print(record(Echo {}))
+    print(map_key(Echo {}))
+    print(later_entry(Echo {}))
+}

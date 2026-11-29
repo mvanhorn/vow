@@ -2545,6 +2545,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             Some(h) => (self.expr(h), false),
             None => (Operand::Const(Const::Int(i64::MAX as i128), elem), true),
         };
+        if self.dead() {
+            return self.unit_const();
+        }
         let b = self.bool_const(incl && !open);
         self.tmp(ty, Rvalue::Struct(vec![lo, hi, b]), loc)
     }

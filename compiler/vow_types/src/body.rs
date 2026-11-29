@@ -527,6 +527,7 @@ fn finish(mut cx: Infer) -> Checked {
     }
     // E0308: a binding whose type is still unknown.
     let mut reported = Vec::new();
+    let mut reported_vars = std::collections::HashSet::new();
     for (span, t) in std::mem::take(&mut cx.pending_lets) {
         let r = cx.resolve(&t);
         let mut unknown = false;
@@ -537,11 +538,37 @@ fn finish(mut cx: Infer) -> Checked {
         });
         if unknown && !r.has_error() && !reported.contains(&span) {
             reported.push(span);
+            r.walk(&mut |ty| {
+                if let Ty::Var(v) = ty {
+                    reported_vars.insert(*v);
+                }
+            });
             let s = cx.show(&r);
             let d = Diagnostic::error("E0308", cx.loc(span), format!("cannot infer the full type of this binding: `{s}`"))
                 .label("type annotation needed")
                 .note("nothing in the function says what the `_` parts are; write the type, for example `let xs: [Int] = []` (4.2)");
             cx.err(d);
+        }
+    }
+    // Empty collections can receive their element types from later uses.
+    // Report an unresolved literal even when it is nested inside an operand.
+    for (span, ty) in std::mem::take(&mut cx.pending_empty_literals) {
+        let resolved = cx.resolve(&ty);
+        let mut needs_type = false;
+        resolved.walk(&mut |ty| {
+            if let Ty::Var(v) = ty {
+                needs_type |= !reported_vars.contains(v);
+            }
+        });
+        if needs_type && !resolved.has_error() {
+            cx.err(
+                Diagnostic::error(
+                    "E0308",
+                    cx.loc(span),
+                    "cannot infer the type of this empty collection",
+                )
+                .label("type annotation needed"),
+            );
         }
     }
     cx.resolve_record();

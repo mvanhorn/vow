@@ -1,0 +1,23 @@
+// spec: 2.8, 2.15, 7.7
+struct Echo {}
+struct Key[T] { a: Int, b: [T] }
+impl Index[Int] for Echo {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+fn tuple(e: Echo) -> Int {
+    e[(return 42, [])] // error: E0308 @19-21
+}
+fn list(e: Echo) -> Int {
+    e[[(return 42, [])]] // error: E0308 @20-22
+}
+fn record(e: Echo) -> Int {
+    e[Key { a: return 42, b: [] }] // error: E0308 @30-32
+}
+fn map_key(e: Echo) -> Int {
+    e[{(return 42, []): 1}] // error: E0308 @20-22
+}
+fn later_entry(e: Echo) -> Int {
+    e[{[]: 1, return 42: 2}] // error: E0308 @8-10
+}
+fn main() {}

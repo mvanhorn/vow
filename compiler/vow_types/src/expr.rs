@@ -211,6 +211,9 @@ impl Infer<'_> {
                         self.err(d);
                     }
                 }
+                if self.diverged {
+                    return self.never_ty();
+                }
                 self.b
                     .range
                     .map(|r| Ty::named(r, vec![elem]))
@@ -778,6 +781,10 @@ impl Infer<'_> {
             _ => self.fresh(),
         };
         let elements = exprs(n).collect::<Vec<_>>();
+        if elements.is_empty() && !want.is_some_and(Ty::has_error) {
+            self.pending_empty_literals
+                .push((n.trimmed_span(), elem.clone()));
+        }
         let mut only_never = !elements.is_empty();
         for e in elements {
             let t = self.expr(&e, Some(&elem));
@@ -819,6 +826,12 @@ impl Infer<'_> {
             }
             _ => (self.fresh(), self.fresh()),
         };
+        if entries.is_empty() && !want.is_some_and(Ty::has_error) {
+            self.pending_empty_literals.push((
+                n.trimmed_span(),
+                Ty::Tuple(vec![k.clone(), v.clone()].into()),
+            ));
+        }
         let mut first_entry_diverges = false;
         for (i, en) in entries.into_iter().enumerate() {
             let es: Vec<SyntaxNode> = exprs(&en).collect();
