@@ -1155,6 +1155,13 @@ impl Infer<'_> {
             let want = match source {
                 IndexEffectSource::Callback(want) => want,
                 IndexEffectSource::Interface(iface) => {
+                    let defaulted = self.literal_defaults(&subject);
+                    // Fix the same literal types that select the implementation's effects.
+                    // Later inference must not silently dispatch to a different implementation.
+                    if defaulted != subject {
+                        self.unify_index_types(&subject, &defaulted);
+                    }
+                    let subject = self.normalize(&self.resolve(&subject));
                     if subject.has_unknowns() {
                         self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the index implementation's effects before leaving this body"));
                     } else {

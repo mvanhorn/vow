@@ -69,6 +69,10 @@ fn stopped(xs: [Int]) -> Int {
 }
 
 fn main() uses io {
+    let echo_literal = fn() => Echo {}[1]
+    print(echo_literal())
+    let echo_narrow: fn() -> Int32 = fn() => Echo {}[2]
+    print(echo_narrow())
     let wrapped = Holder { items: Wrap { inner: [1, 2] } }
     print(wrapped[9] + 1)
     print(stopped([1]))
