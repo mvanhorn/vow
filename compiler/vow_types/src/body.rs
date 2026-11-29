@@ -428,6 +428,17 @@ fn finish(mut cx: Infer) -> Checked {
             cx.err(d);
         }
     }
+    for (span, t, iface, args) in std::mem::take(&mut cx.pending_index_args) {
+        let t = cx.normalize(&cx.resolve(&t));
+        let args: Vec<_> = args.iter().map(|a| cx.normalize(&cx.resolve(a))).collect();
+        if !cx.env().implements_with_args(&t, iface, &args) {
+            cx.err(Diagnostic::error(
+                "E0307",
+                cx.loc(span),
+                "index key does not satisfy the required interface arguments",
+            ));
+        }
+    }
     for (span, t, iface, why) in std::mem::take(&mut cx.pending_bounds) {
         let r = cx.resolve(&t);
         if r.has_unknowns() {

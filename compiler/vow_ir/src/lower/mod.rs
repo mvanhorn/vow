@@ -304,30 +304,45 @@ impl<'a> Lowerer<'a> {
 
     /// Resolves associated types whose base became concrete.
     pub fn normalize(&self, t: &Ty) -> Ty {
+        self.normalize_at(t, 0)
+    }
+
+    fn normalize_at(&self, t: &Ty, depth: usize) -> Ty {
+        if depth >= 64 {
+            return t.clone();
+        }
+        let next = |ty: &Ty| self.normalize_at(ty, depth + 1);
         match t {
             Ty::Assoc(base, iface, name) => {
-                let b = self.normalize(base);
+                let b = next(base);
                 match self.env().assoc(&b, *iface, name) {
-                    Some(x) => self.normalize(&x),
+                    Some(x) => next(&x),
                     None => Ty::Assoc(Arc::new(b), *iface, name.clone()),
                 }
             }
-            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| self.normalize(x)).collect()),
-            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.normalize(x)).collect()),
+            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(next).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(next).collect()),
             Ty::Fn(f) => Ty::Fn(Arc::new(vow_types::ty::FnTy {
                 params: f
                     .params
                     .iter()
                     .map(|p| vow_types::ty::ParamTy {
-                        ty: self.normalize(&p.ty),
+                        ty: next(&p.ty),
                         inout: p.inout,
                         label: p.label.clone(),
                     })
                     .collect(),
-                ret: self.normalize(&f.ret),
+                ret: next(&f.ret),
                 effects: f.effects,
                 star: f.star,
             })),
+            Ty::Any(id, bindings) => Ty::Any(
+                *id,
+                bindings
+                    .iter()
+                    .map(|(name, ty)| (name.clone(), next(ty)))
+                    .collect(),
+            ),
             _ => t.clone(),
         }
     }

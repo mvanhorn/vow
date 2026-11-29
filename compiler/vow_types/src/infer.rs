@@ -135,6 +135,7 @@ pub struct Infer<'a> {
     /// The current statement cannot finish normally.
     pub diverged: bool,
     /// Bounds whose types were not known when the call was checked.
+    pub pending_index_args: Vec<(Span, Ty, ItemId, Vec<Ty>)>,
     pub pending_bounds: Vec<(Span, Ty, ItemId, Option<String>)>,
     /// Comparisons whose operand types were not yet known.
     pub pending_compare: Vec<(Span, Ty, ItemId, bool)>,
@@ -232,6 +233,7 @@ impl<'a> Infer<'a> {
             pending_lets: Vec::new(),
             reported: Vec::new(),
             diverged: false,
+            pending_index_args: Vec::new(),
             pending_bounds: Vec::new(),
             pending_compare: Vec::new(),
             int_literals: Vec::new(),

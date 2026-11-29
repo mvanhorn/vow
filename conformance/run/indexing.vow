@@ -35,6 +35,19 @@ impl[K: Ord] Index[K] for Echo {
     fn index(self, key: K) -> K { key }
 }
 
+struct Same {}
+impl[K] Index[(K, K)] for Same {
+    type Output = Int
+    fn index(self, key: (K, K)) -> Int { 42 }
+}
+
+fn mixed_labels(a: fn(a: Int) -> Int, b: fn(b: Int) -> Int) -> Int {
+    Same {}[(a, b)]
+}
+
+fn stopped_pair(p: Same) -> Int { p[return 42] }
+fn stopped_base() -> Int { (return 42)[0] }
+
 struct Apply {}
 impl Index[fn(a: Int) -> Int] for Apply {
     type Output = Int
@@ -53,6 +66,9 @@ fn main() uses io {
     print(stopped([1]))
     let apply = Apply {}
     print(apply[twice])
+    print(mixed_labels(twice, twice))
+    print(stopped_pair(Same {}))
+    print(stopped_base())
     let echo = Echo {}
     print(echo["ok"])
     let holder = Holder { items: [1, 2] }

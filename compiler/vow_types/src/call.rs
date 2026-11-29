@@ -292,29 +292,51 @@ impl Infer<'_> {
 
     /// Resolves associated types that became known.
     pub fn normalize(&self, t: &Ty) -> Ty {
+        self.normalize_at(t, 0)
+    }
+
+    fn normalize_at(&self, t: &Ty, depth: usize) -> Ty {
+        if depth >= 64 {
+            return t.clone();
+        }
+        let next = |ty: &Ty| self.normalize_at(ty, depth + 1);
         match t {
             Ty::Assoc(base, iface, name) => {
-                let b = self.normalize(&self.resolve(base));
-                self.env()
+                let b = next(&self.resolve(base));
+                let projection = Ty::Assoc(Arc::new(b.clone()), *iface, name.clone());
+                let resolved = self
+                    .env()
                     .assoc(&b, *iface, name)
-                    .unwrap_or_else(|| self.where_eq(&Ty::Assoc(Arc::new(b), *iface, name.clone())))
+                    .unwrap_or_else(|| self.where_eq(&projection));
+                if resolved == projection {
+                    projection
+                } else {
+                    next(&resolved)
+                }
             }
-            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| self.normalize(x)).collect()),
-            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.normalize(x)).collect()),
+            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(next).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(next).collect()),
             Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
                 params: f
                     .params
                     .iter()
                     .map(|p| ParamTy {
-                        ty: self.normalize(&p.ty),
+                        ty: next(&p.ty),
                         inout: p.inout,
                         label: p.label.clone(),
                     })
                     .collect(),
-                ret: self.normalize(&f.ret),
+                ret: next(&f.ret),
                 effects: f.effects,
                 star: f.star,
             })),
+            Ty::Any(id, bindings) => Ty::Any(
+                *id,
+                bindings
+                    .iter()
+                    .map(|(name, ty)| (name.clone(), next(ty)))
+                    .collect(),
+            ),
             _ => t.clone(),
         }
     }
@@ -2424,7 +2446,16 @@ impl Infer<'_> {
         };
         let bt = self.expr(base, None);
         // An integer literal's variable is an `Int` all the same (4.7).
-        let r = self.literal_defaults(&self.resolve(&bt));
+        let r = self.normalize(&self.resolve(&bt));
+        let r = if matches!(r, Ty::Var(_)) {
+            self.literal_defaults(&r)
+        } else {
+            r
+        };
+        if self.is_never(&r) {
+            self.expr(idx, None);
+            return r;
+        }
         match &r {
             Ty::Named(h, a) if Some(*h) == self.b.list => {
                 let it = self.int_ty();
@@ -2449,18 +2480,65 @@ impl Infer<'_> {
             _ => {
                 let s = self.show(&r);
                 let t = self.expr(idx, None);
-                let actual_key = self.literal_defaults(&self.resolve(&t));
-                let candidates = self.env().index_methods(&r, &actual_key);
+                let actual_key = self.normalize(&self.resolve(&t));
+                if self.is_never(&actual_key) {
+                    return actual_key;
+                }
+                let candidates = self.env().index_methods(&r);
                 if !candidates.is_empty() {
-                    for (key, output, method) in &candidates {
-                        let key = self.normalize(&self.resolve(key));
-                        if self.unify_probe(&t, &key) {
-                            self.unify(&t, &key);
-                            let params = &impl_def(self.db, method.owner).generics.params;
-                            for (arg, param) in method.owner_args.iter().zip(params) {
-                                for bound in &param.bounds {
-                                    if let Bound::Iface { iface, .. } = bound {
-                                        self.require(arg, *iface, n.trimmed_span(), None);
+                    for (key, output, template) in &candidates {
+                        let mut method = template.clone();
+                        let generics = &impl_def(self.db, method.owner).generics;
+                        for (arg, param) in method.owner_args.iter_mut().zip(&generics.params) {
+                            if *arg == param.ty {
+                                *arg = self.fresh();
+                            }
+                        }
+                        let subst = |ty: &Ty| {
+                            ty.subst(&|o, i| {
+                                (o == method.owner)
+                                    .then(|| method.owner_args.get(i as usize).cloned())
+                                    .flatten()
+                            })
+                        };
+                        let key = self.normalize(&subst(key));
+                        if self.unify_probe(&actual_key, &key) {
+                            self.unify(&actual_key, &key);
+                            let span = n.trimmed_span();
+                            for (lhs, rhs) in &generics.eqs {
+                                let lhs = self.normalize(&self.resolve(&subst(lhs)));
+                                let rhs = self.normalize(&self.resolve(&subst(rhs)));
+                                self.coerce(&lhs, &rhs, span);
+                            }
+                            for (subject, bound) in generics
+                                .params
+                                .iter()
+                                .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b)))
+                                .chain(generics.preds.iter().map(|(t, b)| (t, b)))
+                            {
+                                let subject = self.normalize(&self.resolve(&subst(subject)));
+                                match bound {
+                                    Bound::Iface { iface, args, assoc } => {
+                                        self.require(&subject, *iface, span, None);
+                                        if !args.is_empty() {
+                                            self.pending_index_args.push((
+                                                span,
+                                                subject.clone(),
+                                                *iface,
+                                                args.iter().map(subst).collect(),
+                                            ));
+                                        }
+                                        for (name, ty) in assoc {
+                                            let projection = self.normalize(&Ty::Assoc(
+                                                Arc::new(subject.clone()),
+                                                *iface,
+                                                name.clone(),
+                                            ));
+                                            self.coerce(&projection, &subst(ty), span);
+                                        }
+                                    }
+                                    Bound::Fn(f) => {
+                                        self.coerce(&subject, &subst(&Ty::Fn(f.clone())), span);
                                     }
                                 }
                             }
@@ -2468,7 +2546,7 @@ impl Infer<'_> {
                                 rec.index_methods
                                     .insert(crate::record::key(n), method.clone());
                             }
-                            return self.normalize(&self.resolve(output));
+                            return self.normalize(&self.resolve(&subst(output)));
                         }
                     }
                     let ts = self.show(&t);

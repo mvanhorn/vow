@@ -4,10 +4,25 @@ impl[K: Ord] Index[K] for Echo {
     type Output = K
     fn index(self, key: K) -> K { key }
 }
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(1) }
+}
+struct OnlyInts {}
+impl[K: Iterable] Index[K] for OnlyInts where K.Item == Int {
+    type Output = Int
+    fn index(self, key: K) -> Int { 1 }
+}
 fn main() {
     let e = Echo {}
     let _: Str = e[123] // error: E0301 @18-24
-    let _ = e[{"x": 1}] // error: E0318 @13-24
+    let _ = e[{"x": 1}] // error: E0307 @13-24
     let _: [Map[Str, Int]] = e[[]] // error: E0307 @30-35
+    let ints = OnlyInts {}
+    let _ = ints[["oops"]] // error: E0301 @13-27
+    let c = Call {}
+    let _ = c["bad"] // error: E0301 @13-21
+    let _: Int32 = e[1]
     let _: [Int] = e[[]]
 }
