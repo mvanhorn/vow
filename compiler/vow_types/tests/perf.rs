@@ -18,7 +18,7 @@ const LIMIT: Duration = if cfg!(debug_assertions) {
 
 fn scratch(text: &str) -> PathBuf {
     static N: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "vow-perf-test-{}-{}",
         std::process::id(),
         N.fetch_add(1, Ordering::SeqCst)

@@ -26,7 +26,8 @@ fn cases() -> Vec<PathBuf> {
 
 fn scratch(case: &Path) -> PathBuf {
     let stem = case.file_stem().unwrap().to_string_lossy().to_string();
-    let dir = std::env::temp_dir().join(format!("vow-fix-test-{}-{stem}", std::process::id()));
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("vow-fix-test-{}-{stem}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("main.vow");
     std::fs::copy(case, &p).unwrap();
