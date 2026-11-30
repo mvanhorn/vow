@@ -695,7 +695,7 @@ impl Infer<'_> {
     /// `recv` is the receiver of a method call: its type and node.
     pub fn call(
         &mut self,
-        c: Callee,
+        mut c: Callee,
         args: Option<&SyntaxNode>,
         span: Span,
         recv: Option<(&SyntaxNode, Ty)>,
@@ -764,7 +764,7 @@ impl Infer<'_> {
             self.err(d);
         }
         let mut need = c.effects;
-        let mut forwarded_effects = Effects::NONE;
+        let mut callback_arguments = Vec::new();
         // Places passed `inout`, and places each argument reads (3.5).
         // `inout` places and other arguments' reads, by the binding they
         // start from, so only places with the same root are compared.
@@ -982,12 +982,8 @@ impl Infer<'_> {
                 }
             }
             self.star_ok = false;
-            if let Some((owner, decl)) = &c.decl {
-                if let Some(d) = decl.get(i) {
-                    let actual = self.resolve(&at);
-                    forwarded_effects =
-                        forwarded_effects.union(fn_effects_at(d, &actual, *owner, &c.forwarded));
-                }
+            if c.decl.is_some() && (!c.generic_args.is_empty() || !c.forwarded.is_empty()) {
+                callback_arguments.push((i, at.clone()));
             }
             // `inout` arguments (3.4).
             if pinout {
@@ -1174,21 +1170,27 @@ impl Infer<'_> {
                 self.mismatch(&actual, required, span);
             }
         }
+        let selected = c.item.and_then(|item| self.callback_override(item, &c));
+        if let Some((method, _, _)) = &selected {
+            c.forwarded = self
+                .reached_fn_params(*method, *method)
+                .iter()
+                .map(|&k| k as usize)
+                .collect();
+        }
         if self.collecting_callback_calls {
             if let Some(item) = c.item {
-                let (target, owner, owner_args) = self
-                    .callback_override(item, &c)
-                    .map(|(method, imp, args)| (method, Some(imp), args))
-                    .unwrap_or_else(|| {
-                        (
-                            item,
-                            fn_sig(self.db, item).sig.owner,
-                            c.inst.owner_args.clone(),
-                        )
-                    });
+                let (target, owner, owner_args) = selected
+                    .as_ref()
+                    .map(|(method, imp, args)| (*method, Some(*imp), args.as_slice()))
+                    .unwrap_or((
+                        item,
+                        fn_sig(self.db, item).sig.owner,
+                        c.inst.owner_args.as_slice(),
+                    ));
                 self.record_forwarded_callbacks(target, target, &c.generic_args);
                 if let Some(owner) = owner {
-                    self.record_forwarded_callbacks(target, owner, &owner_args);
+                    self.record_forwarded_callbacks(target, owner, owner_args);
                 }
             }
         }
@@ -1216,7 +1218,18 @@ impl Infer<'_> {
                 }
             }
         }
-        need = need.union(forwarded_effects);
+        if let Some((owner, decl)) = &c.decl {
+            for (i, actual) in callback_arguments {
+                if let Some(expected) = decl.get(i) {
+                    need = need.union(fn_effects_at(
+                        expected,
+                        &self.resolve(&actual),
+                        *owner,
+                        &c.forwarded,
+                    ));
+                }
+            }
+        }
         if !c.star_value {
             let shown = c.name.clone();
             self.perform(need, span, &shown);

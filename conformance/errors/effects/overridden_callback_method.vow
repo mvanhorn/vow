@@ -1,0 +1,11 @@
+// spec: 8.5
+fn noisy(x: Int) -> Int uses io { print(x); x }
+interface Runner {
+    fn run[G: fn(Int) -> Int](self, g: G, x: Int) -> Int { x }
+}
+struct Impl {}
+impl Runner for Impl {
+    fn run[G: fn(Int) -> Int](self, g: G, x: Int) -> Int { g(x) }
+}
+fn pure() -> Int { Runner.run[fn(Int) -> Int uses io](Impl {}, noisy, 5) } // error: E0404 @20-73
+fn main() {}
