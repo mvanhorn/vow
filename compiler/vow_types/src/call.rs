@@ -2854,40 +2854,18 @@ impl Infer<'_> {
                                             }
                                         }
                                         for (name, ty) in assoc {
-                                            let owner = with_supers(self.db, *iface)
-                                                .into_iter()
-                                                .find(|i| {
-                                                    interface_def(self.db, *i)
-                                                        .assoc
-                                                        .iter()
-                                                        .any(|n| n == name.as_ref())
-                                                })
-                                                .unwrap_or(*iface);
-                                            let declared = Ty::Assoc(
-                                                Arc::new(subject.clone()),
-                                                owner,
-                                                name.clone(),
-                                                if owner == *iface {
-                                                    args.clone().into()
-                                                } else {
-                                                    Default::default()
-                                                },
-                                            );
-                                            let actual = match &subject {
-                                                Ty::Named(head, _)
-                                                    if owner == *iface
-                                                        && !args.is_empty()
-                                                        && !subject.has_unknowns()
-                                                        && !args.iter().any(Ty::has_unknowns) =>
-                                                {
-                                                    self.env().selected_assoc(
-                                                        *head, &subject, owner, &args, name, 0,
-                                                    )
-                                                }
-                                                _ => None,
+                                            let Some(declared) = self
+                                                .env()
+                                                .bound_projection(&subject, *iface, &args, name)
+                                            else {
+                                                self.err(Diagnostic::error(
+                                                    "E0307",
+                                                    self.loc(span),
+                                                    "index key has no matching associated type",
+                                                ));
+                                                continue;
                                             };
-                                            let projection = self
-                                                .normalize(actual.as_ref().unwrap_or(&declared));
+                                            let projection = self.normalize(&declared);
                                             let want = self.normalize(&self.resolve(&subst(ty)));
                                             self.check_index_equality(
                                                 projection,

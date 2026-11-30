@@ -672,7 +672,13 @@ impl Env<'_> {
         }
     }
 
-    fn bound_projection(&self, subject: &Ty, iface: ItemId, args: &[Ty], name: &str) -> Option<Ty> {
+    pub(crate) fn bound_projection(
+        &self,
+        subject: &Ty,
+        iface: ItemId,
+        args: &[Ty],
+        name: &str,
+    ) -> Option<Ty> {
         let owner = with_supers(self.db, iface)
             .into_iter()
             .find(|i| interface_def(self.db, *i).assoc.iter().any(|n| n == name))?;
@@ -1216,6 +1222,41 @@ impl Env<'_> {
                 }
                 return self.selected_assoc(*head, base, iface, args, name, depth);
             }
+        }
+        if !args.is_empty() && matches!(base, Ty::Param(..) | Ty::Assoc(..)) {
+            return self
+                .params
+                .iter()
+                .filter(|p| &p.ty == base)
+                .flat_map(|p| &p.bounds)
+                .chain(self.preds.iter().filter(|(t, _)| t == base).map(|(_, b)| b))
+                .find_map(|bound| {
+                    let Bound::Iface {
+                        iface: declared,
+                        args: inputs,
+                        assoc,
+                        ..
+                    } = bound
+                    else {
+                        return None;
+                    };
+                    find_bound_args(
+                        self.db,
+                        *declared,
+                        inputs,
+                        base,
+                        iface,
+                        &mut Vec::new(),
+                        &|found| {
+                            found.len() == args.len()
+                                && found.iter().zip(args).all(|(a, b)| a.same_argument(b))
+                        },
+                    )?;
+                    assoc
+                        .iter()
+                        .find(|(n, _)| n.as_ref() == name)
+                        .map(|(_, t)| t.clone())
+                });
         }
         self.assoc_at(base, iface, name, depth)
     }

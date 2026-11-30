@@ -33,7 +33,16 @@ struct TaggedBox[T] { value: T }
 impl[T: IntSource[Item = U], U: Tag] Outer[Int] for TaggedBox[T] {
     fn get(self) -> Int { 11 }
 }
+struct Direct {}
+impl[K: IntSource[Item = Marked]] Index[K] for Direct {
+    type Output = Int
+    fn index(self, key: K) -> Int { 31 }
+}
+fn rigid[T: Source[Str, Item = Marked] + IntSource](value: T) -> Int {
+    Reader {}[Boxed { value: value }] // error: E0307 @5-38
+}
 fn main() {
+    let _ = Direct {}[Multi {}] // error: E0301 @13-32
     let _ = Reader {}[Boxed { value: Multi {} }] // error: E0307 @13-49
     let _ = Reader {}[NoWitness {}] // error: E0307 @13-36
     let _ = Reader {}[Wrapped { value: Bar {} }] // error: E0307 @13-49

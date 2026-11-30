@@ -26,7 +26,17 @@ impl[T: Fixed[Int, Item = U], U: Tag] Outer[Int] for Rigid[T] {
     fn get(self) -> Int { 23 }
 }
 fn generic[T: Fixed[Int]](value: T) -> Int { Reader {}[Rigid { value: value }] }
+struct Direct {}
+impl[K: IntSource[Item = Marked]] Index[K] for Direct {
+    type Output = Int
+    fn index(self, key: K) -> Int { 31 }
+}
+fn rigid_multi[T: Source[Str, Item = Other] + IntSource[Item = Marked]](value: T) -> Int {
+    Direct {}[value]
+}
 fn main() uses io {
     print(Reader {}[Boxed { value: Multi {} }])
     print(generic(Multi {}))
+    print(Direct {}[Multi {}])
+    print(rigid_multi(Multi {}))
 }
