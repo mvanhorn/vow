@@ -1,0 +1,58 @@
+// spec: 5.6, 6.6, 8.4
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 1 } }
+impl Source for Row[fn(Int) -> Int] {
+    type Item = fn(Int) -> Int
+    fn item(self) -> fn(Int) -> Int { self.values[0] }
+}
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+fn must_reject(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var row = Row { values: [] }
+    var i = 0
+    while i < 2 {
+        let Some(_) = Some(1) else {
+            row = Row { values: [fn(x: Int) => x] }
+            break
+        }
+        if i == 1 {
+            let g = Reader {}[row]
+            return g // error: E0407 @20-21
+        }
+        row = Row { values: [fn(x: Int) => f(x)] }
+        i += 1
+    }
+    fn(x: Int) => x
+}
+fn overwritten_before_break(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => f(x)] }
+    loop {
+        row = Row { values: [fn(x: Int) => x] }
+        break
+    }
+    let g = Reader {}[row]
+    return g
+}
+fn exits_on_other_arm(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        if cond {
+            row = Row { values: [fn(x: Int) => f(x)] }
+            break
+        } else {
+            i += 1
+            continue
+        }
+    }
+    fn(x: Int) => x
+}
+fn main() {}

@@ -81,6 +81,8 @@ impl Infer<'_> {
     /// is not yet checked against `want`; see [`Infer::check`].
     pub fn expr(&mut self, n: &SyntaxNode, want: Option<&Ty>) -> Ty {
         let prior_diverged = std::mem::take(&mut self.diverged);
+        let prior_unreachable = self.flow_unreachable;
+        self.flow_unreachable |= prior_diverged;
         if !matches!(
             n.kind(),
             IF_EXPR | MATCH_EXPR | SELECT_EXPR | LOOP_EXPR | BLOCK | PAREN_EXPR
@@ -121,6 +123,7 @@ impl Infer<'_> {
                     .insert((sp.start, sp.end), self.local(at).unsendable.clone());
             }
         }
+        self.flow_unreachable = prior_unreachable;
         self.diverged |= prior_diverged;
         self.rec_expr(n, &t);
         if self.is_never(&t) {

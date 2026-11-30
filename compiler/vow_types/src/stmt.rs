@@ -5,7 +5,7 @@ use vow_hir::items::ItemKind;
 use vow_syntax::{SyntaxKind::*, SyntaxNode};
 
 use crate::expr::Res;
-use crate::infer::{exprs, ident, Infer, Local, LoopCx};
+use crate::infer::{exprs, ident, CaptureOrigin, CaptureState, Infer, Local, LoopCx};
 use crate::ty::{Effects, Ty};
 
 impl Infer<'_> {
@@ -21,7 +21,9 @@ impl Infer<'_> {
         let last = stmts.len().saturating_sub(1);
         let mut diverged = false;
         let mut warned = false;
+        let prior_unreachable = self.flow_unreachable;
         for (i, s) in stmts.iter().enumerate() {
+            self.flow_unreachable = prior_unreachable || diverged;
             // W0003: statements after one that never finishes (4.14).
             if diverged && !warned {
                 warned = true;
@@ -65,6 +67,7 @@ impl Infer<'_> {
             }
             diverged |= self.diverged;
         }
+        self.flow_unreachable = prior_unreachable;
         if stmts.last().is_none_or(|s| s.kind() != EXPR_STMT) {
             ty = Ty::unit();
         } else if let Some(bad) = block_tail(n).and_then(|t| self.value_unsendable(&t)) {
@@ -196,6 +199,8 @@ impl Infer<'_> {
             // through (5.6).
             if let Some(b) = le.child(BLOCK) {
                 let saved = self.diverged;
+                let scopes = self.scopes.len();
+                let incoming = self.capture_state(scopes);
                 self.diverged = false;
                 let bt = self.block(&b, None);
                 if !self.diverged && !self.is_never(&bt) {
@@ -204,6 +209,7 @@ impl Infer<'_> {
                         .note("when the pattern does not match, the `else` block must leave the scope with `return`, `break`, `continue` or a call that never returns, such as `panic` (5.6)");
                     self.err(d);
                 }
+                self.restore_captures(scopes, &incoming);
                 self.diverged = saved;
             }
         }
@@ -430,10 +436,43 @@ impl Infer<'_> {
         }
     }
 
+    fn capture_state(&self, scope_count: usize) -> CaptureState {
+        let mut state = CaptureState::new();
+        for (scope, locals) in self.scopes[..scope_count].iter().enumerate() {
+            for (slot, l) in locals.iter().enumerate() {
+                if l.mutable
+                    && (l.captured_star.is_some() || l.captures_scope || l.unsendable.is_some())
+                {
+                    state.insert(
+                        (scope, slot),
+                        CaptureOrigin {
+                            star: l.captured_star.clone(),
+                            scope: l.captures_scope,
+                            unsendable: l.unsendable.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        state
+    }
+
+    fn restore_captures(&mut self, scope_count: usize, state: &CaptureState) {
+        for (scope, locals) in self.scopes[..scope_count].iter_mut().enumerate() {
+            for (slot, l) in locals.iter_mut().enumerate().filter(|(_, l)| l.mutable) {
+                let origin = state.get(&(scope, slot));
+                l.captured_star = origin.and_then(|o| o.star.clone());
+                l.captures_scope = origin.is_some_and(|o| o.scope);
+                l.unsendable = origin.and_then(|o| o.unsendable.clone());
+            }
+        }
+    }
+
     /// `x = v` gives `x` what `v` captures: a closure that captures
     /// something not sendable makes `x` one too, and in straight-line code a
     /// sendable value replaces what `x` held (13.8).
     fn assign_unsendable(&mut self, target: &SyntaxNode, value: &SyntaxNode) {
+        let target = crate::call::unparenthesized(target.clone());
         if target.kind() != PATH_EXPR {
             return;
         }
@@ -448,22 +487,10 @@ impl Infer<'_> {
         };
         let captures_scope = self.captures_scope(value);
         let captured_star = self.star_capture(value);
-        // A straight-line assignment replaces the value for the rest of this
-        // iteration. Other exits can still observe the original binding.
         let direct = self
             .loops
             .last()
-            .is_some_and(|lp| lp.body_branch_depth == self.branch_depth && at.0 < lp.outer_scopes);
-        if direct {
-            let local = self.local(at);
-            let old = (local.captured_star.clone(), local.captures_scope);
-            if old.0.is_some() || old.1 {
-                let lp = self.loops.last_mut().unwrap();
-                let prior = lp.overwritten_origins.entry(at).or_default();
-                prior.0 = prior.0.take().or(old.0);
-                prior.1 |= old.1;
-            }
-        }
+            .is_some_and(|lp| lp.body_branch_depth == self.branch_depth);
         if captures_scope || direct || self.unconditional() {
             self.local_mut(at).captures_scope = captures_scope;
         }
@@ -472,7 +499,7 @@ impl Infer<'_> {
         }
         match bad {
             Some(bad) => self.local_mut(at).unsendable = Some(bad),
-            None if self.unconditional() => self.local_mut(at).unsendable = None,
+            None if direct || self.unconditional() => self.local_mut(at).unsendable = None,
             None => {}
         }
     }
@@ -748,6 +775,10 @@ impl Infer<'_> {
         self.push_scope();
         self.condition(cond);
         let condition_diverges = std::mem::take(&mut self.diverged);
+        let prior_unreachable = self.flow_unreachable;
+        self.flow_unreachable |= condition_diverges;
+        let scopes = self.scopes.len() - 1;
+        let incoming = self.capture_state(scopes);
         let then = kids.get(1).cloned();
         let els = kids.get(2).cloned();
         // Without `else` the block's type is checked against `()` below,
@@ -760,11 +791,18 @@ impl Infer<'_> {
             None => Ty::unit(),
         };
         let then_div = self.diverged;
+        let then_state = self.capture_state(scopes);
+        self.restore_captures(scopes, &incoming);
         self.pop_scope();
         let then_assigned: Vec<String> = self.assigned_in_branch.drain(before..).collect();
         self.diverged = false;
         let result = match &els {
             None => {
+                if !then_div {
+                    let mut joined = incoming.clone();
+                    join_states(&mut joined, then_state);
+                    self.restore_captures(scopes, &joined);
+                }
                 self.branch_depth -= 1;
                 self.diverged = false;
                 // Without `else` the block must have type `()` (4.9).
@@ -790,6 +828,15 @@ impl Infer<'_> {
                 let et = self.expr(e, Some(want.unwrap_or(&tt)));
                 self.discard_tail = false;
                 let else_div = self.diverged;
+                let mut joined = if else_div {
+                    CaptureState::new()
+                } else {
+                    self.capture_state(scopes)
+                };
+                if !then_div {
+                    join_states(&mut joined, then_state);
+                }
+                self.restore_captures(scopes, &joined);
                 let else_assigned: Vec<String> = self.assigned_in_branch.drain(before..).collect();
                 self.branch_depth -= 1;
                 // Assigned on both paths (or the other path leaves).
@@ -850,6 +897,7 @@ impl Infer<'_> {
             self.assigned_in_branch
                 .extend(then_assigned.into_iter().filter(|_| false));
         }
+        self.flow_unreachable = prior_unreachable;
         self.diverged |= condition_diverges;
         if condition_diverges {
             self.never_ty()
@@ -875,6 +923,8 @@ impl Infer<'_> {
         let discard = std::mem::take(&mut self.discard_tail);
         let st = self.expr(&scrut, None);
         let scrutinee_diverges = std::mem::take(&mut self.diverged);
+        let prior_unreachable = self.flow_unreachable;
+        self.flow_unreachable |= scrutinee_diverges;
         let arms: Vec<SyntaxNode> = n
             .child(MATCH_ARM_LIST)
             .map(|l| l.children_of(MATCH_ARM).collect())
@@ -885,7 +935,11 @@ impl Infer<'_> {
         self.branch_depth += 1;
         let before = self.assigned_in_branch.len();
         let mut per_arm: Vec<(Vec<String>, bool)> = Vec::new();
+        let scopes = self.scopes.len();
+        let incoming = self.capture_state(scopes);
+        let mut joined = CaptureState::new();
         for arm in &arms {
+            self.restore_captures(scopes, &incoming);
             let mut arm_div = false;
             self.push_scope();
             let pat = arm.children().find(|c| crate::pats::is_pattern(c.kind()));
@@ -941,10 +995,14 @@ impl Infer<'_> {
                     }
                 }
             }
+            if !arm_div {
+                join_states(&mut joined, self.capture_state(scopes));
+            }
             per_arm.push((self.assigned_in_branch.drain(before..).collect(), arm_div));
             self.pop_scope();
         }
         self.branch_depth -= 1;
+        self.restore_captures(scopes, &joined);
         // Assigned on every arm that finishes; an arm that returns, breaks
         // or panics does not reach the code after the `match` (3.2).
         let live: Vec<&Vec<String>> = per_arm.iter().filter(|(_, d)| !d).map(|(a, _)| a).collect();
@@ -956,6 +1014,7 @@ impl Infer<'_> {
             }
         }
         self.exhaustive(n, &st, &arms);
+        self.flow_unreachable = prior_unreachable;
         self.diverged = all_div || scrutinee_diverges;
         if self.diverged {
             return self.never_ty();
@@ -969,33 +1028,30 @@ impl Infer<'_> {
 
     fn apply_loop_origins(&mut self, header: u32, outer_scopes: usize) {
         for local in self.scopes[..outer_scopes].iter_mut().flatten() {
-            if let Some((star, scope)) = self.loop_origins.get(&(header, local.span.start)) {
+            if let Some(origin) = self.loop_origins.get(&(header, local.span.start)) {
                 if local.captured_star.is_none() {
-                    local.captured_star.clone_from(star);
+                    local.captured_star.clone_from(&origin.star);
                 }
-                local.captures_scope |= scope;
+                if local.unsendable.is_none() {
+                    local.unsendable.clone_from(&origin.unsendable);
+                }
+                local.captures_scope |= origin.scope;
             }
         }
     }
 
     fn record_loop_backedge(&mut self, index: usize) {
+        if self.flow_unreachable {
+            return;
+        }
         let lp = &self.loops[index];
-        for local in self.scopes[..lp.outer_scopes].iter().flatten() {
-            if !local.mutable || (local.captured_star.is_none() && !local.captures_scope) {
-                continue;
-            }
-            let origin = self
-                .loop_origins
-                .entry((lp.header, local.span.start))
-                .or_default();
-            if origin.0.is_none() && local.captured_star.is_some() {
-                origin.0.clone_from(&local.captured_star);
-                self.loop_origins_changed = true;
-            }
-            if !origin.1 && local.captures_scope {
-                origin.1 = true;
-                self.loop_origins_changed = true;
-            }
+        let header = lp.header;
+        for (at, incoming) in self.capture_state(lp.outer_scopes) {
+            let key = (header, self.local(at).span.start);
+            let known = self.loop_origins.entry(key).or_default();
+            let previous = known.clone();
+            known.join(&incoming);
+            self.loop_origins_changed |= *known != previous;
         }
     }
 
@@ -1051,11 +1107,17 @@ impl Infer<'_> {
             _ => {}
         }
         let header_diverges = std::mem::take(&mut self.diverged);
+        let prior_unreachable = self.flow_unreachable;
+        self.flow_unreachable |= header_diverges;
         self.loops.push(LoopCx {
             header,
             outer_scopes,
             body_branch_depth: self.branch_depth + usize::from(!is_loop),
-            overwritten_origins: Default::default(),
+            exit_origins: if is_loop {
+                CaptureState::new()
+            } else {
+                self.capture_state(outer_scopes)
+            },
             label,
             break_ty: None,
             depth: self.depth(),
@@ -1086,11 +1148,6 @@ impl Infer<'_> {
         }
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
-        for (at, (star, scope)) in lp.overwritten_origins {
-            let local = self.local_mut(at);
-            local.captured_star = local.captured_star.take().or(star);
-            local.captures_scope |= scope;
-        }
         let span = n.span();
         if !discard && lp.break_scope {
             self.scope_values.insert((span.start, span.end));
@@ -1121,6 +1178,8 @@ impl Infer<'_> {
                 outer.spawned.push((*at, name.clone(), *span));
             }
         }
+        self.flow_unreachable = prior_unreachable;
+        self.restore_captures(outer_scopes, &lp.exit_origins);
         if header_diverges {
             self.diverged = true;
             return self.never_ty();
@@ -1273,6 +1332,10 @@ impl Infer<'_> {
         if value.as_ref().is_some_and(|t| self.is_never(t)) {
             return;
         }
+        if !self.flow_unreachable {
+            let state = self.capture_state(self.loops[i].outer_scopes);
+            join_states(&mut self.loops[i].exit_origins, state);
+        }
         let lp = &mut self.loops[i];
         if !lp.broke {
             lp.broke = true;
@@ -1371,7 +1434,7 @@ impl Infer<'_> {
                     .note("`for` and `while` loops have type `()` (4.10)");
                     self.err(d);
                 }
-            } else if self.loops[i].is_loop {
+            } else {
                 self.record_break(i, None, n.trimmed_span());
             }
         } else if let Some(v) = &value {
@@ -1707,4 +1770,10 @@ pub(crate) fn block_tail(b: &SyntaxNode) -> Option<SyntaxNode> {
     (last.kind() == EXPR_STMT)
         .then(|| exprs(&last).next())
         .flatten()
+}
+
+fn join_states(into: &mut CaptureState, other: CaptureState) {
+    for (at, origin) in other {
+        into.entry(at).or_default().join(&origin);
+    }
 }

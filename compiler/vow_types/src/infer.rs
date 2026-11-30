@@ -67,12 +67,33 @@ pub struct Local {
     pub unsendable: Option<(String, String)>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CaptureOrigin {
+    pub star: Option<String>,
+    pub scope: bool,
+    pub unsendable: Option<(String, String)>,
+}
+
+impl CaptureOrigin {
+    pub fn join(&mut self, other: &Self) {
+        if self.star.is_none() {
+            self.star.clone_from(&other.star);
+        }
+        self.scope |= other.scope;
+        if self.unsendable.is_none() {
+            self.unsendable.clone_from(&other.unsendable);
+        }
+    }
+}
+
+pub type CaptureState = HashMap<(usize, usize), CaptureOrigin>;
+
 #[derive(Clone, Debug)]
 pub struct LoopCx {
     pub header: u32,
     pub outer_scopes: usize,
     pub body_branch_depth: usize,
-    pub overwritten_origins: HashMap<(usize, usize), (Option<String>, bool)>,
+    pub exit_origins: CaptureState,
     pub label: Option<String>,
     pub break_ty: Option<Ty>,
     pub depth: usize,
@@ -146,7 +167,8 @@ pub struct Infer<'a> {
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
     // Origins that reach the next iteration, keyed by loop and binding starts.
-    pub loop_origins: HashMap<(u32, u32), (Option<String>, bool)>,
+    pub loop_origins: HashMap<(u32, u32), CaptureOrigin>,
+    pub flow_unreachable: bool,
     pub loop_origins_changed: bool,
     pub dispatch_receivers: HashMap<(u32, u32), Ty>,
     pub capture_types: HashMap<u32, Ty>,
@@ -265,6 +287,7 @@ impl<'a> Infer<'a> {
             cap: None,
             pending_lets: Vec::new(),
             loop_origins: Default::default(),
+            flow_unreachable: false,
             loop_origins_changed: false,
             dispatch_receivers: Default::default(),
             capture_types: Default::default(),

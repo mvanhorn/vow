@@ -116,7 +116,7 @@ fn only_invokes_parameter(db: &dyn vow_db::Db, id: ItemId, index: usize) -> bool
         })
 }
 
-fn unparenthesized(mut expr: SyntaxNode) -> SyntaxNode {
+pub(crate) fn unparenthesized(mut expr: SyntaxNode) -> SyntaxNode {
     while expr.kind() == PAREN_EXPR {
         let Some(inner) = exprs(&expr).next() else {
             break;
