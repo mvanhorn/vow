@@ -1,0 +1,68 @@
+// spec: 6.6, 7.7
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 1 } }
+impl Source for Row[fn(Int) -> Int] {
+    type Item = fn(Int) -> Int
+    fn item(self) -> fn(Int) -> Int { self.values[0] }
+}
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+fn escape(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var row = Row { values: [] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g // error: E0407 @20-21
+        }
+        row = Row { values: [fn(x: Int) => f(x)] }
+        i += 1
+    }
+    fn(x: Int) => x
+}
+fn via_continue(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var row = Row { values: [] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g // error: E0407 @20-21
+        }
+        row = Row { values: [fn(x: Int) => f(x)] }
+        i += 1
+        continue
+    }
+    fn(x: Int) => x
+}
+fn ends_before_next_iteration(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var row = Row { values: [] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        row = Row { values: [fn(x: Int) => f(x)] }
+        break
+    }
+    fn(x: Int) => x
+}
+fn overwritten(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var row = Row { values: [] }
+    var i = 0
+    while i < 2 {
+        row = Row { values: [fn(x: Int) => x] }
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        row = Row { values: [fn(x: Int) => f(x)] }
+        i += 1
+    }
+    fn(x: Int) => x
+}
+fn main() {}

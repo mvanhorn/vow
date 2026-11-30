@@ -447,11 +447,27 @@ impl Infer<'_> {
             self.value_unsendable(value)
         };
         let captures_scope = self.captures_scope(value);
-        if captures_scope || self.unconditional() {
+        let captured_star = self.star_capture(value);
+        // A straight-line assignment replaces the value for the rest of this
+        // iteration. Other exits can still observe the original binding.
+        let direct = self
+            .loops
+            .last()
+            .is_some_and(|lp| lp.body_branch_depth == self.branch_depth && at.0 < lp.outer_scopes);
+        if direct {
+            let local = self.local(at);
+            let old = (local.captured_star.clone(), local.captures_scope);
+            if old.0.is_some() || old.1 {
+                let lp = self.loops.last_mut().unwrap();
+                let prior = lp.overwritten_origins.entry(at).or_default();
+                prior.0 = prior.0.take().or(old.0);
+                prior.1 |= old.1;
+            }
+        }
+        if captures_scope || direct || self.unconditional() {
             self.local_mut(at).captures_scope = captures_scope;
         }
-        let captured_star = self.star_capture(value);
-        if captured_star.is_some() || self.unconditional() {
+        if captured_star.is_some() || direct || self.unconditional() {
             self.local_mut(at).captured_star = captured_star;
         }
         match bad {
@@ -951,6 +967,38 @@ impl Infer<'_> {
         }
     }
 
+    fn apply_loop_origins(&mut self, header: u32, outer_scopes: usize) {
+        for local in self.scopes[..outer_scopes].iter_mut().flatten() {
+            if let Some((star, scope)) = self.loop_origins.get(&(header, local.span.start)) {
+                if local.captured_star.is_none() {
+                    local.captured_star.clone_from(star);
+                }
+                local.captures_scope |= scope;
+            }
+        }
+    }
+
+    fn record_loop_backedge(&mut self, index: usize) {
+        let lp = &self.loops[index];
+        for local in self.scopes[..lp.outer_scopes].iter().flatten() {
+            if !local.mutable || (local.captured_star.is_none() && !local.captures_scope) {
+                continue;
+            }
+            let origin = self
+                .loop_origins
+                .entry((lp.header, local.span.start))
+                .or_default();
+            if origin.0.is_none() && local.captured_star.is_some() {
+                origin.0.clone_from(&local.captured_star);
+                self.loop_origins_changed = true;
+            }
+            if !origin.1 && local.captures_scope {
+                origin.1 = true;
+                self.loop_origins_changed = true;
+            }
+        }
+    }
+
     pub fn loop_expr(&mut self, n: &SyntaxNode, _want: Option<&Ty>) -> Ty {
         let label = n
             .child(LABEL)
@@ -958,6 +1006,11 @@ impl Infer<'_> {
             .map(|t| t.text().to_string());
         let discard = std::mem::take(&mut self.discard_tail);
         let is_loop = n.kind() == LOOP_EXPR;
+        let header = n.span().start;
+        let outer_scopes = self.scopes.len();
+        if n.kind() != FOR_EXPR {
+            self.apply_loop_origins(header, outer_scopes);
+        }
         self.push_scope();
         match n.kind() {
             WHILE_EXPR => {
@@ -988,6 +1041,7 @@ impl Infer<'_> {
                     }
                     None => Ty::Error,
                 };
+                self.apply_loop_origins(header, outer_scopes);
                 if let Some(p) = pat {
                     self.check_pattern(&p, &elem);
                     self.irrefutable(&p, &elem, "a `for` loop");
@@ -998,6 +1052,10 @@ impl Infer<'_> {
         }
         let header_diverges = std::mem::take(&mut self.diverged);
         self.loops.push(LoopCx {
+            header,
+            outer_scopes,
+            body_branch_depth: self.branch_depth + usize::from(!is_loop),
+            overwritten_origins: Default::default(),
             label,
             break_ty: None,
             depth: self.depth(),
@@ -1019,12 +1077,20 @@ impl Infer<'_> {
             let t = self.block(&b, None);
             let _ = t;
         }
+        if !self.diverged && !header_diverges {
+            self.record_loop_backedge(self.loops.len() - 1);
+        }
         if !is_loop {
             self.assigned_in_branch.truncate(before);
             self.branch_depth -= 1;
         }
         self.pop_scope();
         let lp = self.loops.pop().unwrap();
+        for (at, (star, scope)) in lp.overwritten_origins {
+            let local = self.local_mut(at);
+            local.captured_star = local.captured_star.take().or(star);
+            local.captures_scope |= scope;
+        }
         let span = n.span();
         if !discard && lp.break_scope {
             self.scope_values.insert((span.start, span.end));
@@ -1197,7 +1263,9 @@ impl Infer<'_> {
     }
 
     pub fn find_loop(&mut self, n: &SyntaxNode, what: &str) {
-        let _ = self.find_loop_index(n, what);
+        if let Some(index) = self.find_loop_index(n, what) {
+            self.record_loop_backedge(index);
+        }
         self.diverged = true;
     }
 

@@ -124,9 +124,11 @@ fn check_body(
     record: bool,
 ) -> Checked {
     let mut receivers = std::collections::HashMap::new();
+    let mut loop_origins = Default::default();
     loop {
         let mut cx = Infer::new(db, id, kind);
         cx.dispatch_receivers = receivers;
+        cx.loop_origins = loop_origins;
         if record {
             cx.rec = Some(Default::default());
         }
@@ -153,7 +155,8 @@ fn check_body(
                 ));
             }
         }
-        if receivers.len() == known {
+        loop_origins = std::mem::take(&mut cx.loop_origins);
+        if receivers.len() == known && !cx.loop_origins_changed {
             if kind == BodyKind::Const {
                 cx.diags
                     .extend(crate::consts::const_checks(db, id, &cx.const_refs));
