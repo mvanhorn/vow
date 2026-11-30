@@ -2645,7 +2645,7 @@ impl Infer<'_> {
         if let Some(i) = n.child_tokens().find(|t| t.kind() == INT) {
             let bt = self.expr(&base, None);
             let idx: usize = i.text().parse().unwrap_or(usize::MAX);
-            return match self.shallow(&bt) {
+            return match self.dispatch_type(&bt, n.trimmed_span()) {
                 Ty::Tuple(ts) => match ts.get(idx) {
                     Some(t) => t.clone(),
                     None => {

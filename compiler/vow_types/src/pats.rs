@@ -282,7 +282,12 @@ impl Infer<'_> {
                 let subs = sub_patterns(p);
                 let rest = subs.iter().filter(|s| s.kind() == REST_PAT).count();
                 self.two_rests(p, &subs);
-                match self.shallow(t) {
+                let subject = if rest > 0 {
+                    self.dispatch_type(t, p.trimmed_span())
+                } else {
+                    self.shallow(t)
+                };
+                match subject {
                     Ty::Tuple(ts) => {
                         if rest == 0 && subs.len() != ts.len() {
                             let d = Diagnostic::error(

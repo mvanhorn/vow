@@ -1272,7 +1272,7 @@ impl Infer<'_> {
                 crate::infer::VarKind::General => {}
             }
         }
-        let r = self.resolve(t);
+        let r = self.dispatch_type(t, span);
         let b = self.b.clone();
         match &r {
             Ty::Error | Ty::Var(_) => return Ty::Error,

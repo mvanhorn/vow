@@ -1,0 +1,20 @@
+// spec: 3.8, 8.1, 13.8
+import task
+struct Entry { f: fn() -> () }
+fn check() uses task {
+    task.scope(fn(s) {
+        var pending = None
+        var i = 0
+        while i < 2 {
+            if i == 1 {
+                let callbacks = pending.unwrap()
+                let (entry, ..) = callbacks.0
+                let _ = s.spawn(entry.f) // error: E0901 @33-40
+                for cb in callbacks.1 { let _ = s.spawn(cb) } // error: E0901 @57-59
+            }
+            pending = Some(((Entry { f: fn() { let _ = s } }, 1), [fn() { let _ = s }]))
+            i += 1
+        }
+    })
+}
+fn main() {}

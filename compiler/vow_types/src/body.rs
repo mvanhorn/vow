@@ -522,12 +522,7 @@ impl Infer<'_> {
             self.apply_projections();
         }
         let receiver = self.resolve(ty);
-        if matches!(receiver, Ty::Var(_))
-            && self
-                .pending_projections
-                .iter()
-                .any(|(_, _, result)| self.shallow(result) == receiver)
-        {
+        if matches!(receiver, Ty::Var(_)) {
             if let Some(known) = self
                 .dispatch_receivers
                 .get(&(span.start, span.end))
