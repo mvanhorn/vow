@@ -1,0 +1,5 @@
+// spec: 7.2, 7.6
+interface Tag { type Key }
+interface Uses[A] {}
+fn wrong[T: Uses[U.Missing], U: Tag](x: T) { let _ = x } // error: E0235 @20-27
+fn main() {}

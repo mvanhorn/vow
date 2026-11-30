@@ -893,14 +893,43 @@ impl<'a> Lower<'a> {
                 };
                 self.params.push(gpar);
             }
-            // Bounds after all names, so they may mention each other.
+            // A projection in one bound can need an interface declared by a
+            // later bound. Resolve those prerequisites before projecting.
+            let mut pending = Vec::new();
             for (i, p) in gp.children_of(GENERIC_PARAM).enumerate() {
                 if let Some(bs) = p.child(BOUNDS) {
-                    let bounds: Vec<Bound> = bs.children().filter_map(|c| self.bound(&c)).collect();
-                    if let Some(gpar) = self.params.get_mut(start + i) {
-                        gpar.bounds.extend(bounds);
+                    for (order, node) in bs.children().enumerate() {
+                        pending.push((start + i, order, node));
                     }
                 }
+            }
+            let mut orders = vec![Vec::new(); self.params.len() - start];
+            let report = self.report;
+            let mut retry = true;
+            while !pending.is_empty() {
+                let before = pending.len();
+                pending.retain(|(i, order, node)| {
+                    let diagnostics = self.diags.len();
+                    self.report = report || retry;
+                    let bound = self.bound(node);
+                    self.report = report;
+                    let deferred =
+                        retry && self.diags[diagnostics..].iter().any(|d| d.code == "E0235");
+                    if deferred || !report {
+                        self.diags.truncate(diagnostics);
+                    }
+                    if deferred {
+                        return true;
+                    }
+                    if let (Some(bound), Some(param)) = (bound, self.params.get_mut(*i)) {
+                        let ordered = &mut orders[*i - start];
+                        let pos = ordered.partition_point(|prev| prev < order);
+                        ordered.insert(pos, *order);
+                        param.bounds.insert(pos, bound);
+                    }
+                    false
+                });
+                retry = pending.len() < before;
             }
         }
         if let Some(w) = n.child(WHERE_CLAUSE) {

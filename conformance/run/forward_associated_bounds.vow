@@ -1,0 +1,22 @@
+// spec: 7.2, 7.6
+interface Tag1 { type Mid }
+interface Tag2 { type Key }
+interface Map[K] { type Val }
+interface Outer[A] { fn get(self) -> Int }
+struct A {}
+struct B {}
+struct C {}
+impl Tag1 for A { type Mid = B }
+impl Tag2 for C { type Key = Str }
+struct M {}
+impl Map[B] for M { type Val = (Int, C) }
+struct Boxed[T] { value: T }
+impl[U: Tag1, T: Map[U.Mid, Val = (Int, V)], V: Tag2] Outer[(U, V.Key)] for Boxed[T] {
+    fn get(self) -> Int { 1 }
+}
+struct R {}
+impl[K: Outer[(A, Str)]] Index[K] for R {
+    type Output = Int
+    fn index(self, k: K) -> Int { k.get() }
+}
+fn main() uses io { print(R {}[Boxed { value: M {} }]) }
