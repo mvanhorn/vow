@@ -1,0 +1,14 @@
+// spec: 7.4, 7.6
+interface Tag { fn code(self) -> Int }
+struct A {}
+impl Tag for A { fn code(self) -> Int { 7 } }
+interface Accept[K] { fn accept(self, k: K) -> Int }
+struct Box[T] { value: T }
+impl[T: Tag, K: Tag] Accept[K] for Box[T] {
+    fn accept(self, k: K) -> Int { let _ = k; self.value.code() }
+}
+fn use_accept[X: Accept[Str]](x: X) -> Int { x.accept("hi") }
+fn main() {
+    let _ = use_accept(Box { value: A {} }) // error: E0307 @13-44
+    let _ = Accept.accept(Box { value: A {} }, "hi") // error: E0307 @13-53
+}

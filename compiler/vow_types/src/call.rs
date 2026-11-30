@@ -38,7 +38,7 @@ pub struct Callee {
     pub decl: Option<(ItemId, Vec<Ty>)>,
     /// Bounds to check once the arguments are known: (type, interface,
     /// parameter name).
-    pub bounds: Vec<(Ty, ItemId, String)>,
+    pub bounds: Vec<(Ty, ItemId, Vec<Ty>, String)>,
     /// Equalities from `where` clauses.
     pub eqs: Vec<(Ty, Ty)>,
     pub discardable: bool,
@@ -235,14 +235,24 @@ impl Infer<'_> {
         let mut bounds = Vec::new();
         for g in &sig.generics.params {
             for bd in &g.bounds {
-                if let Bound::Iface { iface, .. } = bd {
-                    bounds.push((subst(&g.ty), *iface, g.name.to_string()));
+                if let Bound::Iface { iface, args, .. } = bd {
+                    bounds.push((
+                        subst(&g.ty),
+                        *iface,
+                        args.iter().map(subst).collect(),
+                        g.name.to_string(),
+                    ));
                 }
             }
         }
         for (t, bd) in &sig.generics.preds {
-            if let Bound::Iface { iface, .. } = bd {
-                bounds.push((subst(t), *iface, String::new()));
+            if let Bound::Iface { iface, args, .. } = bd {
+                bounds.push((
+                    subst(t),
+                    *iface,
+                    args.iter().map(subst).collect(),
+                    String::new(),
+                ));
             }
         }
         let mut eqs: Vec<(Ty, Ty)> = sig
@@ -984,7 +994,7 @@ impl Infer<'_> {
                 }
             }
         }
-        for (t, iface, pname) in &c.bounds {
+        for (t, iface, inputs, pname) in &c.bounds {
             let why = if pname.is_empty() {
                 Some(format!("`{}` requires it in its `where` clause", c.name))
             } else {
@@ -1021,9 +1031,42 @@ impl Infer<'_> {
                     continue;
                 }
             }
-            self.require(&t, *iface, span, why);
-            // The instantiated operations' effects (8.5).
-            need = need.union(self.instance_effects(&t, *iface));
+            if inputs.is_empty() {
+                self.require(&t, *iface, span, why);
+                need = need.union(self.instance_effects(&t, *iface));
+            } else {
+                let args: Vec<_> = inputs
+                    .iter()
+                    .map(|a| self.normalize(&self.resolve(a)))
+                    .collect();
+                let subject = self.normalize(&self.resolve(&t));
+                if subject.has_unknowns() || args.iter().any(Ty::has_unknowns) {
+                    self.pending_index_args
+                        .push((span, subject.clone(), *iface, args.clone()));
+                    self.pending_index_effects.push((
+                        span,
+                        subject,
+                        IndexEffectSource::Interface(*iface, args),
+                        self.contract,
+                    ));
+                } else if self.env().implements_with_args(&subject, *iface, &args) {
+                    need = need.union(self.instance_effects_at(
+                        &subject,
+                        *iface,
+                        &args,
+                        &mut Vec::new(),
+                    ));
+                } else {
+                    self.err(Diagnostic::error(
+                        "E0307",
+                        self.loc(span),
+                        format!(
+                            "argument to `{}` does not implement the required interface arguments",
+                            c.name
+                        ),
+                    ));
+                }
+            }
         }
         // The functions the callee's bounded type parameters stand for (8.5).
         for &k in &c.forwarded {
@@ -1664,7 +1707,9 @@ impl Infer<'_> {
         span: Span,
     ) {
         let iname = self.b.display_name(self.db, iface);
-        let missing = if self.env().missing(st, iface, 0).is_some() {
+        let missing = if (iface != owner || owner_args.is_empty())
+            && self.env().missing(st, iface, 0).is_some()
+        {
             Some(iname.clone())
         } else if !owner_args.is_empty()
             && owner_args
