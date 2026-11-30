@@ -1,0 +1,14 @@
+// spec: 8.5
+fn noisy(x: Int) -> Int uses io { print(x); x }
+struct Holder[T] { v: T }
+interface Runner {
+    fn run[G: fn(Int) -> Int](self, g: G, x: Int) -> Int
+}
+impl Runner for Holder[Bool] {
+    fn run[G: fn(Int) -> Int](self, g: G, x: Int) -> Int { x }
+}
+impl Runner for Holder[Int] {
+    fn run[G: fn(Int) -> Int](self, g: G, x: Int) -> Int { g(x) }
+}
+fn pure() -> Int { Runner.run(Holder { v: 1 }, noisy, 5) } // error: E0404 @20-57
+fn main() {}

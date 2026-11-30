@@ -171,6 +171,10 @@ impl Infer<'_> {
             .iter()
             .map(|ty| self.normalize(&self.resolve(ty)))
             .collect();
+        // A remaining inference variable can match more than one implementation.
+        if receiver.has_unknowns() || args.iter().any(Ty::has_unknowns) {
+            return None;
+        }
         let (imp, bindings) = self.env().impl_with_args(&receiver, iface, &args, 0)?;
         let name = info(self.db, item)?.name;
         let method = impl_def(self.db, imp)
