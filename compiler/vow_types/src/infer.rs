@@ -69,6 +69,10 @@ pub struct Local {
 
 #[derive(Clone, Debug)]
 pub struct LoopCx {
+    pub header: u32,
+    pub outer_scopes: usize,
+    pub body_branch_depth: usize,
+    pub overwritten_origins: HashMap<(usize, usize), (Option<String>, bool)>,
     pub label: Option<String>,
     pub break_ty: Option<Ty>,
     pub depth: usize,
@@ -141,6 +145,9 @@ pub struct Infer<'a> {
     pub cap: Option<Cap>,
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
+    // Origins that reach the next iteration, keyed by loop and binding starts.
+    pub loop_origins: HashMap<(u32, u32), (Option<String>, bool)>,
+    pub loop_origins_changed: bool,
     pub dispatch_receivers: HashMap<(u32, u32), Ty>,
     pub capture_types: HashMap<u32, Ty>,
     pub pending_capture_types: Vec<(u32, Ty)>,
@@ -255,6 +262,8 @@ impl<'a> Infer<'a> {
             assoc_eqs: Vec::new(),
             cap: None,
             pending_lets: Vec::new(),
+            loop_origins: Default::default(),
+            loop_origins_changed: false,
             dispatch_receivers: Default::default(),
             capture_types: Default::default(),
             pending_capture_types: Vec::new(),
