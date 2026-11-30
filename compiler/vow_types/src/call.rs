@@ -2728,11 +2728,32 @@ impl Infer<'_> {
                 let t = callback_local
                     .clone()
                     .unwrap_or_else(|| self.expr(idx, None));
-                let actual_key = self.normalize(&self.resolve(&t));
+                let mut actual_key = self.normalize(&self.resolve(&t));
                 if self.index_operand_diverges(idx, &actual_key) {
                     return self.never_ty();
                 }
+                let mut r = r;
                 let mut candidates = self.env().index_methods(&r);
+                // Several impls can constrain the same literal or empty aggregate
+                // differently. First collect independent constraints from the body.
+                if candidates.len() > 1 && (r.has_unknowns() || actual_key.has_unknowns()) {
+                    let site = n.trimmed_span();
+                    if let Some((receiver, key)) = self.index_inputs.get(&site).cloned() {
+                        for (operand, known) in [(&bt, receiver), (&t, key)] {
+                            if let Some(known) = known {
+                                if !self.unify_index_types(operand, &known) {
+                                    self.mismatch(operand, &known, n.trimmed_span());
+                                }
+                            }
+                        }
+                        r = self.normalize(&self.resolve(&bt));
+                        actual_key = self.normalize(&self.resolve(&t));
+                        candidates = self.env().index_methods(&r);
+                    } else {
+                        self.pending_index_inputs.push((site, bt, t));
+                        return self.fresh();
+                    }
+                }
                 // A concrete key matching the literal defaults can be checked
                 // immediately. A generic candidate may defer a failing bound.
                 if candidates.len() > 1 && actual_key.has_unknowns() && !r.has_unknowns() {

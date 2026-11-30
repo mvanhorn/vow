@@ -1,0 +1,53 @@
+// spec: 7.7
+interface Source { fn val(self) -> Int }
+struct S1 {}
+impl[K: Source] Index[K] for S1 {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.val() }
+}
+impl Index[[Int]] for S1 {
+    type Output = Int
+    fn index(self, key: [Int]) -> Int { key.len() + 1 }
+}
+struct Box[T] { values: [T] }
+impl Index[Int] for Box[Str] {
+    type Output = Str
+    fn index(self, key: Int) -> Str { let _ = key; "s" }
+}
+impl Index[Int] for Box[Int] {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+struct S3 {}
+impl Index[Int32] for S3 {
+    type Output = Int32
+    fn index(self, key: Int32) -> Int32 { key }
+}
+impl Index[Int] for S3 {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+struct Narrow {}
+impl Index[Int32] for Narrow {
+    type Output = Int
+    fn index(self, key: Int32) -> Int { let _ = key; 32 }
+}
+impl Index[Str] for Narrow {
+    type Output = Int
+    fn index(self, key: Str) -> Int { key.len() }
+}
+fn main() uses io {
+    let xs = []
+    let o1 = S1 {}[xs]
+    let _: [Int] = xs
+    let b = Box { values: [] }
+    let o2 = b[1]
+    let _: Box[Int] = b
+    let n = 1
+    let o3 = S3 {}[n]
+    let _: Int32 = n
+    print(o1)
+    print(o2)
+    print(o3)
+    print(Narrow {}[1])
+}

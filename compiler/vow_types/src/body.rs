@@ -123,6 +123,7 @@ fn check_body(
     kind: BodyKind,
     record: bool,
 ) -> Checked {
+    let mut index_inputs = Default::default();
     let mut captures = Default::default();
     let mut receivers = std::collections::HashMap::new();
     let mut loop_origins = Default::default();
@@ -131,6 +132,7 @@ fn check_body(
         cx.dispatch_receivers = receivers;
         cx.capture_types = captures;
         cx.loop_origins = loop_origins;
+        cx.index_inputs = index_inputs;
         if record {
             cx.rec = Some(Default::default());
         }
@@ -138,6 +140,16 @@ fn check_body(
             check_const(&mut cx, n, name);
         } else {
             check_fn(&mut cx, n, name);
+        }
+        // Preserve unconstrained numeric literals for overload resolution.
+        index_inputs = std::mem::take(&mut cx.index_inputs);
+        let previous_indexes = index_inputs.len();
+        for (site, receiver, key) in std::mem::take(&mut cx.pending_index_inputs) {
+            let resolved = |ty| {
+                let ty = cx.normalize(&cx.resolve(ty));
+                (!ty.has_unknowns() && !ty.has_error()).then_some(ty)
+            };
+            index_inputs.insert(site, (resolved(&receiver), resolved(&key)));
         }
         finish(&mut cx);
 
@@ -169,6 +181,7 @@ fn check_body(
         if receivers.len() == known
             && captures.len() == previous_captures
             && !cx.loop_origins_changed
+            && index_inputs.len() == previous_indexes
         {
             if kind == BodyKind::Const {
                 cx.diags
