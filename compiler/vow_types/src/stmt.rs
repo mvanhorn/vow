@@ -788,23 +788,32 @@ impl Infer<'_> {
                         self.coerce(t, &w, span);
                     }
                     w
-                } else if want.is_none() && matches!(self.resolve(&et), Ty::Fn(_)) {
-                    let first_span = then
-                        .as_ref()
-                        .map(crate::call::tail_span)
-                        .unwrap_or(n.trimmed_span());
-                    let first = self.dispatch_type(&tt, first_span);
-                    if matches!(first, Ty::Var(_))
-                        && self.pending_dispatch.iter().any(|(s, _)| *s == first_span)
-                    {
-                        // The next body pass will know the effects of both branches.
-                        et
-                    } else if Self::widened_fn(&first, &self.resolve(&et)).is_some() {
-                        self.coerce(&first, &et, first_span);
-                        et
-                    } else {
-                        self.coerce(&et, &tt, crate::call::tail_span(e));
-                        tt
+                } else if want.is_none()
+                    && (matches!(self.resolve(&tt), Ty::Fn(_))
+                        || matches!(self.resolve(&et), Ty::Fn(_)))
+                {
+                    let then_block = then.as_ref().unwrap_or(n);
+                    let first = self.dispatch_type(&tt, then_block.trimmed_span());
+                    let second = self.dispatch_type(&et, e.trimmed_span());
+                    match (&first, &second) {
+                        // A projected branch may still resolve to a wider callback.
+                        // The complete body pass checks that conversion at its use site.
+                        (Ty::Var(_), Ty::Fn(_)) => {
+                            self.coerce(&first, &second, crate::call::tail_span(then_block));
+                            second
+                        }
+                        (Ty::Fn(_), Ty::Var(_)) => {
+                            self.coerce(&second, &first, crate::call::tail_span(e));
+                            first
+                        }
+                        (_, _) if Self::widened_fn(&first, &second).is_some() => {
+                            self.coerce(&first, &second, crate::call::tail_span(then_block));
+                            second
+                        }
+                        _ => {
+                            self.coerce(&second, &first, crate::call::tail_span(e));
+                            first
+                        }
                     }
                 } else {
                     if (want.is_none() || !self.resolve(want.unwrap()).is_unit())

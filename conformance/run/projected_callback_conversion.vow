@@ -9,6 +9,7 @@ fn loud(x: Int) -> Int uses io { print("hi"); x }
 impl Source for Row[Int] { type Item = fn(Int) -> Int; fn item(self) -> fn(Int) -> Int { inc } }
 impl Source for Row[Int32] { type Item = Int32Box; fn item(self) -> Int32Box { Int32Box {} } }
 impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+impl Source for Row[Bool] { type Item = fn(Int) -> Int uses io; fn item(self) -> fn(Int) -> Int uses io { loud } }
 struct Reader {}
 impl[T: Source] Index[T] for Reader {
     type Output = T.Item
@@ -28,4 +29,8 @@ fn main() uses io {
     print((xs[0])(1))
     print(f(2))
     print(y)
+    let r4 = Row { values: [] }
+    let reversed = if false { inc } else { Reader {}[r4] }
+    let _: Row[Bool] = r4
+    print(reversed(9))
 }
