@@ -910,6 +910,7 @@ impl Infer<'_> {
                     let callback_call = matches!(self.resolve(&tt), Ty::Fn(_))
                         && block_tail(e).is_some_and(|tail| {
                             matches!(tail.kind(), CALL_EXPR | METHOD_CALL_EXPR | INDEX_EXPR)
+                                && !tail.descendants().any(|node| node.kind() == CLOSURE_EXPR)
                         });
                     (!callback_call).then_some(&tt)
                 });

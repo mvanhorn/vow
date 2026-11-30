@@ -1,0 +1,17 @@
+// spec: 4.7, 6.6
+// mode: check
+fn id[T](x: T) -> T { x }
+fn test_fn(c: Bool) -> Int {
+    let f = if c { fn(x: Int) -> Int { x } } else { id(fn(x) { x + 1 }) }
+    f(1)
+}
+struct Box {}
+impl Box {
+    fn id[T](self, x: T) -> T { x }
+}
+fn method_case(c: Bool) -> Int {
+    let b = Box {}
+    let f = if c { fn(x: Int) -> Int { x } } else { b.id(fn(x) { x + 1 }) }
+    f(1)
+}
+fn main() {}
