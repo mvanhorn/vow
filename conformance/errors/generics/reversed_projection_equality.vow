@@ -1,0 +1,17 @@
+// spec: 7.6
+interface Source[K] { type Item }
+interface IntSource: Source[Int] {}
+struct Marked {}
+struct Direct {}
+impl[K: IntSource[Item = Marked]] Index[K] for Direct {
+    type Output = Int
+    fn index(self, k: K) -> Int { let _ = k; 1 }
+}
+fn f[T: IntSource](v: T) -> Int where Marked == T.Item { Direct {}[v] }
+struct M {}
+struct Other {}
+impl Source[Int] for M { type Item = Other }
+impl IntSource for M {}
+fn main() {
+    let _ = f(M {}) // error: E0301 @13-20
+}

@@ -211,13 +211,7 @@ fn check_fn(cx: &mut Infer<'_>, n: &SyntaxNode, name: &str) {
     generics.extend(sig.generics.params.iter().cloned());
     cx.generics = generics.clone();
     cx.preds = sig.generics.preds.clone();
-    cx.assoc_eqs = sig
-        .generics
-        .eqs
-        .iter()
-        .filter(|(l, _)| matches!(l, Ty::Assoc(..)))
-        .cloned()
-        .collect();
+    cx.assoc_eqs = sig.generics.eqs.clone();
     if let Some(o) = owner {
         if info(db, o).map(|i| i.kind) == Some(ItemKind::Impl) {
             let generics = &crate::lower::impl_def(db, o).generics;

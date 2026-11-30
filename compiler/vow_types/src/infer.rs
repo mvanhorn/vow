@@ -839,7 +839,7 @@ impl<'a> Infer<'a> {
     /// `t` replaced by the type a `where` equality fixes it to (7.6).
     pub fn where_eq(&self, t: &Ty) -> Ty {
         if let Ty::Assoc(..) = t {
-            if let Some((_, r)) = self.assoc_eqs.iter().find(|(l, _)| l == t) {
+            if let Some(r) = self.env().projection_equality(t) {
                 return r.clone();
             }
         }

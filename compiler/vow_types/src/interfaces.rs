@@ -943,6 +943,20 @@ impl Env<'_> {
             .all(|(a, b)| pending(a) || pending(b) || resolved(a).same_argument(&resolved(b)))
     }
 
+    /// Orient a declared equality toward its non-projection side. Between
+    /// two projections retain the declared direction to avoid a rewrite cycle.
+    pub(crate) fn projection_equality(&self, projection: &Ty) -> Option<&Ty> {
+        self.eqs.iter().find_map(|(lhs, rhs)| {
+            if lhs == projection {
+                Some(rhs)
+            } else if rhs == projection && !matches!(lhs, Ty::Assoc(..)) {
+                Some(lhs)
+            } else {
+                None
+            }
+        })
+    }
+
     fn resolve_projections(&self, ty: &Ty, depth: u32) -> Ty {
         if depth >= 64 {
             return ty.clone();
@@ -951,12 +965,7 @@ impl Env<'_> {
         if let Ty::Assoc(base, iface, name, args) = &ty {
             if let Some(resolved) = self
                 .projected_assoc(base, *iface, name, args, depth + 1)
-                .or_else(|| {
-                    self.eqs
-                        .iter()
-                        .find(|(lhs, _)| lhs == &ty)
-                        .map(|(_, rhs)| rhs.clone())
-                })
+                .or_else(|| self.projection_equality(&ty).cloned())
             {
                 if resolved != ty {
                     return self.resolve_projections(&resolved, depth + 1);
