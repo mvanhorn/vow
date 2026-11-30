@@ -252,6 +252,12 @@ fn check_body(
             }
         }
         finish(&mut cx);
+        // Use the other branch only if later statements supplied no type.
+        for (branch, fallback) in std::mem::take(&mut cx.branch_fallbacks) {
+            if matches!(cx.resolve(&branch), Ty::Var(_)) {
+                cx.unify(&branch, &fallback);
+            }
+        }
 
         // Recheck in the original lexical and effect scopes once later statements
         // have established a receiver. Partial types retain their shape, with fresh variables on replay.

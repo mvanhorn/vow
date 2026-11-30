@@ -949,7 +949,13 @@ impl Infer<'_> {
                     let second = self.dispatch_type(&et, e.trimmed_span());
                     // An unresolved branch is checked again once its projection
                     // settles. A known narrower callback converts to the wider one.
-                    if matches!(first, Ty::Var(_)) || Self::widened_fn(&first, &second).is_some() {
+                    if matches!(first, Ty::Var(_)) {
+                        self.branch_fallbacks.push((first, second.clone()));
+                        second
+                    } else if matches!(second, Ty::Var(_)) {
+                        self.branch_fallbacks.push((second, first.clone()));
+                        first
+                    } else if Self::widened_fn(&first, &second).is_some() {
                         self.coerce(&first, &second, crate::call::tail_span(then_block));
                         second
                     } else {
