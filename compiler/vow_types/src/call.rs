@@ -1108,6 +1108,24 @@ impl Infer<'_> {
                 need = need.union(f.effects);
             }
         }
+        if let Some(item) = c.item {
+            if let Some(owner) = fn_sig(self.db, item).sig.owner {
+                if !c.inst.owner_args.is_empty()
+                    && info(self.db, owner).is_some_and(|i| i.kind == ItemKind::Impl)
+                {
+                    for &k in crate::lower::reached_fn_params(self.db, item, owner).iter() {
+                        if let Some(witness) = c.inst.owner_args.get(k as usize) {
+                            let actual = self.normalize(&self.resolve(witness));
+                            if let Ty::Fn(callback) =
+                                self.fn_bound(&actual).map(Ty::Fn).unwrap_or(actual)
+                            {
+                                need = need.union(callback.effects);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         need = need.union(forwarded_effects);
         if !c.star_value {
             let shown = c.name.clone();

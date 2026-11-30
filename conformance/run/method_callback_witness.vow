@@ -1,0 +1,18 @@
+// spec: 8.5
+interface Source { type Item; fn item(self) -> Self.Item }
+struct FnSrc {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Source for FnSrc {
+    type Item = fn(Int) -> Int uses io
+    fn item(self) -> fn(Int) -> Int uses io { noisy }
+}
+struct Boxed[T] { value: T }
+impl[T: Source[Item = F], F: fn(Int) -> Int] Boxed[T] {
+    fn ignore(self, x: Int) -> Int { x }
+    fn call_it(self, x: Int) -> Int { let f: F = self.value.item(); f(x) }
+}
+fn pure() -> Int { (Boxed { value: FnSrc {} }).ignore(4) }
+fn main() uses io {
+    print(pure())
+    print((Boxed { value: FnSrc {} }).call_it(5))
+}

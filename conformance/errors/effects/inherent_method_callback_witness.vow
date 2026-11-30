@@ -1,0 +1,16 @@
+// spec: 8.5
+interface Source { type Item; fn item(self) -> Self.Item }
+struct FnSrc {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Source for FnSrc {
+    type Item = fn(Int) -> Int uses io
+    fn item(self) -> fn(Int) -> Int uses io { noisy }
+}
+struct Boxed[T] { value: T }
+impl[T: Source[Item = F], F: fn(Int) -> Int] Boxed[T] {
+    fn call_it(self, x: Int) -> Int { let f: F = self.value.item(); f(x) }
+}
+fn pure_bad() -> Int {
+    (Boxed { value: FnSrc {} }).call_it(5) // error: E0404 @5-43
+}
+fn main() uses io { print(pure_bad()) }

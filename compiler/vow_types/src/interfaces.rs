@@ -1219,7 +1219,9 @@ impl Env<'_> {
                             continue;
                         }
                         let mut subst = Vec::new();
-                        if *h != *head || match_ty(&d.self_ty, ty, imp, &mut subst) {
+                        if (*h != *head || match_ty(&d.self_ty, ty, imp, &mut subst))
+                            && self.bounds_hold(imp, d, &mut subst, 0)
+                        {
                             if let Some(m) = self.in_impl(imp, d, ty, &subst, name) {
                                 return Some(m);
                             }
