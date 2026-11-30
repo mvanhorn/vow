@@ -12,7 +12,16 @@ interface Other { fn accept(self, k: Str) -> Int }
 struct Ambiguous {}
 impl[K] Accept[K] for Ambiguous { fn accept(self, k: K) -> Int { 1 } }
 impl Other for Ambiguous { fn accept(self, k: Str) -> Int { 2 } }
+interface Source[K] { type Item }
+interface IntegerSource: Source[Int] {}
+struct TextSource {}
+impl Source[Int] for TextSource { type Item = Str }
+impl IntegerSource for TextSource {}
+fn take_int[T: Source[Int, Item = Int]](x: T) -> Int { 1 }
+fn take_inherited[T: IntegerSource[Item = Int]](x: T) -> Int { 2 }
 fn main() {
+    let _ = take_int(TextSource {}) // error: E0301 @13-36
+    let _ = take_inherited(TextSource {}) // error: E0301 @13-42
     let _ = Ambiguous {}.accept("hi") // error: E0222 @13-38
     let _ = use_accept(Box { value: A {} }) // error: E0307 @13-44
     let _ = Accept.accept(Box { value: A {} }, "hi") // error: E0307 @13-53

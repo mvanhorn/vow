@@ -15,6 +15,15 @@ use crate::interfaces::{impl_index, inst, MethodRef};
 use crate::lower::{adt_def, fn_sig, impl_def, info, interface_def, with_supers, Bound};
 use crate::ty::{Effects, FnTy, ParamTy, Ty};
 
+#[derive(Clone, Debug)]
+pub struct InterfaceRequirement {
+    subject: Ty,
+    iface: ItemId,
+    inputs: Vec<Ty>,
+    equalities: Vec<(Ty, Ty)>,
+    parameter: String,
+}
+
 /// A function ready to be called: its parameters with types instantiated
 /// for this call.
 #[derive(Clone, Debug)]
@@ -38,7 +47,7 @@ pub struct Callee {
     pub decl: Option<(ItemId, Vec<Ty>)>,
     /// Bounds to check once the arguments are known: (type, interface,
     /// parameter name).
-    pub bounds: Vec<(Ty, ItemId, Vec<Ty>, String)>,
+    pub bounds: Vec<InterfaceRequirement>,
     /// Equalities from `where` clauses.
     pub eqs: Vec<(Ty, Ty)>,
     pub discardable: bool,
@@ -233,26 +242,32 @@ impl Infer<'_> {
         method: bool,
     ) -> Callee {
         let mut bounds = Vec::new();
-        for g in &sig.generics.params {
-            for bd in &g.bounds {
-                if let Bound::Iface { iface, args, .. } = bd {
-                    bounds.push((
-                        subst(&g.ty),
-                        *iface,
-                        args.iter().map(subst).collect(),
-                        g.name.to_string(),
-                    ));
-                }
-            }
-        }
-        for (t, bd) in &sig.generics.preds {
-            if let Bound::Iface { iface, args, .. } = bd {
-                bounds.push((
-                    subst(t),
-                    *iface,
-                    args.iter().map(subst).collect(),
-                    String::new(),
-                ));
+        let generics = &sig.generics;
+        for (ty, bound, parameter) in generics
+            .params
+            .iter()
+            .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b, p.name.as_ref())))
+            .chain(generics.preds.iter().map(|(ty, bound)| (ty, bound, "")))
+        {
+            if let Bound::Iface { iface, args, assoc } = bound {
+                let subject = subst(ty);
+                let inputs: Vec<_> = args.iter().map(subst).collect();
+                let equalities = assoc
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        let projection = self
+                            .env()
+                            .bound_projection(&subject, *iface, &inputs, name)?;
+                        Some((projection, subst(value)))
+                    })
+                    .collect();
+                bounds.push(InterfaceRequirement {
+                    subject,
+                    iface: *iface,
+                    inputs,
+                    equalities,
+                    parameter: parameter.to_owned(),
+                });
             }
         }
         let mut eqs: Vec<(Ty, Ty)> = sig
@@ -994,7 +1009,19 @@ impl Infer<'_> {
                 }
             }
         }
-        for (t, iface, inputs, pname) in &c.bounds {
+        for requirement in &c.bounds {
+            let InterfaceRequirement {
+                subject: t,
+                iface,
+                inputs,
+                equalities,
+                parameter: pname,
+            } = requirement;
+            for (projection, expected) in equalities {
+                let actual = self.normalize(&self.resolve(projection));
+                let expected = self.normalize(&self.resolve(expected));
+                self.check_index_equality(actual, expected, span, true);
+            }
             let why = if pname.is_empty() {
                 Some(format!("`{}` requires it in its `where` clause", c.name))
             } else {
