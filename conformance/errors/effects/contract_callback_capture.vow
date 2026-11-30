@@ -1,0 +1,14 @@
+// spec: 9.1, 13.2
+import task
+
+fn post(inout cb: fn() -> (), cond: Bool) uses task
+    ensures if cond { return () } else { return () }
+{
+    task.scope(fn(s) { let _ = s.spawn(cb) }) // error: E0901 @40-42
+}
+fn pre(inout cb: fn() -> (), cond: Bool) uses task
+    requires if cond { return () } else { return () }
+{
+    task.scope(fn(s) { let _ = s.spawn(cb) }) // error: E0901 @40-42
+}
+fn main() {}

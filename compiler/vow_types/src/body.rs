@@ -301,6 +301,11 @@ fn check_fn(cx: &mut Infer<'_>, n: &SyntaxNode, name: &str) {
     }
     // Contracts.
     for c in n.children_of(CONTRACT) {
+        // Checking a clause must not change the incoming flow state of the body.
+        let scopes = cx.scopes.len();
+        let incoming = cx.capture_state(scopes);
+        let diverged = cx.diverged;
+        let unreachable = cx.flow_unreachable;
         let ensures = c.token(ENSURES_KW).is_some();
         cx.contract = if ensures {
             Contract::Ensures
@@ -351,6 +356,9 @@ fn check_fn(cx: &mut Infer<'_>, n: &SyntaxNode, name: &str) {
             }
         }
         cx.pop_scope();
+        cx.restore_captures(scopes, &incoming);
+        cx.diverged = diverged;
+        cx.flow_unreachable = unreachable;
         cx.contract = Contract::None;
     }
     // The body.
