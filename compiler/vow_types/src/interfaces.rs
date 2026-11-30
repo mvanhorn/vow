@@ -1265,6 +1265,19 @@ impl Env<'_> {
     /// The interfaces whose implementations for `ty` provide a method
     /// `name`, when `ty` has no method of that name of its own (4.8).
     pub fn method_ifaces(&self, ty: &Ty, name: &str) -> Vec<ItemId> {
+        if matches!(ty, Ty::Param(..) | Ty::Any(..)) {
+            let bounds = match ty {
+                Ty::Any(iface, _) => with_supers(self.db, *iface),
+                _ => self.param_bounds(ty),
+            };
+            let mut providers = Vec::new();
+            for iface in bounds {
+                if !providers.contains(&iface) && iface_method(self.db, iface, name).is_some() {
+                    providers.push(iface);
+                }
+            }
+            return providers;
+        }
         let Ty::Named(head, _) = ty else {
             return Vec::new();
         };

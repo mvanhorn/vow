@@ -1,0 +1,18 @@
+// spec: 4.8
+interface One { fn ping(self) -> Int }
+interface Two { fn ping(self) -> Int }
+interface Left: One {}
+interface Right: One {}
+fn shared[T: Left + Right](x: T) -> Int { x.ping() }
+fn qualified[T: One + Two](x: T) -> Int { One.ping(x) }
+fn ambiguous[T: One + Two](x: T) -> Int {
+    x.ping() // error: E0222 @5-13
+}
+fn main() {}
+fn reversed[T](x: T) -> Int where T: Two, T: One {
+    x.ping() // error: E0222 @5-13
+}
+interface Both: One + Two {}
+fn dynamic(x: any Both) -> Int {
+    x.ping() // error: E0222 @5-13
+}
