@@ -26,9 +26,11 @@ pub fn body_diagnostics(db: &dyn Db, id: ItemId) -> Arc<Vec<Diag>> {
         return Arc::new(Vec::new());
     }
     let diags = match it.kind {
-        ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn, false).0,
-        ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test, false).0,
-        ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name, false).0,
+        ItemKind::Fn | ItemKind::Method => check_body(db, id, &n, &it.name, BodyKind::Fn, false).0,
+        ItemKind::Test => check_body(db, id, &n, &it.name, BodyKind::Test, false).0,
+        ItemKind::Const | ItemKind::AssocConst => {
+            check_body(db, id, &n, &it.name, BodyKind::Const, false).0
+        }
         // An alias's target is checked where it is written: unknown names,
         // and `Never`, which is only a return type (2.6, 2.14).
         ItemKind::Alias => {
@@ -86,9 +88,11 @@ pub fn typed(db: &dyn Db, id: ItemId) -> crate::record::TypedBody {
         return Default::default();
     };
     let (diags, rec) = match it.kind {
-        ItemKind::Fn | ItemKind::Method => check_fn(db, id, &n, &it.name, BodyKind::Fn, true),
-        ItemKind::Test => check_fn(db, id, &n, &it.name, BodyKind::Test, true),
-        ItemKind::Const | ItemKind::AssocConst => check_const(db, id, &n, &it.name, true),
+        ItemKind::Fn | ItemKind::Method => check_body(db, id, &n, &it.name, BodyKind::Fn, true),
+        ItemKind::Test => check_body(db, id, &n, &it.name, BodyKind::Test, true),
+        ItemKind::Const | ItemKind::AssocConst => {
+            check_body(db, id, &n, &it.name, BodyKind::Const, true)
+        }
         _ => (Vec::new(), None),
     };
     crate::record::TypedBody {
@@ -111,7 +115,7 @@ pub fn typed(db: &dyn Db, id: ItemId) -> crate::record::TypedBody {
 
 type Checked = (Vec<Diag>, Option<Box<crate::record::Record>>);
 
-fn check_fn(
+fn check_body(
     db: &dyn Db,
     id: ItemId,
     n: &SyntaxNode,
@@ -119,10 +123,48 @@ fn check_fn(
     kind: BodyKind,
     record: bool,
 ) -> Checked {
-    let mut cx = Infer::new(db, id, kind);
-    if record {
-        cx.rec = Some(Default::default());
+    let mut receivers = std::collections::HashMap::new();
+    loop {
+        let mut cx = Infer::new(db, id, kind);
+        cx.dispatch_receivers = receivers;
+        if record {
+            cx.rec = Some(Default::default());
+        }
+        if kind == BodyKind::Const {
+            check_const(&mut cx, n, name);
+        } else {
+            check_fn(&mut cx, n, name);
+        }
+        finish(&mut cx);
+
+        // Recheck in the original lexical and effect scopes once later statements
+        // have established a receiver. Only fully inferred types survive a pass.
+        receivers = std::mem::take(&mut cx.dispatch_receivers);
+        let known = receivers.len();
+        for (span, ty) in std::mem::take(&mut cx.pending_dispatch) {
+            let actual = cx.normalize(&cx.resolve(&ty));
+            if !actual.has_unknowns() && !actual.has_error() {
+                receivers.insert((span.start, span.end), actual);
+            } else {
+                cx.err(Diagnostic::error(
+                    "E0308",
+                    cx.loc(span),
+                    "cannot infer the receiver type for this operation",
+                ));
+            }
+        }
+        if receivers.len() == known {
+            if kind == BodyKind::Const {
+                cx.diags
+                    .extend(crate::consts::const_checks(db, id, &cx.const_refs));
+            }
+            return (cx.diags, cx.rec);
+        }
     }
+}
+
+fn check_fn(cx: &mut Infer<'_>, n: &SyntaxNode, name: &str) {
+    let (db, id, kind) = (cx.db, cx.item, cx.kind);
     cx.fn_name = if kind == BodyKind::Test {
         format!("test {name}")
     } else {
@@ -232,7 +274,7 @@ fn check_fn(
     }
     // Property test parameters: `test "name" for (x: T)`.
     if kind == BodyKind::Test {
-        test_params(&mut cx, n);
+        test_params(cx, n);
     }
     // Contracts.
     for c in n.children_of(CONTRACT) {
@@ -326,7 +368,6 @@ fn check_fn(
             }
         }
     }
-    finish(cx)
 }
 
 /// `test "name" for (x: T, ...)`: every parameter type must implement
@@ -375,11 +416,8 @@ fn arbitrary(cx: &Infer, t: &Ty, arb: ItemId) -> bool {
     }
 }
 
-fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool) -> Checked {
-    let mut cx = Infer::new(db, id, BodyKind::Const);
-    if record {
-        cx.rec = Some(Default::default());
-    }
+fn check_const(cx: &mut Infer<'_>, n: &SyntaxNode, name: &str) {
+    let (db, id) = (cx.db, cx.item);
     cx.fn_name = name.to_string();
     cx.body_root = Some(n.clone());
     if let Some(o) = item_info(db, id).clone().and_then(|i| i.parent) {
@@ -394,10 +432,6 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool
     if let Some(e) = exprs(n).next() {
         cx.check(&e, &ty);
     }
-    let refs = cx.const_refs.clone();
-    let mut out = finish(cx);
-    out.0.extend(crate::consts::const_checks(db, id, &refs));
-    out
 }
 
 impl Infer<'_> {
@@ -442,17 +476,37 @@ impl Infer<'_> {
         }
     }
 
-    pub(crate) fn dispatch_type(&mut self, ty: &Ty) -> Ty {
+    pub(crate) fn dispatch_type(&mut self, ty: &Ty, span: Span) -> Ty {
         if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_projections.is_empty() {
             self.apply_projections();
         }
-        self.resolve(ty)
+        let receiver = self.resolve(ty);
+        if matches!(receiver, Ty::Var(_))
+            && self
+                .pending_projections
+                .iter()
+                .any(|(_, _, result)| self.shallow(result) == receiver)
+        {
+            if let Some(known) = self
+                .dispatch_receivers
+                .get(&(span.start, span.end))
+                .cloned()
+            {
+                if self.unify_index_types(&receiver, &known) {
+                    return known;
+                }
+                self.mismatch(&receiver, &known, span);
+            } else {
+                self.pending_dispatch.push((span, receiver.clone()));
+            }
+        }
+        receiver
     }
 }
 
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
-fn finish(mut cx: Infer) -> Checked {
+fn finish(cx: &mut Infer) {
     cx.apply_projection_coercions();
     cx.default_literals();
     cx.apply_projection_coercions();
@@ -588,5 +642,4 @@ fn finish(mut cx: Infer) -> Checked {
         }
     }
     cx.resolve_record();
-    (cx.diags, cx.rec)
 }

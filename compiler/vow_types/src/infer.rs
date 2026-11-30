@@ -141,6 +141,8 @@ pub struct Infer<'a> {
     pub cap: Option<Cap>,
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
+    pub dispatch_receivers: HashMap<(u32, u32), Ty>,
+    pub pending_dispatch: Vec<(Span, Ty)>,
     pub pending_empty_literals: Vec<(Span, Ty)>,
     /// Expressions already reported, to avoid duplicates.
     pub reported: Vec<Span>,
@@ -251,6 +253,8 @@ impl<'a> Infer<'a> {
             assoc_eqs: Vec::new(),
             cap: None,
             pending_lets: Vec::new(),
+            dispatch_receivers: Default::default(),
+            pending_dispatch: Vec::new(),
             pending_empty_literals: Vec::new(),
             reported: Vec::new(),
             diverged: false,

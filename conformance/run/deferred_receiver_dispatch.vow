@@ -1,0 +1,40 @@
+// spec: 4.7, 7.6, 7.7
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 7 } }
+impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+struct Field { n: Int }
+impl Source for Row[Field] { type Item = Field; fn item(self) -> Field { Field { n: 5 } } }
+impl Source for Row[[Int]] { type Item = [Int]; fn item(self) -> [Int] { [6] } }
+fn inc(x: Int) -> Int { x + 1 }
+impl Source for Row[fn(Int) -> Int] {
+    type Item = fn(Int) -> Int
+    fn item(self) -> fn(Int) -> Int { inc }
+}
+fn main() uses io {
+    let row = Row { values: [] }
+    let x = Reader {}[row]
+    let n = x.len()
+    let _: Row[Str] = row
+    print(n)
+    let r1 = Row { values: [] }
+    let obj = Reader {}[r1]
+    let field = obj.n
+    let _: Row[Field] = r1
+    print(field)
+    let r2 = Row { values: [] }
+    let items = Reader {}[r2]
+    let first = items[0]
+    let _: Row[[Int]] = r2
+    print(first)
+    let r3 = Row { values: [] }
+    let f = Reader {}[r3]
+    let called = f(6)
+    let _: Row[fn(Int) -> Int] = r3
+    print(called)
+}

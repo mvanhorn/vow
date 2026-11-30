@@ -1,0 +1,38 @@
+// spec: 4.7, 7.6, 7.7
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 7 } }
+impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+fn get[T: Source](x: T) -> T.Item { x.item() }
+fn bad_index_method() {
+    let row = Row { values: [] }
+    let x = Reader {}[row]
+    let _ = x.does_not_exist() // error: E0316 @15-29
+    let _: Row[Str] = row
+}
+fn bad_call_method() {
+    let row = Row { values: [] }
+    let x = get(row)
+    let _ = x.does_not_exist() // error: E0316 @15-29
+    let _: Row[Str] = row
+}
+fn bad_field_index_call() {
+    let r1 = Row { values: [] }
+    let x1 = Reader {}[r1]
+    let _ = x1.no_such_field // error: E0314 @16-29
+    let _: Row[Str] = r1
+    let r2 = Row { values: [] }
+    let x2 = Reader {}[r2]
+    let _ = x2[0] // error: E0318 @13-18
+    let _: Row[Int] = r2
+    let r3 = Row { values: [] }
+    let x3 = Reader {}[r3]
+    let _ = x3(1) // error: E0315 @13-18
+    let _: Row[Int] = r3
+}
+fn main() {}

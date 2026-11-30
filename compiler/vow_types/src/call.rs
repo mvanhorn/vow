@@ -547,7 +547,7 @@ impl Infer<'_> {
         star: bool,
         want: Option<&Ty>,
     ) -> Ty {
-        match self.dispatch_type(&t) {
+        match self.dispatch_type(&t, span) {
             Ty::Fn(f) => {
                 let c = self.callee_of_fn(name, &f, star);
                 self.call(c, args, span, None, want)
@@ -1395,7 +1395,7 @@ impl Infer<'_> {
             _ => {}
         }
         let rt = self.expr(&recv, None);
-        let mut r = self.dispatch_type(&rt);
+        let mut r = self.dispatch_type(&rt, span);
         // A method of a bare literal (`2.5.round()`): the literal takes its
         // default type, as it would at the end of the body.
         if let Ty::Var(v) = r {
@@ -2586,7 +2586,7 @@ impl Infer<'_> {
             _ => {}
         }
         let bt = self.expr(&base, None);
-        let r = self.dispatch_type(&bt);
+        let r = self.dispatch_type(&bt, n.trimmed_span());
         if matches!(r, Ty::Error | Ty::Var(_)) {
             return Ty::Error;
         }
@@ -2672,7 +2672,7 @@ impl Infer<'_> {
         };
         let bt = self.expr(base, None);
         // An integer literal's variable is an `Int` all the same (4.7).
-        let resolved = self.dispatch_type(&bt);
+        let resolved = self.dispatch_type(&bt, n.trimmed_span());
         let r = self.normalize(&resolved);
         let r = if matches!(r, Ty::Var(_)) {
             self.literal_defaults(&r)
