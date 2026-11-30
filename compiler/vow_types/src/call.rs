@@ -990,7 +990,14 @@ impl Infer<'_> {
         }
         // No implementation or effects are needed when argument evaluation exits.
         if self.call_input_diverges(args) {
-            return self.never_ty();
+            // Preserve a known result for enclosing operations such as `?`.
+            // The expression separately records that evaluation cannot finish.
+            let result = self.normalize(&self.resolve(&c.ret));
+            return if result.has_unknowns() {
+                self.never_ty()
+            } else {
+                result
+            };
         }
         for (a, b) in &c.eqs {
             let a = self.defer_result_projections(self.resolve(a), span);
