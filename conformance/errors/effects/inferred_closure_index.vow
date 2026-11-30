@@ -1,0 +1,14 @@
+// spec: 6.6, 7.7, 8.2
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(1) }
+}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+fn pure() -> Int {
+    var opt = None
+    let c = fn() -> Int { if let Some(f) = opt { Call {}[f] } else { 0 } }
+    opt = Some(noisy)
+    c() // error: E0404 @5-8
+}
+fn main() {}

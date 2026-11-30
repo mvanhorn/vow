@@ -142,6 +142,8 @@ pub struct Infer<'a> {
     /// Bindings declared by `let` whose types are checked at the end.
     pub pending_lets: Vec<(Span, Ty)>,
     pub dispatch_receivers: HashMap<(u32, u32), Ty>,
+    pub capture_types: HashMap<u32, Ty>,
+    pub pending_capture_types: Vec<(u32, Ty)>,
     pub pending_dispatch: Vec<(Span, Ty)>,
     pub pending_empty_literals: Vec<(Span, Ty)>,
     /// Expressions already reported, to avoid duplicates.
@@ -254,6 +256,8 @@ impl<'a> Infer<'a> {
             cap: None,
             pending_lets: Vec::new(),
             dispatch_receivers: Default::default(),
+            capture_types: Default::default(),
+            pending_capture_types: Vec::new(),
             pending_dispatch: Vec::new(),
             pending_empty_literals: Vec::new(),
             reported: Vec::new(),

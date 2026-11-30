@@ -644,6 +644,18 @@ impl Infer<'_> {
             self.local_mut(at).init = true;
         }
         if l.depth < self.depth() {
+            // A later assignment can fix the type used by dispatch inside this closure.
+            // Replay that constraint before computing the closure's effects.
+            if self.resolve(&l.ty).has_unknowns() {
+                if let Some(known) = self.capture_types.get(&l.span.start).cloned() {
+                    if !self.unify_index_types(&l.ty, &known) {
+                        self.mismatch(&l.ty, &known, span);
+                    }
+                } else {
+                    self.pending_capture_types
+                        .push((l.span.start, l.ty.clone()));
+                }
+            }
             if let Some(c) = self.closures.last_mut() {
                 if !c.captures.iter().any(|(n, _)| n == &l.name) {
                     c.captures.push((l.name.clone(), l.ty.clone()));

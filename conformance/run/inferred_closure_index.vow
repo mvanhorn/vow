@@ -1,0 +1,42 @@
+// spec: 3.6, 6.6, 7.7
+interface Action { fn act(self) -> Int uses * }
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Quiet {}
+impl Action for Quiet { fn act(self) -> Int { 1 } }
+struct Box[T] { values: [T] }
+impl Action for Box[Quiet] { fn act(self) -> Int { 1 } }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Quiet; fn item(self) -> Quiet { Quiet {} } }
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+struct Run {}
+impl[K: Action] Index[K] for Run {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.act() }
+}
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(1) }
+}
+fn inc(x: Int) -> Int { x + 1 }
+fn main() uses io {
+    let b = Box { values: [] }
+    let c1 = fn() -> Int { Run {}[b] }
+    let _: Box[Quiet] = b
+    var opt = None
+    let c2 = fn() -> Int { if let Some(f) = opt { Call {}[f] } else { 0 } }
+    opt = Some(inc)
+    let c3 = fn() -> Int {
+        let row = Row { values: [] }
+        let x = Reader {}[row]
+        let _: Row[Int] = row
+        Run {}[x]
+    }
+    print(c1())
+    print(c2())
+    print(c3())
+}

@@ -123,10 +123,12 @@ fn check_body(
     kind: BodyKind,
     record: bool,
 ) -> Checked {
+    let mut captures = Default::default();
     let mut receivers = std::collections::HashMap::new();
     loop {
         let mut cx = Infer::new(db, id, kind);
         cx.dispatch_receivers = receivers;
+        cx.capture_types = captures;
         if record {
             cx.rec = Some(Default::default());
         }
@@ -153,7 +155,15 @@ fn check_body(
                 ));
             }
         }
-        if receivers.len() == known {
+        captures = std::mem::take(&mut cx.capture_types);
+        let previous_captures = captures.len();
+        for (binding, ty) in std::mem::take(&mut cx.pending_capture_types) {
+            let ty = cx.normalize(&cx.resolve(&ty));
+            if !ty.has_unknowns() && !ty.has_error() {
+                captures.insert(binding, ty);
+            }
+        }
+        if receivers.len() == known && captures.len() == previous_captures {
             if kind == BodyKind::Const {
                 cx.diags
                     .extend(crate::consts::const_checks(db, id, &cx.const_refs));
