@@ -11,9 +11,9 @@ impl[T: Source[Item = F], F: fn(Int) -> Int] Outer[Int] for Boxed[T] {
 struct Reader {}
 impl[K: Outer[Int]] Index[K] for Reader { type Output = Int; fn index(self, k: K) -> Int { k.call_it(5) } }
 fn allowed() -> Int uses io { Reader {}[Boxed { value: FnSrc {} }] }
-struct Ignored[T] { value: T }
+struct Ignored[T] { value: T, answer: Int }
 impl[T: Source[Item = F], F: fn(Int) -> Int] Outer[Int] for Ignored[T] {
-    fn call_it(self, x: Int) -> Int { x }
+    fn call_it(self, x: Int) -> Int { self.answer + x }
 }
-fn pure() -> Int { Reader {}[Ignored { value: FnSrc {} }] }
+fn pure() -> Int { Reader {}[Ignored { value: FnSrc {}, answer: 7 }] }
 fn main() uses io { print(allowed()); print(pure()) }

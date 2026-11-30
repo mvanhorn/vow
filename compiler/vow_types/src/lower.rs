@@ -1279,14 +1279,22 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
             binds.extend(fields.into_iter().map(|(name, ty, _, _)| (name, ty)));
         }
     }
-    let mut used = std::collections::HashSet::new();
-    collect_parameter_uses(&n, &mut Vec::new(), &mut used);
     let mut out = Vec::new();
-    for (name, t) in &binds {
-        if used.contains(name) {
-            mentions(t, &mut out);
+    collect_parameter_uses(&n, &mut Vec::new(), &mut Vec::new(), &mut |name, fields| {
+        if let Some((_, ty)) = binds.iter().find(|(binding, _)| binding == name) {
+            let mut reached = ty.clone();
+            for field in fields.iter().rev() {
+                let cx = patterns.get_or_insert_with(|| {
+                    crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
+                });
+                let Some(next) = cx.field_type(&reached, field) else {
+                    break;
+                };
+                reached = next;
+            }
+            mentions(&reached, &mut out);
         }
-    }
+    });
     // A used parameter can supply a callback through an associated item,
     // including chains such as T.Item = U and U.Callback = F.
     let bounds = generics
@@ -1327,8 +1335,20 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
 fn collect_parameter_uses(
     node: &SyntaxNode,
     locals: &mut Vec<String>,
-    used: &mut std::collections::HashSet<String>,
+    fields: &mut Vec<String>,
+    visit: &mut impl FnMut(&str, &[String]),
 ) {
+    if node.kind() == FIELD_EXPR {
+        if let (Some(base), Some(field)) = (
+            node.children().next(),
+            node.child_tokens().filter(|t| t.kind() == IDENT).last(),
+        ) {
+            fields.push(field.text().to_string());
+            collect_parameter_uses(&base, locals, fields, visit);
+            fields.pop();
+            return;
+        }
+    }
     let name = match node.kind() {
         PATH_EXPR | SELF_EXPR => Some(node.text().trim().to_string()),
         STRUCT_LIT_FIELD if crate::infer::exprs(node).next().is_none() => {
@@ -1338,12 +1358,24 @@ fn collect_parameter_uses(
     };
     if let Some(name) = name {
         if !locals.contains(&name) {
-            used.insert(name);
+            visit(&name, fields);
         }
     }
     let start = locals.len();
+    // Only consecutive field selections describe the binding being read.
+    // Calls, indexing and other expressions evaluate their children separately.
+    let mut inner_fields = Vec::new();
     for child in node.children() {
-        collect_parameter_uses(&child, locals, used);
+        collect_parameter_uses(
+            &child,
+            locals,
+            if node.kind() == PAREN_EXPR {
+                fields
+            } else {
+                &mut inner_fields
+            },
+            visit,
+        );
         if node.kind() == BLOCK && child.kind() == LET_STMT {
             if let Some(pattern) = child.children().find(|c| crate::pats::is_pattern(c.kind())) {
                 for binding in pattern.descendants().filter(|p| {
