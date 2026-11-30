@@ -1242,10 +1242,10 @@ impl FnSig {
 /// The type parameters of `owner` with function bounds whose values the body of `id`
 /// can run: those whose type appears in the type of a parameter binding the
 /// body mentions (8.5). A call performs the effects of what these are
-/// instantiated with, and no others. Found from the syntax, so it needs no
-/// other body's types; a function without a body runs all of them.
+/// instantiated with. The typed summary also records calls through inferred locals
+/// and associated types. A function without a body may run every callback.
 #[salsa::tracked]
-pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>> {
+pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId, typed: bool) -> Arc<Vec<u32>> {
     let sig = &fn_sig(db, id).sig;
     let implementation = (owner != id).then(|| impl_def(db, owner));
     let generics = implementation
@@ -1440,6 +1440,13 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
                 if matches!(source, Ty::Assoc(..)) && rooted_at_parameter(source) {
                     mentions(value, &mut out);
                 }
+            }
+        }
+    }
+    if typed {
+        for &(source, k) in crate::body::called_callback_params(db, id).iter() {
+            if source == owner && !out.contains(&k) {
+                out.push(k);
             }
         }
     }

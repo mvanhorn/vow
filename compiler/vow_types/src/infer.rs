@@ -249,6 +249,8 @@ pub struct Infer<'a> {
     /// Calls whose inferred result cannot contain a closure or task scope.
     pub plain_call_results: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
+    pub collecting_callback_calls: bool,
+    pub called_params: Vec<(ItemId, u32)>,
     pub rec: Option<Box<crate::record::Record>>,
 }
 
@@ -343,6 +345,8 @@ impl<'a> Infer<'a> {
             callback_result_args: Default::default(),
             callback_aliases: Default::default(),
             plain_call_results: Default::default(),
+            collecting_callback_calls: false,
+            called_params: Vec::new(),
             rec: None,
         }
     }

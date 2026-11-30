@@ -26,10 +26,30 @@ pub fn body_diagnostics(db: &dyn Db, id: ItemId) -> Arc<Vec<Diag>> {
         return Arc::new(Vec::new());
     }
     let diags = match it.kind {
-        ItemKind::Fn | ItemKind::Method => check_body(db, id, &n, &it.name, BodyKind::Fn, false).0,
-        ItemKind::Test => check_body(db, id, &n, &it.name, BodyKind::Test, false).0,
+        ItemKind::Fn | ItemKind::Method => {
+            check_body(db, id, &n, &it.name, BodyKind::Fn, BodyOutput::Diagnostics).0
+        }
+        ItemKind::Test => {
+            check_body(
+                db,
+                id,
+                &n,
+                &it.name,
+                BodyKind::Test,
+                BodyOutput::Diagnostics,
+            )
+            .0
+        }
         ItemKind::Const | ItemKind::AssocConst => {
-            check_body(db, id, &n, &it.name, BodyKind::Const, false).0
+            check_body(
+                db,
+                id,
+                &n,
+                &it.name,
+                BodyKind::Const,
+                BodyOutput::Diagnostics,
+            )
+            .0
         }
         // An alias's target is checked where it is written: unknown names,
         // and `Never`, which is only a return type (2.6, 2.14).
@@ -87,13 +107,15 @@ pub fn typed(db: &dyn Db, id: ItemId) -> crate::record::TypedBody {
     let (Some(it), Some(n)) = (info(db, id), syntax(db, id)) else {
         return Default::default();
     };
-    let (diags, rec) = match it.kind {
-        ItemKind::Fn | ItemKind::Method => check_body(db, id, &n, &it.name, BodyKind::Fn, true),
-        ItemKind::Test => check_body(db, id, &n, &it.name, BodyKind::Test, true),
-        ItemKind::Const | ItemKind::AssocConst => {
-            check_body(db, id, &n, &it.name, BodyKind::Const, true)
+    let (diags, rec, _) = match it.kind {
+        ItemKind::Fn | ItemKind::Method => {
+            check_body(db, id, &n, &it.name, BodyKind::Fn, BodyOutput::Record)
         }
-        _ => (Vec::new(), None),
+        ItemKind::Test => check_body(db, id, &n, &it.name, BodyKind::Test, BodyOutput::Record),
+        ItemKind::Const | ItemKind::AssocConst => {
+            check_body(db, id, &n, &it.name, BodyKind::Const, BodyOutput::Record)
+        }
+        _ => (Vec::new(), None, Vec::new()),
     };
     crate::record::TypedBody {
         rec: rec.map(|r| *r).unwrap_or_default(),
@@ -113,7 +135,36 @@ pub fn typed(db: &dyn Db, id: ItemId) -> crate::record::TypedBody {
     }
 }
 
-type Checked = (Vec<Diag>, Option<Box<crate::record::Record>>);
+#[derive(Clone, Copy)]
+enum BodyOutput {
+    Diagnostics,
+    Record,
+    CallbackCalls,
+}
+
+#[salsa::tracked]
+pub fn called_callback_params(db: &dyn Db, id: ItemId) -> Arc<Vec<(ItemId, u32)>> {
+    let (Some(it), Some(n)) = (info(db, id), syntax(db, id)) else {
+        return Arc::default();
+    };
+    Arc::new(
+        check_body(
+            db,
+            id,
+            &n,
+            &it.name,
+            BodyKind::Fn,
+            BodyOutput::CallbackCalls,
+        )
+        .2,
+    )
+}
+
+type Checked = (
+    Vec<Diag>,
+    Option<Box<crate::record::Record>>,
+    Vec<(ItemId, u32)>,
+);
 
 fn check_body(
     db: &dyn Db,
@@ -121,7 +172,7 @@ fn check_body(
     n: &SyntaxNode,
     name: &str,
     kind: BodyKind,
-    record: bool,
+    output: BodyOutput,
 ) -> Checked {
     let mut index_inputs = Default::default();
     let mut captures = Default::default();
@@ -135,7 +186,8 @@ fn check_body(
         cx.capture_types = captures;
         cx.loop_origins = loop_origins;
         cx.index_inputs = index_inputs;
-        if record {
+        cx.collecting_callback_calls = matches!(output, BodyOutput::CallbackCalls);
+        if matches!(output, BodyOutput::Record) {
             cx.rec = Some(Default::default());
         }
         if kind == BodyKind::Const {
@@ -200,7 +252,7 @@ fn check_body(
                 cx.diags
                     .extend(crate::consts::const_checks(db, id, &cx.const_refs));
             }
-            return (cx.diags, cx.rec);
+            return (cx.diags, cx.rec, cx.called_params);
         }
     }
 }

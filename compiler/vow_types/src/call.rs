@@ -158,6 +158,13 @@ fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
 }
 
 impl Infer<'_> {
+    fn reached_fn_params(&self, item: ItemId, owner: ItemId) -> Arc<Vec<u32>> {
+        // A callback summary needs the local call target types. While collecting
+        // them, avoid recursively requesting summaries for the callees.
+        crate::lower::reached_fn_params(self.db, item, owner, !self.collecting_callback_calls)
+            .clone()
+    }
+
     /// Instantiates the signature of `id`. `m` gives the owner's arguments
     /// and `Self` for a method; `explicit` gives the function's own type
     /// arguments when written.
@@ -293,7 +300,8 @@ impl Infer<'_> {
             .copied()
             .filter(|&i| matches!(sig.params[i].ty, Ty::Param(..)))
             .collect();
-        let forwarded = crate::lower::reached_fn_params(self.db, id, id)
+        let forwarded = self
+            .reached_fn_params(id, id)
             .iter()
             .map(|&k| k as usize)
             .collect();
@@ -598,9 +606,12 @@ impl Infer<'_> {
                 self.skip_args(args);
                 Ty::Error
             }
-            p @ Ty::Param(..) if self.fn_bound(&p).is_some() => {
+            p @ Ty::Param(owner, index, _) if self.fn_bound(&p).is_some() => {
                 // Calling a value whose type has a function bound forwards
                 // its effects to the caller's instantiation.
+                if self.collecting_callback_calls && !self.called_params.contains(&(owner, index)) {
+                    self.called_params.push((owner, index));
+                }
                 let f = self.fn_bound(&p).unwrap();
                 let c = self.callee_of_fn(name, &f, true);
                 self.call(c, args, span, None, want)
@@ -1124,7 +1135,7 @@ impl Infer<'_> {
                 if !c.inst.owner_args.is_empty()
                     && info(self.db, owner).is_some_and(|i| i.kind == ItemKind::Impl)
                 {
-                    for &k in crate::lower::reached_fn_params(self.db, item, owner).iter() {
+                    for &k in self.reached_fn_params(item, owner).iter() {
                         if let Some(witness) = c.inst.owner_args.get(k as usize) {
                             let actual = self.normalize(&self.resolve(witness));
                             if let Ty::Fn(callback) =
@@ -1324,10 +1335,7 @@ impl Infer<'_> {
                                             .iter()
                                             .find(|(method, _)| method == name)
                                             .is_none_or(|(_, method)| {
-                                                crate::lower::reached_fn_params(
-                                                    self.db, *method, imp,
-                                                )
-                                                .contains(k)
+                                                self.reached_fn_params(*method, imp).contains(k)
                                             })
                                     })
                             {
