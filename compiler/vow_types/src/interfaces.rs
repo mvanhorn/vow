@@ -414,7 +414,7 @@ impl Env<'_> {
             if !match_ty(&d.self_ty, &ty, imp, &mut subst) {
                 continue;
             }
-            if self.bounds_hold(imp, d, &subst, depth) {
+            if self.bounds_hold(imp, d, &mut subst, depth) {
                 return Some((imp, subst));
             }
         }
@@ -620,7 +620,7 @@ impl Env<'_> {
                     self.resolve_projections(&inst(p, imp, &subst), depth)
                         .same_argument(&self.resolve_projections(t, depth))
                 })
-                && self.bounds_hold(imp, d, &subst, depth))
+                && self.bounds_hold(imp, d, &mut subst, depth))
             .then_some((imp, subst))
         })
     }
@@ -645,11 +645,84 @@ impl Env<'_> {
         .is_some()
     }
 
+    /// An associated equality can be the only witness for an impl parameter,
+    /// as in `impl[T: Source[Item = U], U: Tag] Outer for Boxed[T]`.
+    fn infer_bound_arguments(
+        &self,
+        imp: ItemId,
+        d: &ImplDef,
+        subst: &mut Vec<Option<Ty>>,
+        depth: u32,
+    ) {
+        let mut pairs = d.generics.eqs.clone();
+        for (subject, bound) in d
+            .generics
+            .params
+            .iter()
+            .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b)))
+            .chain(d.generics.preds.iter().map(|(ty, b)| (ty, b)))
+        {
+            let Bound::Iface { iface, args, assoc } = bound else {
+                continue;
+            };
+            for (name, binding) in assoc {
+                let owner = with_supers(self.db, *iface).into_iter().find(|i| {
+                    interface_def(self.db, *i)
+                        .assoc
+                        .iter()
+                        .any(|n| n == name.as_ref())
+                });
+                let Some(owner) = owner else { continue };
+                let Some(inputs) = find_bound_args(
+                    self.db,
+                    *iface,
+                    args,
+                    subject,
+                    owner,
+                    &mut Vec::new(),
+                    &|_| true,
+                ) else {
+                    continue;
+                };
+                let projection =
+                    Ty::Assoc(subject.clone().into(), owner, name.clone(), inputs.into());
+                pairs.push((projection, binding.clone()));
+            }
+        }
+        loop {
+            let before = subst.iter().flatten().count();
+            for (lhs, rhs) in &pairs {
+                for (source, pattern) in [(lhs, rhs), (rhs, lhs)] {
+                    let source = self.resolve_projections(&inst(source, imp, subst), depth + 1);
+                    if source.has_error() || source.has_unknowns() {
+                        continue;
+                    }
+                    let mut trial = subst.clone();
+                    if match_ty(pattern, &source, imp, &mut trial) {
+                        *subst = trial;
+                    }
+                }
+            }
+            if subst.iter().flatten().count() == before {
+                break;
+            }
+        }
+    }
+
     /// Whether the impl's type parameters, bound to `subst` by matching its
     /// self type, satisfy the impl's bounds.
-    fn bounds_hold(&self, imp: ItemId, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+    fn bounds_hold(
+        &self,
+        imp: ItemId,
+        d: &ImplDef,
+        subst: &mut Vec<Option<Ty>>,
+        depth: u32,
+    ) -> bool {
         if depth > 12 {
             return false;
+        }
+        if (0..d.generics.params.len()).any(|k| subst.get(k).is_none_or(Option::is_none)) {
+            self.infer_bound_arguments(imp, d, subst, depth);
         }
         let resolved = |ty: &Ty| self.resolve_projections(&inst(ty, imp, subst), depth);
         let holds = |arg: &Ty, bd: &Bound| match bd {
@@ -994,8 +1067,11 @@ impl Env<'_> {
                         if d.iface.is_some() {
                             continue;
                         }
-                        if let Some(m) = self.in_impl(imp, d, ty, *h != *head, name) {
-                            return Some(m);
+                        let mut subst = Vec::new();
+                        if *h != *head || match_ty(&d.self_ty, ty, imp, &mut subst) {
+                            if let Some(m) = self.in_impl(imp, d, ty, &subst, name) {
+                                return Some(m);
+                            }
                         }
                     }
                 }
@@ -1011,10 +1087,10 @@ impl Env<'_> {
                     }
                     // An impl whose bounds `ty` does not meet provides
                     // nothing, as in `method_ifaces`.
-                    if !self.bounds_hold(imp, d, &subst, 0) {
+                    if !self.bounds_hold(imp, d, &mut subst, 0) {
                         continue;
                     }
-                    if let Some(m) = self.in_impl(imp, d, ty, false, name) {
+                    if let Some(m) = self.in_impl(imp, d, ty, &subst, name) {
                         return Some(m);
                     }
                     for i in with_supers(self.db, *iface) {
@@ -1056,7 +1132,7 @@ impl Env<'_> {
                 continue;
             }
             // An impl whose bounds `ty` does not meet provides nothing.
-            if d.iface.is_some() && !self.bounds_hold(imp, d, &subst, 0) {
+            if d.iface.is_some() && !self.bounds_hold(imp, d, &mut subst, 0) {
                 continue;
             }
             match &d.iface {
@@ -1100,7 +1176,7 @@ impl Env<'_> {
         imp: ItemId,
         d: &crate::lower::ImplDef,
         ty: &Ty,
-        family: bool,
+        subst: &[Option<Ty>],
         name: &str,
     ) -> Option<MethodRef> {
         let (_, m) = d
@@ -1108,10 +1184,6 @@ impl Env<'_> {
             .iter()
             .chain(d.consts.iter())
             .find(|(n, _)| n == name)?;
-        let mut subst = Vec::new();
-        if !family && !match_ty(&d.self_ty, ty, imp, &mut subst) {
-            return None;
-        }
         let owner_args = (0..d.generics.params.len())
             .map(|k| subst.get(k).cloned().flatten().unwrap_or(Ty::Error))
             .collect();
@@ -1168,7 +1240,7 @@ impl Env<'_> {
                     }
                     let mut subst = Vec::new();
                     if !match_ty(&d.self_ty, ty, imp, &mut subst)
-                        || !self.bounds_hold(imp, d, &subst, depth)
+                        || !self.bounds_hold(imp, d, &mut subst, depth)
                     {
                         continue;
                     }
