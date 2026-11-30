@@ -1,0 +1,19 @@
+// spec: 7.6, 7.7
+interface Tag1 { type Mid }
+interface Tag2 { type Leaf }
+struct A {}
+struct B {}
+impl Tag1 for A { type Mid = (B, Int) }
+impl Tag2 for B { type Leaf = Str }
+struct R {}
+impl Index[Int] for R { type Output = Int; fn index(self, k: Int) -> Int { k } }
+impl[U: Tag1, V: Tag2] Index[(U.Mid, (V.Leaf, U))] for R
+    where U.Mid == (V, Int)
+{
+    type Output = Int
+    fn index(self, k: (U.Mid, (V.Leaf, U))) -> Int { let _ = k; 77 }
+}
+fn wrong() -> Int {
+    R {}[((B {}, 7), (false, A {}))] // error: E0318 @5-37
+}
+fn main() {}

@@ -2924,13 +2924,38 @@ impl Infer<'_> {
                     }
                 }
                 if !candidates.is_empty() {
+                    // Overloaded keys can contain projections whose owners are fixed by
+                    // sibling tuple members or by an implementation's where clauses.
+                    let default_key = self.literal_defaults(&actual_key);
+                    let selected =
+                        if candidates.len() > 1 && !r.has_unknowns() && !default_key.has_unknowns()
+                        {
+                            self.b.index.and_then(|index| {
+                                self.env().impl_with_args(
+                                    &r,
+                                    index,
+                                    std::slice::from_ref(&default_key),
+                                    0,
+                                )
+                            })
+                        } else {
+                            None
+                        };
                     let mut rejected = Vec::new();
                     for (key, output, template) in &candidates {
                         let mut method = template.clone();
                         let def = impl_def(self.db, method.owner);
                         let generics = &def.generics;
                         let saved = (self.vars.clone(), self.kinds.clone());
-                        method.owner_args = generics.params.iter().map(|_| self.fresh()).collect();
+                        let witnesses = selected.as_ref().filter(|(imp, _)| *imp == method.owner);
+                        method.owner_args = (0..generics.params.len())
+                            .map(|i| {
+                                witnesses
+                                    .and_then(|(_, args)| args.get(i))
+                                    .and_then(Clone::clone)
+                                    .unwrap_or_else(|| self.fresh())
+                            })
+                            .collect();
                         let subst = |ty: &Ty| {
                             ty.subst(&|o, i| {
                                 (o == method.owner)
