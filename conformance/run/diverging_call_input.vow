@@ -1,0 +1,9 @@
+// spec: 6.2, 7.3
+interface Accept[K] { fn accept(self, k: K) -> Int }
+fn use_accept[X: Accept[Str]](x: X) -> Int { x.accept("hi") }
+fn generic() -> Int { use_accept(return 17) }
+fn qualified() -> Int { Accept.accept(return 23, "hi") }
+fn observed() -> Int uses io { print(31); 1 }
+fn pair[X: Accept[Str]](first: Int, key: X) -> Int { first + key.accept("hi") }
+fn ordered() -> Int uses io { pair(observed(), return 37) }
+fn main() uses io { print(generic()); print(qualified()); print(ordered()) }

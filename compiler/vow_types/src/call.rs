@@ -988,6 +988,10 @@ impl Infer<'_> {
                 self.err(d);
             }
         }
+        // No implementation or effects are needed when argument evaluation exits.
+        if self.call_input_diverges(args) {
+            return self.never_ty();
+        }
         for (a, b) in &c.eqs {
             let a = self.defer_result_projections(self.resolve(a), span);
             let b = self.defer_result_projections(self.resolve(b), span);
@@ -1521,7 +1525,9 @@ impl Infer<'_> {
             if let Some(m) = self.inferred_interface_method(&r, &name, &ifaces) {
                 let c = self.callee_of(m.item, Some(&m), explicit);
                 let result = self.call(c, args.as_ref(), span, Some((&recv, r)), want);
-                self.validate_interface_call(&m, m.owner, &name, span);
+                if !self.call_input_diverges(args.as_ref()) {
+                    self.validate_interface_call(&m, m.owner, &name, span);
+                }
                 return result;
             }
         }
@@ -1762,8 +1768,20 @@ impl Infer<'_> {
         c.self_inout = None;
         c.name = format!("{iname}.{name}");
         let t = self.call(c, args, span, None, want);
-        self.validate_interface_call(&m, iface, name, span);
+        if !self.call_input_diverges(args) {
+            self.validate_interface_call(&m, iface, name, span);
+        }
         t
+    }
+
+    fn call_input_diverges(&self, args: Option<&SyntaxNode>) -> bool {
+        args.into_iter()
+            .flat_map(|list| list.children_of(ARG))
+            .filter_map(|arg| exprs(&arg).next())
+            .any(|expr| {
+                let span = expr.span();
+                self.diverging_values.contains(&(span.start, span.end))
+            })
     }
 
     fn validate_interface_call(&mut self, m: &MethodRef, iface: ItemId, name: &str, span: Span) {
@@ -2486,7 +2504,7 @@ impl Infer<'_> {
                 }
                 c.name = format!("{}.{name}", self.show(&r));
                 let result = self.call(c, args, span, None, want);
-                if inferred {
+                if inferred && !self.call_input_diverges(args) {
                     self.validate_interface_call(&m, m.owner, name, span);
                 }
                 result
