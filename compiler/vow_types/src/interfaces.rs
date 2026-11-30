@@ -760,6 +760,17 @@ impl Env<'_> {
                 .then(|| subst.get(i as usize).cloned().flatten())
                 .flatten()
         });
+        // Matching projections preserve a known witness even when normalization
+        // would erase it. The complete arguments and bounds are checked afterward.
+        let mut has_projection = false;
+        actual.walk(&mut |ty| has_projection |= matches!(ty, Ty::Assoc(..)));
+        if has_projection && !actual.has_unknowns() && !actual.has_error() {
+            let mut symbolic = subst.clone();
+            if match_ty(&partially_bound, actual, imp, &mut symbolic) {
+                *subst = symbolic;
+                return;
+            }
+        }
         let pattern = self.resolve_projections(&partially_bound, depth);
         let actual = self.resolve_projections(actual, depth);
         let mut trial = subst.clone();

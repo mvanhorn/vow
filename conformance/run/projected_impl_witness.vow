@@ -1,0 +1,19 @@
+// spec: 7.3, 7.4
+interface Tag { type Key; fn code() -> Int }
+interface Outer[A] { fn get(self) -> Int }
+struct S {}
+impl[U: Tag] Outer[U.Key] for S { fn get(self) -> Int { U.code() } }
+struct Reader[T] { value: T }
+impl[T: Tag, K: Outer[T.Key]] Index[K] for Reader[T] {
+    type Output = Int
+    fn index(self, k: K) -> Int { k.get() }
+}
+fn generic[T: Tag](r: Reader[T]) -> Int { r[S {}] }
+struct First {}
+struct Second {}
+impl Tag for First { type Key = Int; fn code() -> Int { 11 } }
+impl Tag for Second { type Key = Int; fn code() -> Int { 22 } }
+fn main() uses io {
+    print(generic(Reader { value: First {} }))
+    print(generic(Reader { value: Second {} }))
+}

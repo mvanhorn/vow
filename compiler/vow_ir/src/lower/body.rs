@@ -1691,7 +1691,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
                     && !owner_args.is_empty()
                     && matches!(st, Ty::Named(..) | Ty::Tuple(..) | Ty::Fn(_))
                 {
-                    let selected = self.l.env().impl_with_args(st, o, &owner_args, 0);
+                    let evidence: Vec<_> =
+                        inst.owner_args.iter().map(|t| self.sub.apply(t)).collect();
+                    let selected = self.l.env().impl_with_args(st, o, &evidence, 0);
                     if let Some((imp, subst)) = selected {
                         let def = vow_types::lower::impl_def(self.l.db, imp);
                         if let Some((_, method)) = def.methods.iter().find(|(n, _)| n == &name) {
