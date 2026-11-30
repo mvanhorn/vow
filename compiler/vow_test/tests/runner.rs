@@ -56,7 +56,7 @@ fn diagnostics(entries: &[(&str, &str, &str, u32)]) -> ProcessOutput {
 /// A fresh suite directory holding `files` (path relative to the suite).
 fn suite(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("runner")
+        .join(format!("runner-{}", std::process::id()))
         .join(name);
     let _ = fs::remove_dir_all(&root);
     for (path, text) in files {
