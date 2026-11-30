@@ -1,0 +1,22 @@
+// spec: 8.5
+interface Source {
+    type Item
+    fn tag(self) -> Int
+    fn item(self) -> Self.Item
+}
+interface Outer[K] { fn call_it(self, x: Int) -> Int uses * }
+struct FnSrc {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Source for FnSrc {
+    type Item = fn(Int) -> Int uses io
+    fn tag(self) -> Int { 10 }
+    fn item(self) -> fn(Int) -> Int uses io { noisy }
+}
+struct Boxed[T] { value: T }
+impl[T: Source[Item = F], F: fn(Int) -> Int] Outer[Int] for Boxed[T] {
+    fn call_it(self, x: Int) -> Int { self.value.tag() + x }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader { type Output = Int; fn index(self, k: K) -> Int { k.call_it(5) } }
+fn pure() -> Int { Reader {}[Boxed { value: FnSrc {} }] }
+fn main() uses io { print(pure()) }

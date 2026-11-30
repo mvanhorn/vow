@@ -1285,7 +1285,8 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
         &n,
         &mut Vec::new(),
         &mut Vec::new(),
-        &mut |name, fields, annotation| {
+        None,
+        &mut |name, fields, annotation, accessor| {
             let ty = match annotation {
                 Some(call) if call.kind() == METHOD_CALL_EXPR => (|| {
                     let receiver = call.children().next()?;
@@ -1343,9 +1344,35 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
                         crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
                     });
                     let Some(next) = cx.field_type(&reached, field) else {
-                        break;
+                        mentions(&reached, &mut out);
+                        return;
                     };
                     reached = next;
+                }
+                // A pure interface accessor returning plain data cannot invoke
+                // or return a callback supplied by the receiver's bounds.
+                if let (Ty::Param(..), Some(accessor)) = (&reached, accessor) {
+                    let env = crate::interfaces::Env {
+                        db,
+                        b: &b(db),
+                        params: &generics.params,
+                        preds: &generics.preds,
+                        eqs: &generics.eqs,
+                    };
+                    if let Some(method) = env.method(&reached, accessor) {
+                        let target = &fn_sig(db, method.item).sig;
+                        let cx = patterns.get_or_insert_with(|| {
+                            crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
+                        });
+                        if target.self_param == Some(false)
+                            && target.params.is_empty()
+                            && !target.star
+                            && target.effects.is_empty()
+                            && cx.data_result_type(&target.ret, false, &mut Vec::new())
+                        {
+                            return;
+                        }
+                    }
                 }
                 mentions(&reached, &mut out);
             }
@@ -1398,7 +1425,8 @@ fn collect_parameter_uses(
     node: &SyntaxNode,
     locals: &mut Vec<(String, Option<SyntaxNode>)>,
     fields: &mut Vec<String>,
-    visit: &mut impl FnMut(&str, &[String], Option<&SyntaxNode>),
+    accessor: Option<&str>,
+    visit: &mut impl FnMut(&str, &[String], Option<&SyntaxNode>, Option<&str>),
 ) {
     if node.kind() == FIELD_EXPR {
         if let (Some(base), Some(field)) = (
@@ -1406,7 +1434,7 @@ fn collect_parameter_uses(
             node.child_tokens().filter(|t| t.kind() == IDENT).last(),
         ) {
             fields.push(field.text().to_string());
-            collect_parameter_uses(&base, locals, fields, visit);
+            collect_parameter_uses(&base, locals, fields, accessor, visit);
             fields.pop();
             return;
         }
@@ -1420,16 +1448,19 @@ fn collect_parameter_uses(
     };
     if let Some(name) = name {
         match locals.iter().rev().find(|(local, _)| local == &name) {
-            Some((_, Some(annotation))) => visit(&name, fields, Some(annotation)),
+            Some((_, Some(annotation))) => visit(&name, fields, Some(annotation), accessor),
             Some((_, None)) => {}
-            None => visit(&name, fields, None),
+            None => visit(&name, fields, None, accessor),
         }
     }
     let start = locals.len();
     // Only consecutive field selections describe the binding being read.
     // Calls, indexing and other expressions evaluate their children separately.
     let mut inner_fields = Vec::new();
-    for child in node.children() {
+    let method = (node.kind() == METHOD_CALL_EXPR)
+        .then(|| node.child_tokens().find(|t| t.kind() == IDENT))
+        .flatten();
+    for (index, child) in node.children().enumerate() {
         // Discarding a binding or one of its fields cannot invoke a callback.
         // Keep walking through evaluated receivers, such as make(f).field.
         if node.kind() == LET_STMT && node.child(WILDCARD_PAT).is_some() {
@@ -1451,6 +1482,13 @@ fn collect_parameter_uses(
                 fields
             } else {
                 &mut inner_fields
+            },
+            if node.kind() == PAREN_EXPR {
+                accessor
+            } else if index == 0 {
+                method.as_ref().map(|t| t.text())
+            } else {
+                None
             },
             visit,
         );
