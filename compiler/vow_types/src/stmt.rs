@@ -1199,6 +1199,7 @@ impl Infer<'_> {
             break_scope: false,
             break_star: None,
             break_unsendable: None,
+            unresolved_break_capture: None,
             discard_break: self
                 .discarded_break_leaves
                 .get(&(n.span().start, n.span().end))
@@ -1232,6 +1233,11 @@ impl Infer<'_> {
         if let Some(capture) = lp.break_unsendable.filter(|_| !discard) {
             let sp = n.trimmed_span();
             self.block_unsendable.insert((sp.start, sp.end), capture);
+        }
+        if let Some(capture) = lp.unresolved_break_capture.filter(|_| !discard) {
+            let sp = n.trimmed_span();
+            self.unresolved_loop_captures
+                .insert((sp.start, sp.end), capture);
         }
         // A spawn earlier in the body than an assignment that makes the
         // value unsendable sends it on the next iteration (13.8).
@@ -1510,6 +1516,9 @@ impl Infer<'_> {
                     };
                     if let Some(bad) = capture {
                         self.loops[i].break_unsendable = Some(bad);
+                    }
+                    if t.has_unknowns() && self.loops[i].unresolved_break_capture.is_none() {
+                        self.loops[i].unresolved_break_capture = self.fn_value_unsendable(v);
                     }
                     self.record_break(i, Some(t), v.trimmed_span());
                     self.loops[i].break_scope |= self.captures_scope(v);

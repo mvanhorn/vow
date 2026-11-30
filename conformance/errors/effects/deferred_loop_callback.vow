@@ -1,0 +1,15 @@
+// spec: 3.8, 4.11
+import task
+fn take_send[F: fn() + Send](f: F) { f() }
+fn test_fn() uses task {
+    task.scope(fn(s) {
+        var opt = None
+        take_send(loop { // error: E0901 @19-9:10
+            break opt.unwrap()
+        })
+        opt = Some(fn() { let _ = s })
+    })
+}
+fn main() {}
+fn noop() {}
+fn named_callback() { take_send(loop { break (noop) }) }

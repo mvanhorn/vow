@@ -100,6 +100,7 @@ pub struct LoopCx {
     pub is_loop: bool,
     pub broke: bool,
     pub discard_break: Option<SyntaxNode>,
+    pub unresolved_break_capture: Option<(String, String)>,
     pub break_scope: bool,
     pub break_star: Option<String>,
     pub break_unsendable: Option<(String, String)>,
@@ -219,6 +220,7 @@ pub struct Infer<'a> {
     pub closure_unsendable: HashMap<(u32, u32), (String, String)>,
     /// What a block's tail value captures, recorded before the block's
     /// locals go out of scope (3.8, 13.2).
+    pub unresolved_loop_captures: HashMap<(u32, u32), (String, String)>,
     pub block_unsendable: HashMap<(u32, u32), (String, String)>,
     /// The first `uses *` (or forwarded, function-bounded) parameter a
     /// closure or local read captures, by its span; such a closure cannot
@@ -321,6 +323,7 @@ impl<'a> Infer<'a> {
             last_call_effects: Effects::NONE,
             method_name: None,
             closure_unsendable: HashMap::new(),
+            unresolved_loop_captures: HashMap::new(),
             block_unsendable: HashMap::new(),
             value_star: HashMap::new(),
             scope_values: Default::default(),

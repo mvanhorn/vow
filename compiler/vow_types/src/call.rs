@@ -1988,7 +1988,17 @@ impl Infer<'_> {
                 .find_map(|c| self.value_unsendable_in(&c, strict)),
             LOOP_EXPR => {
                 let sp = e.trimmed_span();
-                self.block_unsendable.get(&(sp.start, sp.end)).cloned()
+                let key = (sp.start, sp.end);
+                self.block_unsendable
+                    .get(&key)
+                    .or_else(|| {
+                        if strict {
+                            self.unresolved_loop_captures.get(&key)
+                        } else {
+                            None
+                        }
+                    })
+                    .cloned()
             }
             // `Type.f` or `module.f`: a named function captures nothing; a
             // field of a value holds a function value of unknown origin.
