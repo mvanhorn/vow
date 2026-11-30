@@ -15,4 +15,11 @@ impl[K: Outer[Int]] Index[K] for Reader {
     type Output = Int
     fn index(self, key: K) -> Int { key.get() }
 }
-fn main() uses io { print(Reader {}[Boxed { value: Src {} }]) }
+struct Nested { value: Boxed[Src] }
+fn reset(inout x: Src) { x = Src {} }
+fn nested() -> Int {
+    var n = Nested { value: Boxed { value: Src {} } }
+    reset(inout n.value.value)
+    Reader {}[n.value]
+}
+fn main() uses io { print(Reader {}[Boxed { value: Src {} }]); print(nested()) }
