@@ -588,6 +588,7 @@ impl Env<'_> {
             Ty::Tuple(_) | Ty::Fn(_) => {
                 self.match_impl_args(idx.other.iter().copied(), ty, (iface, iface), args, depth)
             }
+            Ty::Param(..) | Ty::Assoc(..) => self.blanket_with_args(ty, iface, args, depth),
             _ => None,
         }
     }
@@ -1384,13 +1385,14 @@ impl Env<'_> {
         args: &[Ty],
         depth: u32,
     ) -> Option<Ty> {
-        if matches!(base, Ty::Named(..) | Ty::Tuple(..) | Ty::Fn(_)) {
-            if !args.is_empty() {
-                if base.has_unknowns() || args.iter().any(Ty::has_unknowns) {
-                    return None;
-                }
-                return self.selected_assoc(base, iface, args, name, depth);
+        if depth > 12 {
+            return None;
+        }
+        if !args.is_empty() && matches!(base, Ty::Named(..) | Ty::Tuple(..) | Ty::Fn(_)) {
+            if base.has_unknowns() || args.iter().any(Ty::has_unknowns) {
+                return None;
             }
+            return self.selected_assoc(base, iface, args, name, depth);
         }
         if !args.is_empty() && matches!(base, Ty::Param(..) | Ty::Assoc(..)) {
             return self
@@ -1409,23 +1411,22 @@ impl Env<'_> {
                     else {
                         return None;
                     };
-                    find_bound_args(
-                        self.db,
+                    if !self.bound_has_args(
                         *declared,
                         inputs,
                         base,
-                        iface,
+                        (iface, args),
                         &mut Vec::new(),
-                        &|found| {
-                            found.len() == args.len()
-                                && found.iter().zip(args).all(|(a, b)| a.same_argument(b))
-                        },
-                    )?;
+                        depth + 1,
+                    ) {
+                        return None;
+                    }
                     assoc
                         .iter()
                         .find(|(n, _)| n.as_ref() == name)
                         .map(|(_, t)| t.clone())
-                });
+                })
+                .or_else(|| self.selected_assoc(base, iface, args, name, depth + 1));
         }
         self.assoc_at(base, iface, name, depth)
     }

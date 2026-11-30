@@ -1,0 +1,14 @@
+// spec: 7.4, 7.6
+interface Tag {}
+interface Source[K] { type Item }
+struct Marked {}
+impl[X: Tag] Source[Int] for X { type Item = Marked }
+struct Direct {}
+impl[K: Source[Int, Item = Int]] Index[K] for Direct {
+    type Output = Int
+    fn index(self, k: K) -> Int { let _ = k; 1 }
+}
+fn f[T: Tag](v: T) -> Int { Direct {}[v] } // error: E0301 @29-41
+struct A {}
+impl Tag for A {}
+fn main() uses io { print(f(A {})) }

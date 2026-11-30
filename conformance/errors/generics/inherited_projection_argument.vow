@@ -1,0 +1,17 @@
+// spec: 7.4, 7.6
+interface Tag { type Key }
+interface Source[K] { type Item }
+interface KeySource[U: Tag]: Source[U.Key] {}
+struct Marked {}
+struct Other {}
+impl Tag for Marked { type Key = Int }
+struct Direct {}
+impl[K: Source[Str, Item = Other]] Index[K] for Direct {
+    type Output = Int
+    fn index(self, k: K) -> Int { let _ = k; 1 }
+}
+fn f[T: KeySource[Marked, Item = Other]](v: T) -> Int { Direct {}[v] } // error: E0301 @57-69, E0307 @57-69
+struct M {}
+impl Source[Int] for M { type Item = Other }
+impl KeySource[Marked] for M {}
+fn main() uses io { print(f(M {})) }
