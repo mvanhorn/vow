@@ -1,0 +1,48 @@
+// spec: 3.2, 5.9, 10.2, 13.5
+import task
+fn wrong_try() {
+    var opt = None
+    let _ = opt.unwrap()? // error: E0309 @25-26
+    opt = Some(Some(1))
+}
+fn wrong_message() uses task {
+    let (tx, rx) = task.channel[Int](1)
+    var opt = None
+    select {
+        recv(opt.unwrap()) -> Some(x) => {
+            let _y: Str = x // error: E0301 @27-28
+        },
+        default => {},
+    }
+    let _ = tx.send(1)
+    opt = Some(rx)
+}
+fn wrong_send() uses task {
+    let (tx, _rx) = task.channel[Int](1)
+    var opt = None
+    select {
+        send(opt.unwrap(), "not an int") => {}, // error: E0301 @28-40
+        default => {},
+    }
+    opt = Some(tx)
+}
+fn wrong_timeout() uses task, clock {
+    var opt = None
+    select {
+        after(opt.unwrap()) => {}, // error: E0301 @15-27
+        default => {},
+    }
+    opt = Some("not a duration")
+}
+enum Color { Red, Blue }
+fn missing_color() -> Int {
+    var opt = None
+    let r = match opt.unwrap() { // error: E0506 @13-18
+        _ if false => 1,
+    }
+    opt = Some(Color.Red)
+    r
+}
+fn main() {
+    var x // error: E0308 @9-10
+}

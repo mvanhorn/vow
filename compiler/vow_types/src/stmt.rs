@@ -186,7 +186,19 @@ impl Infer<'_> {
             }
             (None, Some(v)) => self.expr(v, None),
             (Some(a), None) => a.clone(),
-            (None, None) => self.fresh(),
+            (None, None) => {
+                if let Some(binding) = &pat {
+                    self.err(
+                        Diagnostic::error(
+                            "E0308",
+                            self.loc(binding.trimmed_span()),
+                            "a binding without an initializer needs a type annotation",
+                        )
+                        .note("declare its type before assigning a value (3.2)"),
+                    );
+                }
+                Ty::Error
+            }
         };
         let mut pending_span = None;
         if ann.is_none() && value.is_some() {
@@ -224,7 +236,11 @@ impl Infer<'_> {
             let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
             // A closure that captures something not sendable stays so when
             // it is named (3.8).
-            let value_type = self.dispatch_type(&t, p.trimmed_span());
+            let value_type = if value.is_some() {
+                self.dispatch_type(&t, p.trimmed_span())
+            } else {
+                self.resolve(&t)
+            };
             if let Some(expr) = value
                 .as_ref()
                 .filter(|expr| matches!(expr.kind(), CALL_EXPR | METHOD_CALL_EXPR | INDEX_EXPR))
@@ -985,6 +1001,7 @@ impl Infer<'_> {
         };
         let discard = std::mem::take(&mut self.discard_tail);
         let st = self.expr(&scrut, None);
+        let st = self.dispatch_type(&st, scrut.trimmed_span());
         let scrutinee_diverges = std::mem::take(&mut self.diverged);
         let prior_unreachable = self.flow_unreachable;
         self.flow_unreachable |= scrutinee_diverges;
@@ -1632,7 +1649,11 @@ impl Infer<'_> {
                 self.flow_unreachable |= header_diverges;
                 let t = self.expr(a, elem.as_ref());
                 header_diverges |= self.diverged;
-                arg_tys.push(t);
+                arg_tys.push(if i == 0 {
+                    self.dispatch_type(&t, a.trimmed_span())
+                } else {
+                    t
+                });
             }
             let arity = match kw.as_str() {
                 "recv" | "after" => Some(1),

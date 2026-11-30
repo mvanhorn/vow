@@ -3204,7 +3204,7 @@ impl Infer<'_> {
             return Ty::Error;
         };
         let t = self.expr(&e, None);
-        let r = self.resolve(&t);
+        let r = self.dispatch_type(&t, n.trimmed_span());
         let ret = if self.closures.is_empty() {
             self.resolve(&self.ret.clone())
         } else {
