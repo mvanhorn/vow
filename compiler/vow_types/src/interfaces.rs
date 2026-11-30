@@ -1219,8 +1219,9 @@ impl Env<'_> {
                             continue;
                         }
                         let mut subst = Vec::new();
+                        // Preserve method lookup during recovery from an invalid receiver type.
                         if (*h != *head || match_ty(&d.self_ty, ty, imp, &mut subst))
-                            && self.bounds_hold(imp, d, &mut subst, 0)
+                            && (ty.has_error() || self.bounds_hold(imp, d, &mut subst, 0))
                         {
                             if let Some(m) = self.in_impl(imp, d, ty, &subst, name) {
                                 return Some(m);
