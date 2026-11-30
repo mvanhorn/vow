@@ -158,6 +158,17 @@ fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
 }
 
 impl Infer<'_> {
+    fn record_forwarded_callbacks(&mut self, item: ItemId, owner: ItemId, args: &[Ty]) {
+        for (index, ty) in args.iter().enumerate() {
+            if let Ty::Param(source, k, _) = self.normalize(&self.resolve(ty)) {
+                let edge = ((source, k), item, (owner, index as u32));
+                if !self.callback_calls.forwarded.contains(&edge) {
+                    self.callback_calls.forwarded.push(edge);
+                }
+            }
+        }
+    }
+
     fn reached_fn_params(&self, item: ItemId, owner: ItemId) -> Arc<Vec<u32>> {
         // A callback summary needs the local call target types. While collecting
         // them, avoid recursively requesting summaries for the callees.
@@ -609,8 +620,10 @@ impl Infer<'_> {
             p @ Ty::Param(owner, index, _) if self.fn_bound(&p).is_some() => {
                 // Calling a value whose type has a function bound forwards
                 // its effects to the caller's instantiation.
-                if self.collecting_callback_calls && !self.called_params.contains(&(owner, index)) {
-                    self.called_params.push((owner, index));
+                if self.collecting_callback_calls
+                    && !self.callback_calls.direct.contains(&(owner, index))
+                {
+                    self.callback_calls.direct.push((owner, index));
                 }
                 let f = self.fn_bound(&p).unwrap();
                 let c = self.callee_of_fn(name, &f, true);
@@ -894,6 +907,13 @@ impl Infer<'_> {
                 }
                 t
             };
+            if charge_arg && self.collecting_callback_calls {
+                if let Ty::Param(owner, index, _) = self.normalize(&self.resolve(&at)) {
+                    if !self.callback_calls.direct.contains(&(owner, index)) {
+                        self.callback_calls.direct.push((owner, index));
+                    }
+                }
+            }
             if let (Ty::Fn(callback), Some(id)) = (self.resolve(&at), c.item) {
                 let sig = &fn_sig(self.db, id).sig;
                 let offset = c.params.len().saturating_sub(sig.params.len());
@@ -1122,6 +1142,14 @@ impl Infer<'_> {
             let actual = self.fn_bound(&actual).map(Ty::Fn).unwrap_or(actual);
             if !self.unify(&actual, required) {
                 self.mismatch(&actual, required, span);
+            }
+        }
+        if self.collecting_callback_calls {
+            if let Some(item) = c.item {
+                self.record_forwarded_callbacks(item, item, &c.generic_args);
+                if let Some(owner) = fn_sig(self.db, item).sig.owner {
+                    self.record_forwarded_callbacks(item, owner, &c.inst.owner_args);
+                }
             }
         }
         // The functions the callee's bounded type parameters stand for (8.5).

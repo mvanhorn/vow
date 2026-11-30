@@ -115,7 +115,7 @@ pub fn typed(db: &dyn Db, id: ItemId) -> crate::record::TypedBody {
         ItemKind::Const | ItemKind::AssocConst => {
             check_body(db, id, &n, &it.name, BodyKind::Const, BodyOutput::Record)
         }
-        _ => (Vec::new(), None, Vec::new()),
+        _ => (Vec::new(), None, CallbackCalls::default()),
     };
     crate::record::TypedBody {
         rec: rec.map(|r| *r).unwrap_or_default(),
@@ -142,8 +142,16 @@ enum BodyOutput {
     CallbackCalls,
 }
 
+pub type CallbackParam = (ItemId, u32);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CallbackCalls {
+    pub direct: Vec<CallbackParam>,
+    pub forwarded: Vec<(CallbackParam, ItemId, CallbackParam)>,
+}
+
 #[salsa::tracked]
-pub fn called_callback_params(db: &dyn Db, id: ItemId) -> Arc<Vec<(ItemId, u32)>> {
+pub fn callback_calls(db: &dyn Db, id: ItemId) -> Arc<CallbackCalls> {
     let (Some(it), Some(n)) = (info(db, id), syntax(db, id)) else {
         return Arc::default();
     };
@@ -160,11 +168,35 @@ pub fn called_callback_params(db: &dyn Db, id: ItemId) -> Arc<Vec<(ItemId, u32)>
     )
 }
 
-type Checked = (
-    Vec<Diag>,
-    Option<Box<crate::record::Record>>,
-    Vec<(ItemId, u32)>,
-);
+/// Follow substitutions through helper calls. Visiting each item/parameter pair
+/// once handles recursive wrappers without introducing recursive Salsa queries.
+pub fn calls_callback(db: &dyn Db, item: ItemId, param: CallbackParam) -> bool {
+    let mut work = vec![(item, param)];
+    let mut visited = std::collections::HashSet::new();
+    while let Some((item, param)) = work.pop() {
+        if !visited.insert((item, param)) {
+            continue;
+        }
+        let calls = callback_calls(db, item);
+        if calls.direct.contains(&param) {
+            return true;
+        }
+        for &(source, target, destination) in &calls.forwarded {
+            if source == param {
+                if !fn_sig(db, target).sig.has_body
+                    && crate::lower::reached_fn_params(db, target, destination.0, false)
+                        .contains(&destination.1)
+                {
+                    return true;
+                }
+                work.push((target, destination));
+            }
+        }
+    }
+    false
+}
+
+type Checked = (Vec<Diag>, Option<Box<crate::record::Record>>, CallbackCalls);
 
 fn check_body(
     db: &dyn Db,
@@ -252,7 +284,7 @@ fn check_body(
                 cx.diags
                     .extend(crate::consts::const_checks(db, id, &cx.const_refs));
             }
-            return (cx.diags, cx.rec, cx.called_params);
+            return (cx.diags, cx.rec, cx.callback_calls);
         }
     }
 }

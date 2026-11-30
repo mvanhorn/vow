@@ -1396,8 +1396,8 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId, typed: bool) ->
         }
     }
     if typed {
-        for &(source, k) in crate::body::called_callback_params(db, id).iter() {
-            if source == owner && !out.contains(&k) {
+        for &k in &bounded {
+            if !out.contains(&k) && crate::body::calls_callback(db, id, (owner, k)) {
                 out.push(k);
             }
         }

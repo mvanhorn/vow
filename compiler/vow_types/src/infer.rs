@@ -250,7 +250,7 @@ pub struct Infer<'a> {
     pub plain_call_results: std::collections::HashSet<(u32, u32)>,
     /// Decisions kept for code generation, when requested.
     pub collecting_callback_calls: bool,
-    pub called_params: Vec<(ItemId, u32)>,
+    pub callback_calls: crate::body::CallbackCalls,
     pub rec: Option<Box<crate::record::Record>>,
 }
 
@@ -346,7 +346,7 @@ impl<'a> Infer<'a> {
             callback_aliases: Default::default(),
             plain_call_results: Default::default(),
             collecting_callback_calls: false,
-            called_params: Vec::new(),
+            callback_calls: Default::default(),
             rec: None,
         }
     }

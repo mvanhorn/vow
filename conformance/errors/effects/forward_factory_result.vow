@@ -1,0 +1,18 @@
+// spec: 8.5
+interface Factory { type Item; fn make() -> Self.Item }
+struct Loud {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Factory for Loud {
+    type Item = fn(Int) -> Int uses io
+    fn make() -> fn(Int) -> Int uses io { noisy }
+}
+fn relay[G: fn(Int) -> Int](g: G, x: Int) -> Int {
+    if x < 0 { return step[G](g, 0) }
+    g(x)
+}
+fn step[G: fn(Int) -> Int](g: G, x: Int) -> Int { relay[G](g, x) }
+fn apply[T: Factory[Item = F], F: fn(Int) -> Int](x: Int) -> Int {
+    step[F](T.make(), x)
+}
+fn pure() -> Int { apply[Loud, fn(Int) -> Int uses io](5) } // error: E0404 @20-58
+fn main() {}
