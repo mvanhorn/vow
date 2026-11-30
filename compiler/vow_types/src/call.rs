@@ -1842,31 +1842,6 @@ impl Infer<'_> {
             self.err(d);
             return;
         }
-        // Inside a loop, remember the function-typed locals sent here; an
-        // assignment later in the body is checked when the loop ends.
-        if !self.loops.is_empty() {
-            let mut names: Vec<SyntaxNode> = vec![e.clone()];
-            names.extend(e.descendants().filter(|d| d.kind() == PATH_EXPR));
-            for p in names.into_iter().filter(|d| d.kind() == PATH_EXPR) {
-                let name = p.text().trim().to_string();
-                if let Some(at) = self.find_local(&name) {
-                    // Only uses that resolved to this local, not to one
-                    // declared inside the spawned closure and since popped.
-                    let ps = p.trimmed_span();
-                    let decl = self.local(at).span;
-                    let same = self
-                        .use_decl
-                        .get(&(ps.start, ps.end))
-                        .is_none_or(|d| *d == (decl.start, decl.end));
-                    if same && matches!(self.resolve(&self.local(at).ty), Ty::Fn(_)) {
-                        let sp = e.trimmed_span();
-                        if let Some(lp) = self.loops.last_mut() {
-                            lp.spawned.push((at, name.clone(), sp));
-                        }
-                    }
-                }
-            }
-        }
         // The result crosses back through `join` (13.3).
         if let Ty::Named(_, targs) = self.resolve(task) {
             if let Some(rt) = targs.first() {

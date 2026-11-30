@@ -1,0 +1,14 @@
+// spec: 13.8
+// mode: check
+import task
+fn again() uses task {
+    task.scope(fn(s) {
+        var cb = fn() {}
+        for _ in 0..2 {
+            cb = fn() {}
+            let _ = s.spawn(cb)
+            cb = fn() { let _ = s }
+        }
+    })
+}
+fn main() {}
