@@ -1,0 +1,41 @@
+// spec: 7.6, 7.7
+interface Source[K] { type Item }
+interface IntSource: Source[Int] {}
+interface Outer[K] { fn get(self) -> Int }
+struct Marked {}
+struct Other {}
+struct Multi {}
+impl Source[Str] for Multi { type Item = Marked }
+impl Source[Int] for Multi { type Item = Other }
+impl IntSource for Multi {}
+struct Boxed[T] { value: T }
+impl[T: IntSource[Item = Marked]] Outer[Int] for Boxed[T] {
+    fn get(self) -> Int { 7 }
+}
+struct NoWitness {}
+impl[U, V] Outer[Int] for NoWitness where U == V {
+    fn get(self) -> Int { let xs: [U] = []; xs.len() }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.get() }
+}
+interface Tag {}
+interface Marker[T] {}
+struct Bar {}
+impl[X: Tag] Marker[X] for Bar {}
+struct Wrapped[T] { value: T }
+impl[T: Marker[U], U] Outer[Int] for Wrapped[T] {
+    fn get(self) -> Int { 7 }
+}
+struct TaggedBox[T] { value: T }
+impl[T: IntSource[Item = U], U: Tag] Outer[Int] for TaggedBox[T] {
+    fn get(self) -> Int { 11 }
+}
+fn main() {
+    let _ = Reader {}[Boxed { value: Multi {} }] // error: E0307 @13-49
+    let _ = Reader {}[NoWitness {}] // error: E0307 @13-36
+    let _ = Reader {}[Wrapped { value: Bar {} }] // error: E0307 @13-49
+    let _ = Reader {}[TaggedBox { value: Multi {} }] // error: E0307 @13-53
+}

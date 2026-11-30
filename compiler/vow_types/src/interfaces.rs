@@ -605,22 +605,28 @@ impl Env<'_> {
             if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
                 return None;
             }
-            (iargs.len() == args.len()
-                && iargs.iter().zip(args).all(|(p, t)| {
-                    let partially_bound = p.subst(&|owner, i| {
-                        (owner == imp)
-                            .then(|| subst.get(i as usize).cloned().flatten())
-                            .flatten()
-                    });
-                    let pattern = self.resolve_projections(&partially_bound, depth);
-                    let actual = self.resolve_projections(t, depth);
-                    match_ty(&pattern, &actual, imp, &mut subst)
-                })
-                && iargs.iter().zip(args).all(|(p, t)| {
-                    self.resolve_projections(&inst(p, imp, &subst), depth)
-                        .same_argument(&self.resolve_projections(t, depth))
-                })
-                && self.bounds_hold(imp, d, &mut subst, depth))
+            if depth > 12 || iargs.len() != args.len() {
+                return None;
+            }
+            // Interface arguments and associated equalities can each supply a
+            // parameter required by the other. Match until no new witness appears.
+            loop {
+                let before = subst.iter().flatten().count();
+                for (pattern, actual) in iargs.iter().zip(args) {
+                    self.infer_pattern(imp, pattern, actual, &mut subst, depth);
+                }
+                if subst.iter().flatten().count() < d.generics.params.len() {
+                    self.infer_bound_arguments(imp, d, &mut subst, depth);
+                }
+                let after = subst.iter().flatten().count();
+                if after == before || after == d.generics.params.len() {
+                    break;
+                }
+            }
+            (iargs.iter().zip(args).all(|(p, t)| {
+                self.resolve_projections(&inst(p, imp, &subst), depth)
+                    .same_argument(&self.resolve_projections(t, depth))
+            }) && self.bounds_hold(imp, d, &mut subst, depth))
             .then_some((imp, subst))
         })
     }
@@ -645,6 +651,48 @@ impl Env<'_> {
         .is_some()
     }
 
+    fn infer_pattern(
+        &self,
+        imp: ItemId,
+        pattern: &Ty,
+        actual: &Ty,
+        subst: &mut Vec<Option<Ty>>,
+        depth: u32,
+    ) {
+        let partially_bound = pattern.subst(&|owner, i| {
+            (owner == imp)
+                .then(|| subst.get(i as usize).cloned().flatten())
+                .flatten()
+        });
+        let pattern = self.resolve_projections(&partially_bound, depth);
+        let actual = self.resolve_projections(actual, depth);
+        let mut trial = subst.clone();
+        if !actual.has_error() && match_ty(&pattern, &actual, imp, &mut trial) {
+            *subst = trial;
+        }
+    }
+
+    fn bound_projection(&self, subject: &Ty, iface: ItemId, args: &[Ty], name: &str) -> Option<Ty> {
+        let owner = with_supers(self.db, iface)
+            .into_iter()
+            .find(|i| interface_def(self.db, *i).assoc.iter().any(|n| n == name))?;
+        let inputs = find_bound_args(
+            self.db,
+            iface,
+            args,
+            subject,
+            owner,
+            &mut Vec::new(),
+            &|_| true,
+        )?;
+        Some(Ty::Assoc(
+            subject.clone().into(),
+            owner,
+            name.into(),
+            inputs.into(),
+        ))
+    }
+
     /// An associated equality can be the only witness for an impl parameter,
     /// as in `impl[T: Source[Item = U], U: Tag] Outer for Boxed[T]`.
     fn infer_bound_arguments(
@@ -666,26 +714,9 @@ impl Env<'_> {
                 continue;
             };
             for (name, binding) in assoc {
-                let owner = with_supers(self.db, *iface).into_iter().find(|i| {
-                    interface_def(self.db, *i)
-                        .assoc
-                        .iter()
-                        .any(|n| n == name.as_ref())
-                });
-                let Some(owner) = owner else { continue };
-                let Some(inputs) = find_bound_args(
-                    self.db,
-                    *iface,
-                    args,
-                    subject,
-                    owner,
-                    &mut Vec::new(),
-                    &|_| true,
-                ) else {
+                let Some(projection) = self.bound_projection(subject, *iface, args, name) else {
                     continue;
                 };
-                let projection =
-                    Ty::Assoc(subject.clone().into(), owner, name.clone(), inputs.into());
                 pairs.push((projection, binding.clone()));
             }
         }
@@ -697,10 +728,7 @@ impl Env<'_> {
                     if source.has_error() || source.has_unknowns() {
                         continue;
                     }
-                    let mut trial = subst.clone();
-                    if match_ty(pattern, &source, imp, &mut trial) {
-                        *subst = trial;
-                    }
+                    self.infer_pattern(imp, pattern, &source, subst, depth + 1);
                 }
             }
             if subst.iter().flatten().count() == before {
@@ -730,40 +758,10 @@ impl Env<'_> {
                 let args: Vec<_> = args.iter().map(resolved).collect();
                 self.implements_with_args_at(arg, *iface, &args, depth + 1)
                     && assoc.iter().all(|(name, expected)| {
-                        with_supers(self.db, *iface)
-                            .into_iter()
-                            .find(|i| {
-                                interface_def(self.db, *i)
-                                    .assoc
-                                    .iter()
-                                    .any(|n| n == name.as_ref())
-                            })
-                            .is_some_and(|owner| {
-                                let actual = if let Ty::Named(head, _) = arg {
-                                    if owner == *iface && !args.is_empty() {
-                                        self.selected_assoc(
-                                            *head,
-                                            arg,
-                                            owner,
-                                            &args,
-                                            name,
-                                            depth + 1,
-                                        )
-                                    } else {
-                                        self.assoc_at(arg, owner, name, depth + 1)
-                                    }
-                                } else {
-                                    Some(Ty::Assoc(
-                                        arg.clone().into(),
-                                        owner,
-                                        name.clone(),
-                                        Default::default(),
-                                    ))
-                                };
-                                actual.is_some_and(|ty| {
-                                    self.resolve_projections(&ty, depth + 1)
-                                        .same_argument(&resolved(expected))
-                                })
+                        self.bound_projection(arg, *iface, &args, name)
+                            .is_some_and(|projection| {
+                                let actual = self.resolve_projections(&projection, depth + 1);
+                                !actual.has_error() && actual.same_argument(&resolved(expected))
                             })
                     })
             }
@@ -790,12 +788,10 @@ impl Env<'_> {
             }
         };
         d.generics.params.iter().enumerate().all(|(k, gp)| {
-            subst
-                .get(k)
-                .and_then(Option::as_ref)
-                .map_or(gp.bounds.is_empty(), |arg| {
-                    gp.bounds.iter().all(|bd| holds(arg, bd))
-                })
+            subst.get(k).and_then(Option::as_ref).is_some_and(|arg| {
+                let arg = self.resolve_projections(arg, depth);
+                !arg.has_error() && gp.bounds.iter().all(|bd| holds(&arg, bd))
+            })
         }) && d.generics.preds.iter().all(|(ty, bd)| {
             let subject = resolved(ty);
             !subject.has_error() && holds(&subject, bd)

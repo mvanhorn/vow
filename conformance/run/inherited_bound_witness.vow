@@ -1,0 +1,32 @@
+// spec: 7.6, 7.7
+interface Source[K] { type Item }
+interface IntSource: Source[Int] {}
+interface Tag { type Key }
+interface Outer[K] { fn get(self) -> Int }
+struct Multi {}
+struct Marked {}
+struct Other {}
+impl Tag for Marked { type Key = Int }
+impl Source[Str] for Multi { type Item = Other }
+impl Source[Int] for Multi { type Item = Marked }
+impl IntSource for Multi {}
+struct Boxed[T] { value: T }
+impl[T: IntSource[Item = U], U: Tag] Outer[U.Key] for Boxed[T] {
+    fn get(self) -> Int { 17 }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.get() }
+}
+interface Fixed[K] { type Item: Tag }
+impl Fixed[Int] for Multi { type Item = Marked }
+struct Rigid[T] { value: T }
+impl[T: Fixed[Int, Item = U], U: Tag] Outer[Int] for Rigid[T] {
+    fn get(self) -> Int { 23 }
+}
+fn generic[T: Fixed[Int]](value: T) -> Int { Reader {}[Rigid { value: value }] }
+fn main() uses io {
+    print(Reader {}[Boxed { value: Multi {} }])
+    print(generic(Multi {}))
+}
