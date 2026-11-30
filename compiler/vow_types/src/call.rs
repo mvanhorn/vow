@@ -3529,13 +3529,6 @@ impl Infer<'_> {
         // Checking the closure body cannot assign a new value in its creator.
         let scopes = self.scopes.len();
         let incoming = self.capture_state(scopes);
-        let r = self.closure_inner(n, want);
-        self.restore_captures(scopes, &incoming);
-        self.rec_expr(n, &r.0);
-        r
-    }
-
-    fn closure_inner(&mut self, n: &SyntaxNode, want: Option<FnTy>) -> (Ty, Vec<String>) {
         let params: Vec<SyntaxNode> = n
             .child(PARAM_LIST)
             .map(|p| p.children_of(CLOSURE_PARAM).collect())
@@ -3665,6 +3658,9 @@ impl Infer<'_> {
         self.loops = saved_loops;
         self.pop_scope();
         self.finish_index_effects(index_effects_start);
+        // Captures describe the environment when the closure is created.
+        // A return or reassignment in its body only affects the body's flow.
+        self.restore_captures(scopes, &incoming);
         let cx = self.closures.pop().unwrap();
         // `?` returns from the closure, so the closure must return a
         // `Result` or an option (10.3).
@@ -3743,7 +3739,9 @@ impl Infer<'_> {
             effects: cx.declared.unwrap_or(cx.effects),
             star: false,
         };
-        (Ty::Fn(Arc::new(f)), caps)
+        let ty = Ty::Fn(Arc::new(f));
+        self.rec_expr(n, &ty);
+        (ty, caps)
     }
 }
 

@@ -1,0 +1,8 @@
+// spec: 8.5
+fn escape(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    var cb = fn(x: Int) => f(x)
+    return fn(x: Int) -> Int { // error: E0407 @12-6:6
+        loop { return cb(x) }
+    }
+}
+fn main() {}
