@@ -178,6 +178,13 @@ fn match_part(
     defer_projection: bool,
 ) -> bool {
     match (pat, ty) {
+        // A partially known equality can supply evidence in a sibling position.
+        // Never use an incomplete type as the witness for an impl parameter.
+        (Ty::Param(o, _, _), _)
+            if defer_projection && *o == owner && (ty.has_error() || ty.has_unknowns()) =>
+        {
+            true
+        }
         (Ty::Param(o, i, _), _) if *o == owner => {
             let i = *i as usize;
             if subst.len() <= i {
@@ -751,7 +758,7 @@ impl Env<'_> {
         let pattern = self.resolve_projections(&partially_bound, depth);
         let actual = self.resolve_projections(actual, depth);
         let mut trial = subst.clone();
-        if !actual.has_error() && match_part(&pattern, &actual, imp, &mut trial, true) {
+        if match_part(&pattern, &actual, imp, &mut trial, true) {
             *subst = trial;
         }
     }
@@ -815,9 +822,6 @@ impl Env<'_> {
             for (lhs, rhs) in &pairs {
                 for (source, pattern) in [(lhs, rhs), (rhs, lhs)] {
                     let source = self.resolve_projections(&inst(source, imp, subst), depth + 1);
-                    if source.has_error() || source.has_unknowns() {
-                        continue;
-                    }
                     self.infer_pattern(imp, pattern, &source, subst, depth + 1);
                 }
             }

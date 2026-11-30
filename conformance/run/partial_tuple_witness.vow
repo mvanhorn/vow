@@ -1,0 +1,17 @@
+// spec: 7.3
+interface Tag { type Key }
+interface Outer[A] { fn get(self) -> Int }
+struct Marked {}
+impl Tag for Marked { type Key = Int }
+struct S {}
+impl[U: Tag, V, W] Outer[(U.Key, V)] for S
+    where (V, W) == (U, U.Key)
+{
+    fn get(self) -> Int { 1 }
+}
+struct R {}
+impl[K: Outer[(Int, Marked)]] Index[K] for R {
+    type Output = Int
+    fn index(self, k: K) -> Int { k.get() }
+}
+fn main() uses io { print(R {}[S {}]) }
