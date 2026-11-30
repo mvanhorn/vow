@@ -1,0 +1,16 @@
+// spec: 8.5
+interface Factory { type Item; fn make() -> Self.Item }
+struct Loud {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Factory for Loud {
+    type Item = fn(Int) -> Int uses io
+    fn make() -> fn(Int) -> Int uses io { noisy }
+}
+fn count[T: Factory[Item = F], F: fn(Int) -> Int]() -> Int {
+    let callbacks: [F] = []
+    let f = T.make()
+    let _copy = f
+    callbacks.len()
+}
+fn pure() -> Int { count[Loud, fn(Int) -> Int uses io]() }
+fn main() uses io { print(pure()) }

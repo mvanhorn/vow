@@ -1309,64 +1309,16 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId, typed: bool) ->
         }
     }
     let mut out = Vec::new();
-    let mut annotation_types = None;
     collect_parameter_uses(
         &n,
         &mut Vec::new(),
         &mut Vec::new(),
         None,
-        &mut |name, fields, annotation, accessor| {
-            let ty = match annotation {
-                Some(call) if call.kind() == METHOD_CALL_EXPR => (|| {
-                    let receiver = call.children().next()?;
-                    let receiver_name = receiver.text();
-                    if binds.iter().any(|(name, _)| name == receiver_name.trim()) {
-                        return None;
-                    }
-                    let param = generics
-                        .params
-                        .iter()
-                        .find(|p| p.name.as_ref() == receiver_name.trim())?;
-                    let method_name = call.child_tokens().find(|t| t.kind() == IDENT)?;
-                    let env = crate::interfaces::Env {
-                        db,
-                        b: &b(db),
-                        params: &generics.params,
-                        preds: &generics.preds,
-                        eqs: &generics.eqs,
-                    };
-                    let method = env.method(&param.ty, method_name.text())?;
-                    let sig = &fn_sig(db, method.item).sig;
-                    if sig.self_param.is_some() {
-                        return None;
-                    }
-                    Some(sig.ret.subst(&|owner, k| {
-                        if k == u32::MAX {
-                            Some(param.ty.clone())
-                        } else if owner == method.owner {
-                            method.owner_args.get(k as usize).cloned()
-                        } else {
-                            None
-                        }
-                    }))
-                })(),
-                Some(annotation) => Some(
-                    annotation_types
-                        .get_or_insert_with(|| {
-                            let mut lower = Lower::new(db, id);
-                            if let Some(owner) = sig.owner {
-                                owner_context(db, owner, &mut lower);
-                            }
-                            lower.params.extend(sig.generics.params.iter().cloned());
-                            lower
-                        })
-                        .ty(annotation),
-                ),
-                None => binds
-                    .iter()
-                    .find(|(binding, _)| binding == name)
-                    .map(|(_, ty)| ty.clone()),
-            };
+        &mut |name, fields, accessor| {
+            let ty = binds
+                .iter()
+                .find(|(binding, _)| binding == name)
+                .map(|(_, ty)| ty.clone());
             if let Some(mut reached) = ty {
                 for field in fields.iter().rev() {
                     let cx = patterns.get_or_insert_with(|| {
@@ -1459,10 +1411,10 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId, typed: bool) ->
 /// and disappear on leaving the declaring block.
 fn collect_parameter_uses(
     node: &SyntaxNode,
-    locals: &mut Vec<(String, Option<SyntaxNode>)>,
+    locals: &mut Vec<String>,
     fields: &mut Vec<String>,
     accessor: Option<&str>,
-    visit: &mut impl FnMut(&str, &[String], Option<&SyntaxNode>, Option<&str>),
+    visit: &mut impl FnMut(&str, &[String], Option<&str>),
 ) {
     if node.kind() == FIELD_EXPR {
         if let (Some(base), Some(field)) = (
@@ -1483,10 +1435,8 @@ fn collect_parameter_uses(
         _ => None,
     };
     if let Some(name) = name {
-        match locals.iter().rev().find(|(local, _)| local == &name) {
-            Some((_, Some(annotation))) => visit(&name, fields, Some(annotation), accessor),
-            Some((_, None)) => {}
-            None => visit(&name, fields, None, accessor),
+        if !locals.contains(&name) {
+            visit(&name, fields, accessor);
         }
     }
     let start = locals.len();
@@ -1536,25 +1486,7 @@ fn collect_parameter_uses(
                             && !p.children().any(|c| crate::pats::is_pattern(c.kind())))
                 }) {
                     if let Some(name) = crate::infer::ident(&binding) {
-                        let annotation = if pattern.kind() == BIND_PAT {
-                            child
-                                .children()
-                                .find(|c| is_type_node(c.kind()))
-                                .or_else(|| {
-                                    crate::infer::exprs(&child).next().filter(|e| {
-                                        e.kind() == METHOD_CALL_EXPR
-                                            && e.children().next().is_some_and(|r| {
-                                                r.kind() == PATH_EXPR
-                                                    && !locals
-                                                        .iter()
-                                                        .any(|(name, _)| name == r.text().trim())
-                                            })
-                                    })
-                                })
-                        } else {
-                            None
-                        };
-                        locals.push((name.text().to_string(), annotation));
+                        locals.push(name.text().to_string());
                     }
                 }
             }
