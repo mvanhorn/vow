@@ -1280,21 +1280,44 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
         }
     }
     let mut out = Vec::new();
-    collect_parameter_uses(&n, &mut Vec::new(), &mut Vec::new(), &mut |name, fields| {
-        if let Some((_, ty)) = binds.iter().find(|(binding, _)| binding == name) {
-            let mut reached = ty.clone();
-            for field in fields.iter().rev() {
-                let cx = patterns.get_or_insert_with(|| {
-                    crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
-                });
-                let Some(next) = cx.field_type(&reached, field) else {
-                    break;
-                };
-                reached = next;
+    let mut annotation_types = None;
+    collect_parameter_uses(
+        &n,
+        &mut Vec::new(),
+        &mut Vec::new(),
+        &mut |name, fields, annotation| {
+            let ty = match annotation {
+                Some(annotation) => Some(
+                    annotation_types
+                        .get_or_insert_with(|| {
+                            let mut lower = Lower::new(db, id);
+                            if let Some(owner) = sig.owner {
+                                owner_context(db, owner, &mut lower);
+                            }
+                            lower.params.extend(sig.generics.params.iter().cloned());
+                            lower
+                        })
+                        .ty(annotation),
+                ),
+                None => binds
+                    .iter()
+                    .find(|(binding, _)| binding == name)
+                    .map(|(_, ty)| ty.clone()),
+            };
+            if let Some(mut reached) = ty {
+                for field in fields.iter().rev() {
+                    let cx = patterns.get_or_insert_with(|| {
+                        crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
+                    });
+                    let Some(next) = cx.field_type(&reached, field) else {
+                        break;
+                    };
+                    reached = next;
+                }
+                mentions(&reached, &mut out);
             }
-            mentions(&reached, &mut out);
-        }
-    });
+        },
+    );
     // A used parameter can supply a callback through an associated item,
     // including chains such as T.Item = U and U.Callback = F.
     let bounds = generics
@@ -1340,9 +1363,9 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
 /// and disappear on leaving the declaring block.
 fn collect_parameter_uses(
     node: &SyntaxNode,
-    locals: &mut Vec<String>,
+    locals: &mut Vec<(String, Option<SyntaxNode>)>,
     fields: &mut Vec<String>,
-    visit: &mut impl FnMut(&str, &[String]),
+    visit: &mut impl FnMut(&str, &[String], Option<&SyntaxNode>),
 ) {
     if node.kind() == FIELD_EXPR {
         if let (Some(base), Some(field)) = (
@@ -1363,8 +1386,10 @@ fn collect_parameter_uses(
         _ => None,
     };
     if let Some(name) = name {
-        if !locals.contains(&name) {
-            visit(&name, fields);
+        match locals.iter().rev().find(|(local, _)| local == &name) {
+            Some((_, Some(annotation))) => visit(&name, fields, Some(annotation)),
+            Some((_, None)) => {}
+            None => visit(&name, fields, None),
         }
     }
     let start = locals.len();
@@ -1404,7 +1429,12 @@ fn collect_parameter_uses(
                             && !p.children().any(|c| crate::pats::is_pattern(c.kind())))
                 }) {
                     if let Some(name) = crate::infer::ident(&binding) {
-                        locals.push(name.text().to_string());
+                        let annotation = if pattern.kind() == BIND_PAT {
+                            child.children().find(|c| is_type_node(c.kind()))
+                        } else {
+                            None
+                        };
+                        locals.push((name.text().to_string(), annotation));
                     }
                 }
             }

@@ -1,0 +1,24 @@
+// spec: 8.5
+interface Provider[C] { fn get(self) -> C }
+interface Outer[K] { fn call_it(self, x: Int) -> Int uses * }
+struct FnProv {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Provider[fn(Int) -> Int uses io] for FnProv {
+    fn get(self) -> fn(Int) -> Int uses io { noisy }
+}
+struct Boxed[T] { value: T }
+impl[T: Provider[F], F: fn(Int) -> Int] Outer[F] for Boxed[T] {
+    fn call_it(self, x: Int) -> Int {
+        let f: F = Provider.get(self.value)
+        f(x)
+    }
+}
+struct Reader {}
+impl[K: Outer[fn(Int) -> Int uses io]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, k: K) -> Int { k.call_it(5) }
+}
+fn pure_bad() -> Int {
+    Reader {}[Boxed { value: FnProv {} }] // error: E0404 @5-42
+}
+fn main() uses io { print(pure_bad()) }
