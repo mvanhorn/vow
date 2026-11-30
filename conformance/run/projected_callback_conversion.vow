@@ -1,0 +1,31 @@
+// spec: 2.11, 4.7, 7.6
+interface Source { type Item; fn item(self) -> Self.Item }
+interface BoxI { type Val; fn val(self) -> Self.Val }
+struct Int32Box {}
+impl BoxI for Int32Box { type Val = Int32; fn val(self) -> Int32 { 7 } }
+struct Row[T] { values: [T] }
+fn inc(x: Int) -> Int { x + 1 }
+fn loud(x: Int) -> Int uses io { print("hi"); x }
+impl Source for Row[Int] { type Item = fn(Int) -> Int; fn item(self) -> fn(Int) -> Int { inc } }
+impl Source for Row[Int32] { type Item = Int32Box; fn item(self) -> Int32Box { Int32Box {} } }
+impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+fn use_any[T](a: any BoxI[Val = T], x: T) -> T { let _ = a; x }
+fn main() uses io {
+    let r1 = Row { values: [] }
+    let xs: [fn(Int) -> Int uses io] = [Reader {}[r1]]
+    let _: Row[Int] = r1
+    let r2 = Row { values: [] }
+    let f = if true { Reader {}[r2] } else { loud }
+    let _: Row[Int] = r2
+    let r3 = Row { values: [] }
+    let y = use_any(Reader {}[r3], 1)
+    let _: Row[Int32] = r3
+    print((xs[0])(1))
+    print(f(2))
+    print(y)
+}

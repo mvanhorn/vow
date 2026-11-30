@@ -796,7 +796,7 @@ impl Infer<'_> {
             let t = self.expr(&e, Some(&elem));
             only_never &= self.is_never(&t);
             let w = self.shallow(&elem);
-            if let Ty::Any(..) = w {
+            if matches!(w, Ty::Any(..) | Ty::Fn(_)) {
                 self.coerce(&t, &w, e.trimmed_span());
             } else if !self.unify_widening(&t, &elem) {
                 let es = self.show(&elem);
