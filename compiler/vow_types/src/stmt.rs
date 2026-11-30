@@ -936,11 +936,13 @@ impl Infer<'_> {
         let before = self.assigned_in_branch.len();
         let mut per_arm: Vec<(Vec<String>, bool)> = Vec::new();
         let scopes = self.scopes.len();
-        let incoming = self.capture_state(scopes);
+        let mut incoming = self.capture_state(scopes);
         let mut joined = CaptureState::new();
         for arm in &arms {
+            self.diverged = false;
             self.restore_captures(scopes, &incoming);
             let mut arm_div = false;
+            let mut guard_diverges = false;
             self.push_scope();
             let pat = arm.children().find(|c| crate::pats::is_pattern(c.kind()));
             if let Some(p) = &pat {
@@ -951,9 +953,16 @@ impl Infer<'_> {
                 if let Some(ge) = exprs(&g).next() {
                     let bt = self.bool_ty();
                     self.check(&ge, &bt);
+                    guard_diverges = self.diverged;
+                    // A guard may mutate an outer binding and then fail. Later
+                    // arms see that value or the unchanged one if the pattern missed.
+                    if !guard_diverges {
+                        join_states(&mut incoming, self.capture_state(scopes));
+                    }
                 }
             }
             self.diverged = false;
+            self.flow_unreachable |= guard_diverges;
             let body = arm
                 .children()
                 .filter(|c| crate::infer::is_expr(c.kind()))
@@ -971,8 +980,8 @@ impl Infer<'_> {
                 };
                 self.discard_tail = false;
                 let div = self.diverged || self.is_never(&t);
-                arm_div = div;
-                all_div &= div;
+                arm_div = div || guard_diverges;
+                all_div &= arm_div;
                 if !self.is_never(&t) {
                     match &result {
                         Some(r) => {
@@ -995,6 +1004,7 @@ impl Infer<'_> {
                     }
                 }
             }
+            self.flow_unreachable = prior_unreachable || scrutinee_diverges;
             if !arm_div {
                 join_states(&mut joined, self.capture_state(scopes));
             }

@@ -55,4 +55,12 @@ fn exits_on_other_arm(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
     }
     fn(x: Int) => x
 }
+fn guard_capture(f: fn(Int) -> Int uses *, n: Int) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => x] }
+    match n {
+        1 if (if true { row = Row { values: [fn(x: Int) => f(x)] }; false } else { false }) => return fn(x: Int) => x,
+        _ => {},
+    }
+    Reader {}[row] // error: E0407 @5-19
+}
 fn main() {}
