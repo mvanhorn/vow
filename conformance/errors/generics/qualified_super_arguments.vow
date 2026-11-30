@@ -1,0 +1,10 @@
+// spec: 4.8, 7.3
+interface Source[K] { fn item(self, k: K) -> Int }
+interface Sub[K]: Source[K] {}
+struct Multi {}
+impl Source[Str] for Multi { fn item(self, k: Str) -> Int { let _ = k; 1 } }
+impl Source[Int] for Multi { fn item(self, k: Int) -> Int { let _ = k; 2 } }
+impl Sub[Int] for Multi {}
+fn main() uses io {
+    print(Sub.item(Multi {}, "wrong")) // error: E0307 @11-38
+}

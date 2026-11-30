@@ -1707,9 +1707,19 @@ impl Infer<'_> {
             return Ty::Error;
         };
         let self_ty = self.fresh();
-        let owner_args = (0..crate::lower::generic_count(self.db, owner))
+        let inputs: Vec<_> = (0..crate::lower::generic_count(self.db, iface))
             .map(|_| self.fresh())
             .collect();
+        let owner_args = crate::interfaces::find_bound_args(
+            self.db,
+            iface,
+            &inputs,
+            &self_ty,
+            owner,
+            &mut Vec::new(),
+            &|_| true,
+        )
+        .expect("method owner was found among the qualifier's super-interfaces");
         let m = MethodRef {
             item,
             owner,
@@ -1759,8 +1769,11 @@ impl Infer<'_> {
         span: Span,
     ) {
         let iname = self.b.display_name(self.db, iface);
-        let missing = if (iface != owner || owner_args.is_empty())
-            && self.env().missing(st, iface, 0).is_some()
+        let missing = if (iface != owner
+            && !self.env().implements_through(st, iface, owner, owner_args))
+            || (iface == owner
+                && owner_args.is_empty()
+                && self.env().missing(st, iface, 0).is_some())
         {
             Some(iname.clone())
         } else if !owner_args.is_empty()

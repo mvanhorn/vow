@@ -790,7 +790,7 @@ impl Rules<'_> {
             Ty::Named(h, _) => package_of(self.db, *h) == here,
             _ => false,
         };
-        let Some((iface, _)) = d.iface.clone() else {
+        let Some((iface, inputs)) = d.iface.clone() else {
             // `impl Type { ... }` adds functions to a struct, enum or alias
             // declared in the same package (6.5).
             // An alias declared here may name a type declared elsewhere.
@@ -868,8 +868,8 @@ impl Rules<'_> {
             preds: &d.generics.preds,
             eqs: &d.generics.eqs,
         };
-        for s in with_supers(self.db, iface).into_iter().skip(1) {
-            if env.missing(&d.self_ty, s, 0).is_some() {
+        for (s, args) in crate::interfaces::direct_super_args(self.db, iface, &inputs, &d.self_ty) {
+            if !env.implements_with_args(&d.self_ty, s, &args) {
                 let sname = bi.display_name(self.db, s);
                 let e = Diagnostic::error("E0307", self.loc(header), format!("`{tname}` implements `{iname}`, which requires `{sname}`, but `{tname}` does not implement `{sname}`"))
                     .label(format!("needs `impl {sname} for {tname}`"))

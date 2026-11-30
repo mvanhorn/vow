@@ -1,0 +1,14 @@
+// spec: 4.8, 7.3
+interface Tag { fn code(self) -> Int }
+struct A {}
+impl Tag for A { fn code(self) -> Int { 7 } }
+interface Accept[K] { fn accept(self, k: K) -> Int }
+interface SubAccept[K]: Accept[K] {}
+struct Box[T] { value: T }
+impl[T: Tag, K] Accept[K] for Box[T] {
+    fn accept(self, k: K) -> Int { let _ = k; self.value.code() }
+}
+impl[T: Tag, K] SubAccept[K] for Box[T] {}
+fn main() uses io {
+    print(SubAccept.accept(Box { value: A {} }, "hi"))
+}

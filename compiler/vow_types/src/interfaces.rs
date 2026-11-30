@@ -571,7 +571,13 @@ impl Env<'_> {
         depth: u32,
     ) -> Option<(ItemId, Vec<Option<Ty>>)> {
         let idx = impl_index(self.db, Workspace::get(self.db));
-        self.match_impl_args(idx.with_blanket(head).into_iter(), ty, iface, args, depth)
+        self.match_impl_args(
+            idx.with_blanket(head).into_iter(),
+            ty,
+            (iface, iface),
+            args,
+            depth,
+        )
     }
 
     pub(crate) fn selected_assoc(
@@ -599,17 +605,75 @@ impl Env<'_> {
         depth: u32,
     ) -> Option<(ItemId, Vec<Option<Ty>>)> {
         let idx = impl_index(self.db, Workspace::get(self.db));
-        self.match_impl_args(idx.blanket.iter().copied(), ty, iface, args, depth)
+        self.match_impl_args(idx.blanket.iter().copied(), ty, (iface, iface), args, depth)
+    }
+
+    /// The selected qualifier must provide the same parent interface arguments
+    /// as the method call. Another implementation of the parent is insufficient.
+    pub fn implements_through(
+        &self,
+        ty: &Ty,
+        qualifier: ItemId,
+        owner: ItemId,
+        args: &[Ty],
+    ) -> bool {
+        if let Ty::Named(head, _) = ty {
+            let idx = impl_index(self.db, Workspace::get(self.db));
+            return self
+                .match_impl_args(
+                    idx.with_blanket(*head).into_iter(),
+                    ty,
+                    (qualifier, owner),
+                    args,
+                    0,
+                )
+                .is_some();
+        }
+        let follows = |iface, inputs: &[Ty]| {
+            find_bound_args(
+                self.db,
+                iface,
+                inputs,
+                ty,
+                qualifier,
+                &mut Vec::new(),
+                &|qual_args| {
+                    self.bound_has_args(qualifier, qual_args, ty, (owner, args), &mut Vec::new(), 0)
+                },
+            )
+            .is_some()
+        };
+        if let Ty::Param(i, u32::MAX, _) = ty {
+            let inputs: Vec<_> = interface_def(self.db, *i)
+                .generics
+                .params
+                .iter()
+                .map(|p| p.ty.clone())
+                .collect();
+            if follows(*i, &inputs) {
+                return true;
+            }
+        }
+        if let Ty::Any(i, _) = ty {
+            return follows(*i, &[]);
+        }
+        self.params
+            .iter()
+            .filter(|p| &p.ty == ty)
+            .flat_map(|p| &p.bounds)
+            .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+            .any(|bd| matches!(bd, Bound::Iface { iface, args, .. } if follows(*iface, args)))
     }
 
     fn match_impl_args(
         &self,
         mut candidates: impl Iterator<Item = ItemId>,
         ty: &Ty,
-        iface: ItemId,
+        interfaces: (ItemId, ItemId),
         args: &[Ty],
         depth: u32,
     ) -> Option<(ItemId, Vec<Option<Ty>>)> {
+        let (iface, owner) = interfaces;
         candidates.find_map(|imp| {
             let d = impl_def(self.db, imp);
             let (i, iargs) = d.iface.as_ref()?;
@@ -617,6 +681,14 @@ impl Env<'_> {
             if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
                 return None;
             }
+            let inherited;
+            let iargs = if owner == iface {
+                iargs
+            } else {
+                inherited =
+                    find_bound_args(self.db, iface, iargs, ty, owner, &mut Vec::new(), &|_| true)?;
+                &inherited
+            };
             if depth > 12 || iargs.len() != args.len() {
                 return None;
             }
