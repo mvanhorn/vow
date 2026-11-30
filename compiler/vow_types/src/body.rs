@@ -175,7 +175,9 @@ fn check_body(
         let previous_captures = captures.len();
         for (binding, ty) in std::mem::take(&mut cx.pending_capture_types) {
             let ty = cx.normalize(&cx.resolve(&ty));
-            if !ty.has_unknowns() && !ty.has_error() {
+            // A newly resolved method can change the effects of an enclosing closure.
+            // Derive its capture type after replaying that dispatch.
+            if receivers.len() == known && !ty.has_unknowns() && !ty.has_error() {
                 captures.insert(binding, ty);
             }
         }
@@ -187,12 +189,13 @@ fn check_body(
             }
         }
         loop_origins = std::mem::take(&mut cx.loop_origins);
-        if receivers.len() == known
+        let stable_types = receivers.len() == known
             && captures.len() == previous_captures
             && function_bindings.len() == previous_functions
-            && !cx.loop_origins_changed
-            && index_inputs.len() == previous_indexes
-        {
+            && index_inputs.len() == previous_indexes;
+        if !stable_types {
+            loop_origins.clear();
+        } else if !cx.loop_origins_changed {
             if kind == BodyKind::Const {
                 cx.diags
                     .extend(crate::consts::const_checks(db, id, &cx.const_refs));

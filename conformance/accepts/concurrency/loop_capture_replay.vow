@@ -1,0 +1,22 @@
+// spec: 3.8, 13.8
+// mode: check
+import task
+struct Wrap { f: fn() -> () }
+fn keep_second[T](w: Wrap, x: T) -> T { x }
+fn test_fn() uses task {
+    task.scope(fn(s) {
+        var opt = None
+        var x = 0
+        var i = 0
+        let cap_opt = fn() { let _ = opt }
+        while i < 2 {
+            let _ = s.spawn(fn() { let _ = x })
+            let y = keep_second(Wrap { f: fn() { let _ = s } }, opt.unwrap())
+            x = y
+            i += 1
+        }
+        opt = Some(1)
+        cap_opt()
+    })
+}
+fn main() {}
