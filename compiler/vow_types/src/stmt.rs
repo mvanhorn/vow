@@ -1438,7 +1438,10 @@ impl Infer<'_> {
                                 self.loops[i].break_unsendable = Some(bad);
                             }
                             self.loops[i].break_scope |= self.local(at).captures_scope;
-                            if let Some(name) = self.local(at).captured_star.clone() {
+                            let local = self.local(at);
+                            if let Some(name) = local.captured_star.clone().or_else(|| {
+                                (self.star_ok && local.star).then(|| local.name.clone())
+                            }) {
                                 self.loops[i].break_star = Some(name);
                             }
                         }

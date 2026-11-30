@@ -1,0 +1,6 @@
+// spec: 8.4
+fn call_it(g: fn(Int) -> Int uses *) -> Int { g(1) }
+fn escape(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
+    let _ = call_it(return loop { break f }) // error: E0407 @28-44
+}
+fn main() {}
