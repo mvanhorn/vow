@@ -1,0 +1,10 @@
+// spec: 8.4
+struct Box { f: fn(Int) -> Int }
+fn call_it(g: fn(Int) -> Int uses *) -> Int { g(1) }
+fn direct(f: fn(Int) -> Int uses *) -> Box {
+    let _ = call_it(return Box { f }) // error: E0407 @28-37
+}
+fn via_break(f: fn(Int) -> Int uses *) -> Box {
+    let _ = call_it(return loop { break Box { f } }) // error: E0407 @28-52
+}
+fn main() {}

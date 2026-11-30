@@ -67,6 +67,14 @@ pub struct Local {
     pub unsendable: Option<(String, String)>,
 }
 
+impl Local {
+    pub fn star_origin(&self, forwarding: bool) -> Option<String> {
+        self.captured_star
+            .clone()
+            .or_else(|| (forwarding && self.star).then(|| self.name.clone()))
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CaptureOrigin {
     pub star: Option<String>,

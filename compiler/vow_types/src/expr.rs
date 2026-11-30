@@ -113,11 +113,8 @@ impl Infer<'_> {
                 if self.local(at).captures_scope {
                     self.scope_values.insert((sp.start, sp.end));
                 }
-                if let Some(name) = self.local(at).captured_star.clone() {
+                if let Some(name) = self.local(at).star_origin(self.star_ok) {
                     self.value_star.insert((sp.start, sp.end), name);
-                } else if self.star_ok && self.local(at).star {
-                    self.value_star
-                        .insert((sp.start, sp.end), n.text().trim().to_owned());
                 }
                 self.local_captures
                     .insert((sp.start, sp.end), self.local(at).unsendable.clone());
@@ -955,7 +952,7 @@ impl Infer<'_> {
                                 if self.local(at).captures_scope {
                                     self.scope_values.insert((span.start, span.end));
                                 }
-                                if let Some(name) = self.local(at).captured_star.clone() {
+                                if let Some(name) = self.local(at).star_origin(self.star_ok) {
                                     self.value_star.insert((span.start, span.end), name);
                                 }
                             }

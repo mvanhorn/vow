@@ -1440,9 +1440,7 @@ impl Infer<'_> {
                             }
                             self.loops[i].break_scope |= self.local(at).captures_scope;
                             let local = self.local(at);
-                            if let Some(name) = local.captured_star.clone().or_else(|| {
-                                (self.star_ok && local.star).then(|| local.name.clone())
-                            }) {
+                            if let Some(name) = local.star_origin(self.star_ok) {
                                 self.loops[i].break_star = Some(name);
                             }
                         }
