@@ -50,6 +50,7 @@ pub struct Callee {
     pub bounds: Vec<InterfaceRequirement>,
     /// Equalities from `where` clauses.
     pub eqs: Vec<(Ty, Ty)>,
+    fn_bounds: Vec<(Ty, Ty)>,
     pub discardable: bool,
     /// For a method: whether `self` is `inout`.
     pub self_inout: Option<bool>,
@@ -270,7 +271,7 @@ impl Infer<'_> {
                 });
             }
         }
-        let mut eqs: Vec<(Ty, Ty)> = sig
+        let eqs: Vec<(Ty, Ty)> = sig
             .generics
             .eqs
             .iter()
@@ -278,10 +279,11 @@ impl Infer<'_> {
             .collect();
         // `F: fn(Int) -> Int` fixes the shape of `F`; its effects are
         // forwarded through the argument.
+        let mut fn_bounds = Vec::new();
         for g in &sig.generics.params {
             for bd in &g.bounds {
                 if let Bound::Fn(f) = bd {
-                    eqs.push((subst(&g.ty), subst(&Ty::Fn(f.clone()))));
+                    fn_bounds.push((subst(&g.ty), subst(&Ty::Fn(f.clone()))));
                 }
             }
         }
@@ -307,6 +309,7 @@ impl Infer<'_> {
             decl: Some((id, sig.params.iter().map(|p| p.ty.clone()).collect())),
             bounds,
             eqs,
+            fn_bounds,
             discardable: sig.discardable,
             self_inout: if method { sig.self_param } else { None },
             generic_args: Vec::new(),
@@ -396,6 +399,7 @@ impl Infer<'_> {
             decl: None,
             bounds: Vec::new(),
             eqs: Vec::new(),
+            fn_bounds: Vec::new(),
             discardable: false,
             self_inout: None,
             generic_args: Vec::new(),
@@ -525,6 +529,7 @@ impl Infer<'_> {
                     decl: None,
                     bounds: Vec::new(),
                     eqs: Vec::new(),
+                    fn_bounds: Vec::new(),
                     discardable: false,
                     self_inout: None,
                     generic_args: Vec::new(),
@@ -652,9 +657,15 @@ impl Infer<'_> {
                 .unwrap_or(span);
             self.deprecated_use(id, callee_span);
         }
-        // Function bounds shape closure arguments, so bind them first.
-        for (a, b) in &c.eqs {
-            if matches!(b, Ty::Fn(_)) {
+        // Give closure arguments their expected signature. A callback supplied
+        // only by an associated equality gets its concrete effects from that
+        // equality after the receiver and arguments have been checked.
+        for (a, b) in &c.fn_bounds {
+            if c.params.iter().any(|(_, ty, _)| {
+                let mut found = false;
+                ty.walk(&mut |part| found |= part == a);
+                found
+            }) {
                 self.unify(a, b);
             }
         }
@@ -977,22 +988,11 @@ impl Infer<'_> {
                 self.err(d);
             }
         }
-        // `callee_of` puts the `where` equalities first.
-        let where_eqs = c
-            .item
-            .map(|id| fn_sig(self.db, id).sig.generics.eqs.len())
-            .unwrap_or(0);
-        for (k, (a, b)) in c.eqs.iter().enumerate() {
-            let (a, b) = if k < where_eqs {
-                (
-                    self.defer_result_projections(self.resolve(a), span),
-                    self.defer_result_projections(self.resolve(b), span),
-                )
-            } else {
-                (a.clone(), b.clone())
-            };
+        for (a, b) in &c.eqs {
+            let a = self.defer_result_projections(self.resolve(a), span);
+            let b = self.defer_result_projections(self.resolve(b), span);
             let (a, b) = (self.normalize(&a), self.normalize(&b));
-            if !self.unify(&a, &b) && k < where_eqs {
+            if !self.unify(&a, &b) {
                 // A `where A.Item == T` clause that the arguments break (7.6).
                 let (ra, rb) = (self.resolve(&a), self.resolve(&b));
                 let unknown = |t: &Ty| {
@@ -1093,6 +1093,13 @@ impl Infer<'_> {
                         ),
                     ));
                 }
+            }
+        }
+        for (subject, required) in &c.fn_bounds {
+            let actual = self.normalize(&self.resolve(subject));
+            let actual = self.fn_bound(&actual).map(Ty::Fn).unwrap_or(actual);
+            if !self.unify(&actual, required) {
+                self.mismatch(&actual, required, span);
             }
         }
         // The functions the callee's bounded type parameters stand for (8.5).
@@ -2421,6 +2428,7 @@ impl Infer<'_> {
                     decl: None,
                     bounds: Vec::new(),
                     eqs: Vec::new(),
+                    fn_bounds: Vec::new(),
                     discardable: false,
                     self_inout: None,
                     generic_args: Vec::new(),

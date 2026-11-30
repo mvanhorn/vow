@@ -1,0 +1,15 @@
+// spec: 7.6, 8.5
+interface Source { type Item; fn item(self) -> Self.Item }
+struct FnSrc {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Source for FnSrc { type Item = fn(Int) -> Int uses io; fn item(self) -> fn(Int) -> Int uses io { noisy } }
+fn run_src[T: Source, F: fn(Int) -> Int](s: T, x: Int) -> Int where T.Item == F {
+    let f: F = s.item()
+    f(x)
+}
+fn run_bound[T: Source[Item = F], F: fn(Int) -> Int](s: T, x: Int) -> Int {
+    let f: F = s.item()
+    f(x)
+}
+fn permitted() -> Int uses io { run_src(FnSrc {}, 5) }
+fn main() uses io { print(permitted()); print(run_bound(FnSrc {}, 6)) }
