@@ -1500,24 +1500,11 @@ impl Infer<'_> {
             return Ty::Error;
         }
         if found.is_none() {
-            if let [iface] = ifaces.as_slice() {
-                if let Some(item) = crate::interfaces::iface_method(self.db, *iface, &name) {
-                    if fn_sig(self.db, item).sig.self_param.is_some() {
-                        let owner_args: Vec<_> = (0..crate::lower::generic_count(self.db, *iface))
-                            .map(|_| self.fresh())
-                            .collect();
-                        let m = MethodRef {
-                            item,
-                            owner: *iface,
-                            owner_args,
-                            self_ty: r.clone(),
-                        };
-                        let c = self.callee_of(item, Some(&m), explicit);
-                        let result = self.call(c, args.as_ref(), span, Some((&recv, r)), want);
-                        self.validate_interface_call(&m, *iface, &name, span);
-                        return result;
-                    }
-                }
+            if let Some(m) = self.inferred_interface_method(&r, &name, &ifaces) {
+                let c = self.callee_of(m.item, Some(&m), explicit);
+                let result = self.call(c, args.as_ref(), span, Some((&recv, r)), want);
+                self.validate_interface_call(&m, m.owner, &name, span);
+                return result;
             }
         }
         match found {
@@ -1605,6 +1592,25 @@ impl Infer<'_> {
                 Ty::Error
             }
         }
+    }
+
+    fn inferred_interface_method(
+        &mut self,
+        receiver: &Ty,
+        name: &str,
+        providers: &[ItemId],
+    ) -> Option<MethodRef> {
+        let [owner] = providers else { return None };
+        let item = crate::interfaces::iface_method(self.db, *owner, name)?;
+        fn_sig(self.db, item).sig.self_param?;
+        Some(MethodRef {
+            item,
+            owner: *owner,
+            owner_args: (0..crate::lower::generic_count(self.db, *owner))
+                .map(|_| self.fresh())
+                .collect(),
+            self_ty: receiver.clone(),
+        })
     }
 
     /// Whether interface `i` is in scope here for method lookup (4.8): it is
@@ -2431,7 +2437,14 @@ impl Infer<'_> {
                 return Ty::Error;
             }
         }
-        match self.env().method(&r, name) {
+        let found = self.env().method(&r, name);
+        let inferred = found.is_none();
+        let method = found.or_else(|| {
+            let mut providers = self.env().method_ifaces(&r, name);
+            providers.retain(|iface| self.iface_in_scope(*iface));
+            self.inferred_interface_method(&r, name, &providers)
+        });
+        match method {
             Some(m) => {
                 let has_explicit_args = explicit.is_some();
                 let c = self.callee_of(m.item, Some(&m), explicit);
@@ -2454,7 +2467,11 @@ impl Infer<'_> {
                     c.inst.self_arg = true;
                 }
                 c.name = format!("{}.{name}", self.show(&r));
-                self.call(c, args, span, None, want)
+                let result = self.call(c, args, span, None, want);
+                if inferred {
+                    self.validate_interface_call(&m, m.owner, name, span);
+                }
+                result
             }
             None => {
                 self.unknown_method(&r, name, nspan);
