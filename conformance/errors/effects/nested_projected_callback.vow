@@ -1,0 +1,42 @@
+// spec: 7.6, 8.5
+interface Inner { type Callback; fn cb(self) -> Self.Callback }
+interface OuterSrc { type Mid: Inner; fn mid(self) -> Self.Mid }
+interface Outer[K] { fn call_it(self, x: Int) -> Int uses * }
+struct FnInner {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Inner for FnInner {
+    type Callback = fn(Int) -> Int uses io
+    fn cb(self) -> fn(Int) -> Int uses io { noisy }
+}
+struct FnOuter {}
+impl OuterSrc for FnOuter {
+    type Mid = FnInner
+    fn mid(self) -> FnInner { FnInner {} }
+}
+struct Boxed[T] { value: T }
+impl[T: OuterSrc, F: fn(Int) -> Int] Outer[Int] for Boxed[T]
+    where T.Mid.Callback == F
+{
+    fn call_it(self, x: Int) -> Int {
+        let f: F = Inner.cb(self.value.mid())
+        f(x)
+    }
+}
+struct WithPredicate[T] { value: T }
+impl[T: OuterSrc, F: fn(Int) -> Int] Outer[Int] for WithPredicate[T]
+    where T.Mid: Inner[Callback = F]
+{
+    fn call_it(self, x: Int) -> Int {
+        let f: F = Inner.cb(self.value.mid())
+        f(x)
+    }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader { type Output = Int; fn index(self, k: K) -> Int { k.call_it(5) } }
+fn pure_bad() -> Int {
+    Reader {}[Boxed { value: FnOuter {} }] // error: E0404 @5-43
+}
+fn pure_predicate() -> Int {
+    Reader {}[WithPredicate { value: FnOuter {} }] // error: E0404 @5-51
+}
+fn main() uses io { print(pure_bad()) }

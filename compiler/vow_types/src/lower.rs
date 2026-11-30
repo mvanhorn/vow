@@ -1308,8 +1308,14 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
         let Some(param) = generics.params.get(k as usize) else {
             continue;
         };
+        let rooted_at_parameter = |mut ty: &Ty| {
+            while let Ty::Assoc(base, ..) = ty {
+                ty = base;
+            }
+            ty == &param.ty
+        };
         for (subject, bound) in bounds.clone() {
-            if subject == &param.ty {
+            if rooted_at_parameter(subject) {
                 if let Bound::Iface { assoc, .. } = bound {
                     for (_, ty) in assoc {
                         mentions(ty, &mut out);
@@ -1319,7 +1325,7 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
         }
         for (a, b) in &generics.eqs {
             for (source, value) in [(a, b), (b, a)] {
-                if matches!(source, Ty::Assoc(base, ..) if base.as_ref() == &param.ty) {
+                if matches!(source, Ty::Assoc(..)) && rooted_at_parameter(source) {
                     mentions(value, &mut out);
                 }
             }
