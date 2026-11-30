@@ -196,4 +196,25 @@ fn while_condition(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
     }
     fn(x: Int) => x
 }
+fn overwrite_before_break(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => f(x)] }
+    loop {
+        if cond {
+            row = Row { values: [fn(x: Int) => x] }
+            break
+        }
+        return fn(x: Int) => x
+    }
+    let g = Reader {}[row]
+    return g
+}
+fn overwrite_before_return(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => f(x)] }
+    if cond {
+        row = Row { values: [fn(x: Int) => x] }
+        let g = Reader {}[row]
+        return g
+    }
+    fn(x: Int) => x
+}
 fn main() {}

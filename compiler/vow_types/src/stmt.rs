@@ -560,21 +560,12 @@ impl Infer<'_> {
         };
         let captures_scope = self.captures_scope(value);
         let captured_star = self.star_capture(value);
-        let direct = self
-            .loops
-            .last()
-            .is_some_and(|lp| lp.body_branch_depth == self.branch_depth);
-        if captures_scope || direct || self.unconditional() {
-            self.local_mut(at).captures_scope = captures_scope;
-        }
-        if captured_star.is_some() || direct || self.unconditional() {
-            self.local_mut(at).captured_star = captured_star;
-        }
-        match bad {
-            Some(bad) => self.local_mut(at).unsendable = Some(bad),
-            None if direct || self.unconditional() => self.local_mut(at).unsendable = None,
-            None => {}
-        }
+        // This assignment replaces the binding on the current path. Branch
+        // joins and loop backedges carry any other reachable values forward.
+        let binding = self.local_mut(at);
+        binding.captures_scope = captures_scope;
+        binding.captured_star = captured_star;
+        binding.unsendable = bad;
     }
 
     /// Whether code here runs whenever the enclosing statement list does.
@@ -1195,7 +1186,6 @@ impl Infer<'_> {
         self.loops.push(LoopCx {
             header,
             outer_scopes,
-            body_branch_depth: self.branch_depth + usize::from(!is_loop),
             exit_origins: if is_loop {
                 CaptureState::new()
             } else {

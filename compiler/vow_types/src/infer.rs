@@ -92,7 +92,6 @@ pub type CaptureState = HashMap<(usize, usize), CaptureOrigin>;
 pub struct LoopCx {
     pub header: u32,
     pub outer_scopes: usize,
-    pub body_branch_depth: usize,
     pub exit_origins: CaptureState,
     pub label: Option<String>,
     pub break_ty: Option<Ty>,
