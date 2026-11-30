@@ -764,26 +764,72 @@ impl Env<'_> {
         subst: &mut Vec<Option<Ty>>,
         depth: u32,
     ) -> bool {
+        self.check_impl_bounds(imp, d, subst, depth, false)
+    }
+
+    // Method-name discovery can defer parameters supplied only by interface
+    // arguments. Selecting the implementation after checking a call is strict.
+    fn check_impl_bounds(
+        &self,
+        imp: ItemId,
+        d: &ImplDef,
+        subst: &mut Vec<Option<Ty>>,
+        depth: u32,
+        discover: bool,
+    ) -> bool {
         if depth > 12 {
             return false;
         }
         if (0..d.generics.params.len()).any(|k| subst.get(k).is_none_or(Option::is_none)) {
             self.infer_bound_arguments(imp, d, subst, depth);
         }
+        let mut deferred = Vec::new();
+        if discover {
+            if let Some((_, inputs)) = &d.iface {
+                for input in inputs {
+                    input.walk(&mut |t| {
+                        if let Ty::Param(o, k, _) = t {
+                            if *o == imp && subst.get(*k as usize).is_none_or(Option::is_none) {
+                                deferred.push(*k as usize);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        let pending = |t: &Ty| {
+            let mut found = false;
+            if !deferred.is_empty() {
+                t.walk(&mut |part| {
+                    if let Ty::Param(o, k, _) = part {
+                        found |= *o == imp && deferred.contains(&(*k as usize));
+                    }
+                });
+            }
+            found
+        };
         let resolved = |ty: &Ty| self.resolve_projections(&inst(ty, imp, subst), depth);
         let holds = |arg: &Ty, bd: &Bound| match bd {
             Bound::Iface { iface, args, assoc } => {
+                if args.iter().any(&pending) {
+                    return true;
+                }
                 let args: Vec<_> = args.iter().map(resolved).collect();
                 self.implements_with_args_at(arg, *iface, &args, depth + 1)
                     && assoc.iter().all(|(name, expected)| {
-                        self.bound_projection(arg, *iface, &args, name)
-                            .is_some_and(|projection| {
-                                let actual = self.resolve_projections(&projection, depth + 1);
-                                !actual.has_error() && actual.same_argument(&resolved(expected))
-                            })
+                        pending(expected)
+                            || self.bound_projection(arg, *iface, &args, name).is_some_and(
+                                |projection| {
+                                    let actual = self.resolve_projections(&projection, depth + 1);
+                                    !actual.has_error() && actual.same_argument(&resolved(expected))
+                                },
+                            )
                     })
             }
             Bound::Fn(required) => {
+                if pending(&Ty::Fn(required.clone())) {
+                    return true;
+                }
                 let want = inst(&Ty::Fn(required.clone()), imp, subst);
                 let found = self
                     .fn_bound(arg)
@@ -806,18 +852,19 @@ impl Env<'_> {
             }
         };
         d.generics.params.iter().enumerate().all(|(k, gp)| {
-            subst.get(k).and_then(Option::as_ref).is_some_and(|arg| {
-                let arg = self.resolve_projections(arg, depth);
-                !arg.has_error() && gp.bounds.iter().all(|bd| holds(&arg, bd))
-            })
+            deferred.contains(&k)
+                || subst.get(k).and_then(Option::as_ref).is_some_and(|arg| {
+                    let arg = self.resolve_projections(arg, depth);
+                    !arg.has_error() && gp.bounds.iter().all(|bd| holds(&arg, bd))
+                })
         }) && d.generics.preds.iter().all(|(ty, bd)| {
             let subject = resolved(ty);
-            !subject.has_error() && holds(&subject, bd)
+            pending(ty) || (!subject.has_error() && holds(&subject, bd))
         }) && d
             .generics
             .eqs
             .iter()
-            .all(|(a, b)| resolved(a).same_argument(&resolved(b)))
+            .all(|(a, b)| pending(a) || pending(b) || resolved(a).same_argument(&resolved(b)))
     }
 
     fn resolve_projections(&self, ty: &Ty, depth: u32) -> Ty {
@@ -1154,7 +1201,7 @@ impl Env<'_> {
                 continue;
             }
             // An impl whose bounds `ty` does not meet provides nothing.
-            if d.iface.is_some() && !self.bounds_hold(imp, d, &mut subst, 0) {
+            if d.iface.is_some() && !self.check_impl_bounds(imp, d, &mut subst, 0, true) {
                 continue;
             }
             match &d.iface {

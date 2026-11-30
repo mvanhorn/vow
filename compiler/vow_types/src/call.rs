@@ -1458,6 +1458,34 @@ impl Infer<'_> {
             return Ty::Error;
         }
         let found = self.env().method(&r, &name);
+        let mut ifaces = self.env().method_ifaces(&r, &name);
+        ifaces.retain(|i| self.iface_in_scope(*i));
+        if ifaces.len() > 1 {
+            self.ambiguous_method(&r, &name, &ifaces, n, &recv, args.as_ref());
+            self.skip_args(args.as_ref());
+            return Ty::Error;
+        }
+        if found.is_none() {
+            if let [iface] = ifaces.as_slice() {
+                if let Some(item) = crate::interfaces::iface_method(self.db, *iface, &name) {
+                    if fn_sig(self.db, item).sig.self_param.is_some() {
+                        let owner_args: Vec<_> = (0..crate::lower::generic_count(self.db, *iface))
+                            .map(|_| self.fresh())
+                            .collect();
+                        let m = MethodRef {
+                            item,
+                            owner: *iface,
+                            owner_args,
+                            self_ty: r.clone(),
+                        };
+                        let c = self.callee_of(item, Some(&m), explicit);
+                        let result = self.call(c, args.as_ref(), span, Some((&recv, r)), want);
+                        self.validate_interface_call(&m, *iface, &name, span);
+                        return result;
+                    }
+                }
+            }
+        }
         match found {
             Some(m) => {
                 let sig = fn_sig(self.db, m.item);
@@ -1479,13 +1507,6 @@ impl Infer<'_> {
                         d
                     };
                     self.err(d);
-                    self.skip_args(args.as_ref());
-                    return Ty::Error;
-                }
-                let mut ifaces = self.env().method_ifaces(&r, &name);
-                ifaces.retain(|i| self.iface_in_scope(*i));
-                if ifaces.len() > 1 {
-                    self.ambiguous_method(&r, &name, &ifaces, n, &recv, args.as_ref());
                     self.skip_args(args.as_ref());
                     return Ty::Error;
                 }
@@ -1673,7 +1694,12 @@ impl Infer<'_> {
         c.self_inout = None;
         c.name = format!("{iname}.{name}");
         let t = self.call(c, args, span, None, want);
-        let st = self.normalize(&self.resolve(&self_ty));
+        self.validate_interface_call(&m, iface, name, span);
+        t
+    }
+
+    fn validate_interface_call(&mut self, m: &MethodRef, iface: ItemId, name: &str, span: Span) {
+        let st = self.normalize(&self.resolve(&m.self_ty));
         let owner_args: Vec<_> = m
             .owner_args
             .iter()
@@ -1685,16 +1711,15 @@ impl Infer<'_> {
                 st,
                 IndexEffectSource::Qualified {
                     iface,
-                    owner,
+                    owner: m.owner,
                     args: owner_args,
                     name: name.to_owned(),
                 },
                 self.contract,
             ));
         } else if !st.has_error() {
-            self.check_qualified_instance(&st, iface, owner, &owner_args, name, span);
+            self.check_qualified_instance(&st, iface, m.owner, &owner_args, name, span);
         }
-        t
     }
 
     fn check_qualified_instance(

@@ -8,7 +8,12 @@ impl[T: Tag, K: Tag] Accept[K] for Box[T] {
     fn accept(self, k: K) -> Int { let _ = k; self.value.code() }
 }
 fn use_accept[X: Accept[Str]](x: X) -> Int { x.accept("hi") }
+interface Other { fn accept(self, k: Str) -> Int }
+struct Ambiguous {}
+impl[K] Accept[K] for Ambiguous { fn accept(self, k: K) -> Int { 1 } }
+impl Other for Ambiguous { fn accept(self, k: Str) -> Int { 2 } }
 fn main() {
+    let _ = Ambiguous {}.accept("hi") // error: E0222 @13-38
     let _ = use_accept(Box { value: A {} }) // error: E0307 @13-44
     let _ = Accept.accept(Box { value: A {} }, "hi") // error: E0307 @13-53
 }

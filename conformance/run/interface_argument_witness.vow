@@ -9,6 +9,7 @@ impl[T: Tag, K] Accept[K] for Box[T] {
 }
 fn use_accept[X: Accept[Str]](x: X) -> Int { x.accept("hi") }
 fn main() uses io {
+    print(Box { value: A {} }.accept("hi"))
     print(use_accept(Box { value: A {} }))
     print(Accept.accept(Box { value: A {} }, "hi"))
 }
