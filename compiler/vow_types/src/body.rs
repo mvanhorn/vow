@@ -126,10 +126,12 @@ fn check_body(
     let mut index_inputs = Default::default();
     let mut captures = Default::default();
     let mut receivers = std::collections::HashMap::new();
+    let mut function_bindings = Default::default();
     let mut loop_origins = Default::default();
     loop {
         let mut cx = Infer::new(db, id, kind);
         cx.dispatch_receivers = receivers;
+        cx.function_bindings = function_bindings;
         cx.capture_types = captures;
         cx.loop_origins = loop_origins;
         cx.index_inputs = index_inputs;
@@ -177,9 +179,17 @@ fn check_body(
                 captures.insert(binding, ty);
             }
         }
+        function_bindings = std::mem::take(&mut cx.function_bindings);
+        let previous_functions = function_bindings.len();
+        for (span, ty) in std::mem::take(&mut cx.pending_binding_types) {
+            if matches!(cx.normalize(&cx.resolve(&ty)), Ty::Fn(_)) {
+                function_bindings.insert(span);
+            }
+        }
         loop_origins = std::mem::take(&mut cx.loop_origins);
         if receivers.len() == known
             && captures.len() == previous_captures
+            && function_bindings.len() == previous_functions
             && !cx.loop_origins_changed
             && index_inputs.len() == previous_indexes
         {

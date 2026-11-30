@@ -1,0 +1,28 @@
+// spec: 3.8, 13.8
+import task
+
+fn loop_result() uses task {
+    task.scope(fn(s) {
+        var opt = None
+        let cb = loop {
+            break opt.unwrap()
+        }
+        let _ = s.spawn(cb) // error: E0901 @25-27
+        opt = Some(fn() { let _ = s })
+    })
+}
+
+fn pattern_binding() uses task {
+    task.scope(fn(s) {
+        var opt = None
+        var i = 0
+        while i < 2 {
+            if let Some(cb) = opt {
+                let _ = s.spawn(cb) // error: E0901 @33-35
+            }
+            opt = Some(fn() { let _ = s })
+            i += 1
+        }
+    })
+}
+fn main() {}

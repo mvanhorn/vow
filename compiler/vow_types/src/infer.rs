@@ -168,6 +168,8 @@ pub struct Infer<'a> {
     pub flow_unreachable: bool,
     pub loop_origins_changed: bool,
     pub dispatch_receivers: HashMap<(u32, u32), Ty>,
+    pub function_bindings: std::collections::HashSet<Span>,
+    pub pending_binding_types: Vec<(Span, Ty)>,
     pub capture_types: HashMap<u32, Ty>,
     pub index_inputs: HashMap<Span, (Option<Ty>, Option<Ty>)>,
     pub pending_index_inputs: Vec<(Span, Ty, Ty)>,
@@ -289,6 +291,8 @@ impl<'a> Infer<'a> {
             flow_unreachable: false,
             loop_origins_changed: false,
             dispatch_receivers: Default::default(),
+            function_bindings: Default::default(),
+            pending_binding_types: Vec::new(),
             capture_types: Default::default(),
             index_inputs: Default::default(),
             pending_index_inputs: Vec::new(),
@@ -944,12 +948,25 @@ impl<'a> Infer<'a> {
         }
     }
 
+    /// Replay sendability checks only for bindings that resolve to functions.
+    pub fn is_callback_binding(&mut self, span: Span, ty: &Ty) -> bool {
+        match self.resolve(ty) {
+            Ty::Fn(_) => true,
+            Ty::Var(_) | Ty::Assoc(..) if self.function_bindings.contains(&span) => true,
+            Ty::Var(_) | Ty::Assoc(..) => {
+                self.pending_binding_types.push((span, ty.clone()));
+                false
+            }
+            _ => false,
+        }
+    }
+
     pub fn declare(&mut self, mut l: Local) {
         self.rec_bind(l.span, &l.ty);
         // A function value from a parameter, a pattern or a loop may hold
         // any closure; a `let` or assignment that shows which one replaces
         // this (3.8).
-        if l.unsendable.is_none() && matches!(self.resolve(&l.ty), Ty::Fn(_)) {
+        if l.unsendable.is_none() && self.is_callback_binding(l.span, &l.ty) {
             l.unsendable = Some((l.name.clone(), crate::call::UNKNOWN_FN.to_string()));
         }
         if let Some(s) = self.scopes.last_mut() {

@@ -234,7 +234,7 @@ impl Infer<'_> {
                     self.plain_call_results.insert((span.start, span.end));
                 }
             }
-            let is_fn = matches!(value_type, Ty::Fn(_));
+            let is_fn = self.is_callback_binding(p.trimmed_span(), &value_type);
             let unsendable = value.as_ref().and_then(|v| {
                 if is_fn {
                     self.fn_value_unsendable(v)
@@ -552,7 +552,8 @@ impl Infer<'_> {
         let Some(at) = self.find_local(target.text().trim()) else {
             return;
         };
-        let is_fn = matches!(self.resolve(&self.local(at).ty), Ty::Fn(_));
+        let ty = self.local(at).ty.clone();
+        let is_fn = self.is_callback_binding(self.local(at).span, &ty);
         let bad = if is_fn {
             self.fn_value_unsendable(value)
         } else {
