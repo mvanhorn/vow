@@ -805,25 +805,14 @@ impl Infer<'_> {
                     let then_block = then.as_ref().unwrap_or(n);
                     let first = self.dispatch_type(&tt, then_block.trimmed_span());
                     let second = self.dispatch_type(&et, e.trimmed_span());
-                    match (&first, &second) {
-                        // A projected branch may still resolve to a wider callback.
-                        // The complete body pass checks that conversion at its use site.
-                        (Ty::Var(_), Ty::Fn(_)) => {
-                            self.coerce(&first, &second, crate::call::tail_span(then_block));
-                            second
-                        }
-                        (Ty::Fn(_), Ty::Var(_)) => {
-                            self.coerce(&second, &first, crate::call::tail_span(e));
-                            first
-                        }
-                        (_, _) if Self::widened_fn(&first, &second).is_some() => {
-                            self.coerce(&first, &second, crate::call::tail_span(then_block));
-                            second
-                        }
-                        _ => {
-                            self.coerce(&second, &first, crate::call::tail_span(e));
-                            first
-                        }
+                    // An unresolved branch is checked again once its projection
+                    // settles. A known narrower callback converts to the wider one.
+                    if matches!(first, Ty::Var(_)) || Self::widened_fn(&first, &second).is_some() {
+                        self.coerce(&first, &second, crate::call::tail_span(then_block));
+                        second
+                    } else {
+                        self.coerce(&second, &first, crate::call::tail_span(e));
+                        first
                     }
                 } else {
                     if (want.is_none() || !self.resolve(want.unwrap()).is_unit())

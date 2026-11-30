@@ -1,0 +1,28 @@
+// spec: 7.7, 13.8
+import task
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 1 } }
+impl Source for Row[fn() -> Int] {
+    type Item = fn() -> Int
+    fn item(self) -> fn() -> Int { self.values[0] }
+}
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { key.item() }
+}
+fn get[T: Source](x: T) -> T.Item { x.item() }
+fn spawn_unknown_origin() uses task {
+    task.scope(fn(s) {
+        let r1 = Row { values: [] }
+        let g1 = Reader {}[r1]
+        let _: Row[fn() -> Int] = r1
+        let _ = s.spawn(g1) // error: E0901 @25-27
+        let r2 = Row { values: [] }
+        let g2 = get(r2)
+        let _: Row[fn() -> Int] = r2
+        let _ = s.spawn(g2) // error: E0901 @25-27
+    })
+}
+fn main() uses task { spawn_unknown_origin() }
