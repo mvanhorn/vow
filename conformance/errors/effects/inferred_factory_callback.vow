@@ -1,0 +1,20 @@
+// spec: 8.5
+interface Factory { type Item; fn make() -> Self.Item }
+interface Outer[K] { fn call_it(self, x: Int) -> Int uses * }
+struct FnFac {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Factory for FnFac {
+    type Item = fn(Int) -> Int uses io
+    fn make() -> fn(Int) -> Int uses io { noisy }
+}
+struct Phantom[T] { _p: [T] }
+impl[T: Factory[Item = F], F: fn(Int) -> Int] Outer[Int] for Phantom[T] {
+    fn call_it(self, x: Int) -> Int { let f = T.make(); f(x) }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader { type Output = Int; fn index(self, k: K) -> Int { k.call_it(5) } }
+fn pure_bad() -> Int {
+    let p: Phantom[FnFac] = Phantom { _p: [] }
+    Reader {}[p] // error: E0404 @5-17
+}
+fn main() uses io { print(pure_bad()) }
