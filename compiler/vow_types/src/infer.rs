@@ -495,7 +495,11 @@ impl<'a> Infer<'a> {
                 if path.contains(&projection) || path.len() >= 64 {
                     return projection;
                 }
-                let Some(value) = self.env().projected_assoc(&base, i, &n, &args, 0) else {
+                let env = self.env();
+                let Some(value) = env
+                    .projected_assoc(&base, i, &n, &args, 0)
+                    .or_else(|| env.projection_equality(&projection).cloned())
+                else {
                     return projection;
                 };
                 path.push(projection);

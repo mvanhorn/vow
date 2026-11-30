@@ -1,0 +1,14 @@
+// spec: 3.8, 13.8
+// mode: check
+import task
+interface Source { type Item }
+struct Tag {}
+impl Source for Tag { type Item = fn() -> () }
+fn ok[T: Source]() uses task where T.Item == fn() -> () {
+    task.scope(fn(s) {
+        let cb: T.Item = fn() {}
+        cb()
+        let _ = s.spawn(cb)
+    })
+}
+fn main() uses task { ok[Tag]() }

@@ -1,0 +1,15 @@
+// spec: 3.8, 13.8
+import task
+interface Source { type Item }
+struct Tag {}
+impl Source for Tag { type Item = fn() -> () }
+fn bad[T: Source](pair: (T.Item, Int)) uses task where T.Item == fn() -> () {
+    task.scope(fn(s) {
+        let _ = s.spawn(loop { break pair.0 }) // error: E0901 @25-46
+    })
+}
+fn main() uses task {
+    task.scope(fn(s) {
+        bad[Tag]((fn() { let _ = s }, 1))
+    })
+}
