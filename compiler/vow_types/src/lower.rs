@@ -1287,6 +1287,39 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
         &mut Vec::new(),
         &mut |name, fields, annotation| {
             let ty = match annotation {
+                Some(call) if call.kind() == METHOD_CALL_EXPR => (|| {
+                    let receiver = call.children().next()?;
+                    let receiver_name = receiver.text();
+                    if binds.iter().any(|(name, _)| name == receiver_name.trim()) {
+                        return None;
+                    }
+                    let param = generics
+                        .params
+                        .iter()
+                        .find(|p| p.name.as_ref() == receiver_name.trim())?;
+                    let method_name = call.child_tokens().find(|t| t.kind() == IDENT)?;
+                    let env = crate::interfaces::Env {
+                        db,
+                        b: &b(db),
+                        params: &generics.params,
+                        preds: &generics.preds,
+                        eqs: &generics.eqs,
+                    };
+                    let method = env.method(&param.ty, method_name.text())?;
+                    let sig = &fn_sig(db, method.item).sig;
+                    if sig.self_param.is_some() {
+                        return None;
+                    }
+                    Some(sig.ret.subst(&|owner, k| {
+                        if k == u32::MAX {
+                            Some(param.ty.clone())
+                        } else if owner == method.owner {
+                            method.owner_args.get(k as usize).cloned()
+                        } else {
+                            None
+                        }
+                    }))
+                })(),
                 Some(annotation) => Some(
                     annotation_types
                         .get_or_insert_with(|| {
@@ -1430,7 +1463,20 @@ fn collect_parameter_uses(
                 }) {
                     if let Some(name) = crate::infer::ident(&binding) {
                         let annotation = if pattern.kind() == BIND_PAT {
-                            child.children().find(|c| is_type_node(c.kind()))
+                            child
+                                .children()
+                                .find(|c| is_type_node(c.kind()))
+                                .or_else(|| {
+                                    crate::infer::exprs(&child).next().filter(|e| {
+                                        e.kind() == METHOD_CALL_EXPR
+                                            && e.children().next().is_some_and(|r| {
+                                                r.kind() == PATH_EXPR
+                                                    && !locals
+                                                        .iter()
+                                                        .any(|(name, _)| name == r.text().trim())
+                                            })
+                                    })
+                                })
                         } else {
                             None
                         };
