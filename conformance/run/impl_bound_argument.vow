@@ -1,0 +1,18 @@
+// spec: 7.6, 7.7
+interface Source { type Item; fn item(self) -> Self.Item }
+interface Tag { fn code(self) -> Int }
+interface Outer[T] { fn get(self) -> Int }
+struct Marked {}
+impl Tag for Marked { fn code(self) -> Int { 7 } }
+struct Src {}
+impl Source for Src { type Item = Marked; fn item(self) -> Marked { Marked {} } }
+struct Boxed[T] { value: T }
+impl[T: Source[Item = U], U: Tag] Outer[Int] for Boxed[T] {
+    fn get(self) -> Int { self.value.item().code() }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.get() }
+}
+fn main() uses io { print(Reader {}[Boxed { value: Src {} }]) }
