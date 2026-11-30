@@ -1,0 +1,17 @@
+// spec: 7.6, 7.7
+interface Tag { type Key }
+interface Outer[A] { fn get(self) -> Int }
+struct Marked {}
+impl Tag for Marked { type Key = Int }
+struct S1 {}
+struct S2 {}
+impl[U: Tag] Outer[(U, U.Key)] for S1 { fn get(self) -> Int { 1 } }
+impl[U: Tag] Outer[(U.Key, U)] for S2 { fn get(self) -> Int { 2 } }
+struct R1 {}
+struct R2 {}
+impl[K: Outer[(Marked, Str)]] Index[K] for R1 { type Output = Int; fn index(self, k: K) -> Int { k.get() } }
+impl[K: Outer[(Str, Marked)]] Index[K] for R2 { type Output = Int; fn index(self, k: K) -> Int { k.get() } }
+fn main() {
+    let _ = R1 {}[S1 {}] // error: E0307 @13-25
+    let _ = R2 {}[S2 {}] // error: E0307 @13-25
+}

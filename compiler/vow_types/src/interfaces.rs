@@ -167,6 +167,16 @@ pub fn impl_index(db: &dyn Db, ws: Workspace) -> Arc<ImplIndex> {
 /// Matches `pat`, written with the type parameters of `owner`, against `ty`,
 /// binding the parameters in `subst`. Unknown parts of `ty` match anything.
 pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -> bool {
+    match_part(pat, ty, owner, subst, false)
+}
+
+fn match_part(
+    pat: &Ty,
+    ty: &Ty,
+    owner: ItemId,
+    subst: &mut Vec<Option<Ty>>,
+    defer_projection: bool,
+) -> bool {
     match (pat, ty) {
         (Ty::Param(o, i, _), _) if *o == owner => {
             let i = *i as usize;
@@ -188,24 +198,23 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                 && xs
                     .iter()
                     .zip(ys.iter())
-                    .all(|(x, y)| match_ty(x, y, owner, subst))
+                    .all(|(x, y)| match_part(x, y, owner, subst, defer_projection))
         }
         (Ty::Tuple(xs), Ty::Tuple(ys)) => {
             xs.len() == ys.len()
                 && xs
                     .iter()
                     .zip(ys.iter())
-                    .all(|(x, y)| match_ty(x, y, owner, subst))
+                    .all(|(x, y)| match_part(x, y, owner, subst, defer_projection))
         }
         (Ty::Fn(f), Ty::Fn(g)) => {
             f.effects == g.effects
                 && f.star == g.star
                 && f.params.len() == g.params.len()
-                && f.params
-                    .iter()
-                    .zip(g.params.iter())
-                    .all(|(x, y)| x.inout == y.inout && match_ty(&x.ty, &y.ty, owner, subst))
-                && match_ty(&f.ret, &g.ret, owner, subst)
+                && f.params.iter().zip(g.params.iter()).all(|(x, y)| {
+                    x.inout == y.inout && match_part(&x.ty, &y.ty, owner, subst, defer_projection)
+                })
+                && match_part(&f.ret, &g.ret, owner, subst, defer_projection)
         }
         (Ty::Any(a, xs), Ty::Any(b, ys)) => {
             a == b
@@ -213,18 +222,21 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                 && xs.iter().all(|(name, x)| {
                     ys.iter()
                         .find(|(n, _)| n == name)
-                        .is_some_and(|(_, y)| match_ty(x, y, owner, subst))
+                        .is_some_and(|(_, y)| match_part(x, y, owner, subst, defer_projection))
                 })
         }
+        // Witness discovery may postpone a projection while binding its siblings.
+        // The caller checks the full substituted pattern after inference settles.
+        (Ty::Assoc(..), _) if defer_projection => true,
         (Ty::Assoc(x, a, m, xs), Ty::Assoc(y, b, n, ys)) => {
             a == b
                 && m == n
-                && match_ty(x, y, owner, subst)
+                && match_part(x, y, owner, subst, defer_projection)
                 && xs.len() == ys.len()
                 && xs
                     .iter()
                     .zip(ys.iter())
-                    .all(|(x, y)| match_ty(x, y, owner, subst))
+                    .all(|(x, y)| match_part(x, y, owner, subst, defer_projection))
         }
         (Ty::Param(..), Ty::Param(..)) => pat == ty,
         _ => false,
@@ -667,7 +679,7 @@ impl Env<'_> {
         let pattern = self.resolve_projections(&partially_bound, depth);
         let actual = self.resolve_projections(actual, depth);
         let mut trial = subst.clone();
-        if !actual.has_error() && match_ty(&pattern, &actual, imp, &mut trial) {
+        if !actual.has_error() && match_part(&pattern, &actual, imp, &mut trial, true) {
             *subst = trial;
         }
     }
