@@ -1109,10 +1109,18 @@ impl Env<'_> {
                     }
                     for i in with_supers(self.db, *iface) {
                         if let Some(m) = iface_method(self.db, i, name) {
-                            let owner_args = if i == *iface {
-                                iargs.iter().map(|t| inst(t, imp, &subst)).collect()
-                            } else {
-                                Vec::new()
+                            let inputs: Vec<_> =
+                                iargs.iter().map(|t| inst(t, imp, &subst)).collect();
+                            let Some(owner_args) = find_bound_args(
+                                self.db,
+                                *iface,
+                                &inputs,
+                                ty,
+                                i,
+                                &mut Vec::new(),
+                                &|_| true,
+                            ) else {
+                                continue;
                             };
                             return Some(MethodRef {
                                 item: m,

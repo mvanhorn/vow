@@ -1,0 +1,12 @@
+// spec: 7.4, 7.6
+interface Base[K] {
+    fn get(self, key: K) -> K
+    fn echo(self, key: K) -> K { self.get(key) }
+}
+interface IntegerBase: Base[Int] {}
+struct Value {}
+impl IntegerBase for Value {}
+impl Base[Int] for Value {
+    fn get(self, key: Int) -> Int { key }
+}
+fn main() uses io { print(Value {}.echo(17)) }
