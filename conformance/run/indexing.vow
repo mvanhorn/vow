@@ -1,5 +1,96 @@
-// spec: 4.7
+// spec: 4.7, 7.7
+struct Scale { factor: Int }
+
+impl Index[Int] for Scale {
+    type Output = Str
+    fn index(self, key: Int) -> Str { "{self.factor * key}" }
+}
+
+impl Index[Range[Int]] for Scale {
+    type Output = Int
+    fn index(self, key: Range[Int]) -> Int {
+        var total = 0
+        for i in key { total += i * self.factor }
+        total
+    }
+}
+
+struct Holder[T] { items: T }
+
+impl[T: Iterable] Index[T.Item] for Holder[T] {
+    type Output = T.Item
+    fn index(self, key: T.Item) -> T.Item { key }
+}
+
+struct Wrap[T] { inner: T }
+impl[T: Iterable] Iterable for Wrap[T] {
+    type Item = T.Item
+    type Iter = T.Iter
+    fn iter(self) -> T.Iter { self.inner.iter() }
+}
+
+struct Echo {}
+impl[K: Ord] Index[K] for Echo {
+    type Output = K
+    fn index(self, key: K) -> K { key }
+}
+
+struct Same {}
+impl[K] Index[(K, K)] for Same {
+    type Output = Int
+    fn index(self, key: (K, K)) -> Int { 42 }
+}
+
+fn mixed_labels(a: fn(a: Int) -> Int, b: fn(b: Int) -> Int) -> Int {
+    Same {}[(a, b)]
+}
+
+fn stopped_pair(p: Same) -> Int { p[return 42] }
+fn stopped_tuple(p: Same) -> Int { p[(1, return 43)] }
+fn stopped_base() -> Int { (return 42)[0] }
+
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(5) }
+}
+fn use_it[G: fn(Int) -> Int](g: G) -> Int { Call {}[g] }
+
+struct Apply {}
+impl Index[fn(a: Int) -> Int] for Apply {
+    type Output = Int
+    fn index(self, key: fn(a: Int) -> Int) -> Int { key(3) }
+}
+
+fn twice(b: Int) -> Int { b * 2 }
+
+fn stopped(xs: [Int]) -> Int {
+    xs[return 42]
+}
+
 fn main() uses io {
+    let echo_literal = fn() => Echo {}[1]
+    print(echo_literal())
+    let echo_narrow: fn() -> Int32 = fn() => Echo {}[2]
+    print(echo_narrow())
+    let wrapped = Holder { items: Wrap { inner: [1, 2] } }
+    print(wrapped[9] + 1)
+    print(stopped([1]))
+    let apply = Apply {}
+    print(apply[twice])
+    print(mixed_labels(twice, twice))
+    print(stopped_pair(Same {}))
+    print(stopped_tuple(Same {}))
+    print(stopped_base())
+    print(use_it(twice))
+    let echo = Echo {}
+    print(echo["ok"])
+    let holder = Holder { items: [1, 2] }
+    print(holder[9])
+    let scale = Scale { factor: 3 }
+    let single: Str = scale[7]
+    print(single)
+    print(scale[2..=4])
     let xs = [5, 3, 8, 1]
     print(xs[0])
     print(xs.get(10))

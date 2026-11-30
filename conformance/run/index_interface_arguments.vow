@@ -1,0 +1,89 @@
+// spec: 7.6, 7.7
+interface Marker[T] {}
+struct Witness {}
+impl Marker[fn(left: Int) -> Int] for Witness {}
+struct Lookup {}
+impl[K: Marker[fn(right: Int) -> Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 7 }
+}
+fn declared[K: Marker[fn(other: Int) -> Int]](key: K) -> Int {
+    Lookup {}[key]
+}
+interface Types {
+    type First
+    type Second
+}
+struct Bindings {}
+impl[T: Ord] Marker[any Types[First = T, Second = Str]] for Bindings {}
+struct BoundLookup {}
+impl[K: Marker[any Types[Second = Str, First = Int]]] Index[K] for BoundLookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 9 }
+}
+interface Source { type Item }
+struct IntSource {}
+impl Source for IntSource { type Item = Int }
+struct Wrap[T] { value: T }
+impl[T: Source] Marker[any Types[First = T.Item, Second = Str]] for Wrap[T] {}
+struct Table[T] { source: T }
+impl[T: Source, K: Marker[any Types[First = T.Item, Second = Str]]] Index[K] for Table[T] {
+    type Output = Int
+    fn index(self, key: K) -> Int { 11 }
+}
+fn projected[S: Source](source: S) -> Int {
+    Table { source: source }[Wrap { value: source }]
+}
+impl Marker[Int] for IntSource {}
+struct IntLookup {}
+impl[K: Marker[Int]] Index[K] for IntLookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 13 }
+}
+fn where_lookup[K: Source](key: K) -> Int where K: Marker[K.Item], K.Item == Int {
+    IntLookup {}[key]
+}
+interface Read[T] { fn read(self) -> T }
+struct ReadLookup {}
+impl[K: Read[Int]] Index[K] for ReadLookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.read() }
+}
+interface ReadInt: Read[Int] {
+    fn lookup(self) -> Int { ReadLookup {}[self] }
+}
+struct Seven {}
+impl Read[Int] for Seven { fn read(self) -> Int { 7 } }
+impl ReadInt for Seven {}
+struct Multi { n: Int }
+impl Read[Str] for Multi { fn read(self) -> Str { "other" } }
+impl Read[Int] for Multi { fn read(self) -> Int { self.n } }
+interface Branch[T] { fn choose(self) -> Int uses * }
+impl Branch[Str] for Multi {
+    fn choose(self) -> Int uses io { print("wrong branch"); 0 }
+}
+impl Branch[Int] for Multi { fn choose(self) -> Int { self.n } }
+struct Choose {}
+impl[K: Branch[Int]] Index[K] for Choose {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.choose() }
+}
+fn pure_choice() -> Int { Choose {}[Multi { n: 29 }] }
+struct NumericLookup {}
+impl[T, K: Marker[T]] Index[(T, K)] for NumericLookup {
+    type Output = Int
+    fn index(self, key: (T, K)) -> Int { 23 }
+}
+fn main() uses io {
+    print(pure_choice())
+    print(ReadLookup {}[Multi { n: 19 }])
+    let numeric = fn() => NumericLookup {}[(1, IntSource {})]
+    print(numeric())
+    print(BoundLookup {}[Wrap { value: IntSource {} }])
+    print(Seven {}.lookup())
+    print(where_lookup(IntSource {}))
+    print(projected(IntSource {}))
+    print(Lookup {}[Witness {}])
+    print(declared(Witness {}))
+    print(BoundLookup {}[Bindings {}])
+}

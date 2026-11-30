@@ -1,0 +1,33 @@
+// spec: 7.7, 8.5
+interface Action { fn act(self) -> Int uses * }
+struct Quiet {}
+struct Loud {}
+struct Box[T] { values: [T] }
+impl Action for Box[Quiet] { fn act(self) -> Int { 1 } }
+impl Action for Box[Loud] {
+    fn act(self) -> Int uses io {
+        print("loud")
+        2
+    }
+}
+struct Run {}
+impl[K: Action] Index[K] for Run {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.act() }
+}
+fn loud() -> Int uses io {
+    let b = Box { values: [] }
+    let out = Run {}[b]
+    let _: Box[Loud] = b
+    out
+}
+fn quiet() -> Int {
+    let b = Box { values: [] }
+    let out = Run {}[b]
+    let _: Box[Quiet] = b
+    out
+}
+fn main() uses io {
+    print(quiet())
+    print(loud())
+}

@@ -106,7 +106,7 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                 subst.resize(i + 1, None);
             }
             match &subst[i] {
-                Some(prev) => prev == ty || prev.has_unknowns() || ty.has_unknowns(),
+                Some(prev) => prev.same_argument(ty) || prev.has_unknowns() || ty.has_unknowns(),
                 None => {
                     subst[i] = Some(ty.clone());
                     true
@@ -130,14 +130,27 @@ pub fn match_ty(pat: &Ty, ty: &Ty, owner: ItemId, subst: &mut Vec<Option<Ty>>) -
                     .all(|(x, y)| match_ty(x, y, owner, subst))
         }
         (Ty::Fn(f), Ty::Fn(g)) => {
-            f.params.len() == g.params.len()
+            f.effects == g.effects
+                && f.star == g.star
+                && f.params.len() == g.params.len()
                 && f.params
                     .iter()
                     .zip(g.params.iter())
-                    .all(|(x, y)| match_ty(&x.ty, &y.ty, owner, subst))
+                    .all(|(x, y)| x.inout == y.inout && match_ty(&x.ty, &y.ty, owner, subst))
                 && match_ty(&f.ret, &g.ret, owner, subst)
         }
-        (Ty::Any(a, _), Ty::Any(b, _)) => a == b,
+        (Ty::Any(a, xs), Ty::Any(b, ys)) => {
+            a == b
+                && xs.len() == ys.len()
+                && xs.iter().all(|(name, x)| {
+                    ys.iter()
+                        .find(|(n, _)| n == name)
+                        .is_some_and(|(_, y)| match_ty(x, y, owner, subst))
+                })
+        }
+        (Ty::Assoc(x, a, m), Ty::Assoc(y, b, n)) => {
+            a == b && m == n && match_ty(x, y, owner, subst)
+        }
         (Ty::Param(..), Ty::Param(..)) => pat == ty,
         _ => false,
     }
@@ -149,6 +162,7 @@ pub struct Env<'a> {
     pub b: &'a Builtins,
     pub params: &'a [GenericParam],
     pub preds: &'a [(Ty, Bound)],
+    pub eqs: &'a [(Ty, Ty)],
 }
 
 thread_local! {
@@ -163,6 +177,17 @@ fn derivable(b: &Builtins, iface: ItemId) -> bool {
 }
 
 impl Env<'_> {
+    pub fn fn_bound(&self, ty: &Ty) -> Option<std::sync::Arc<crate::ty::FnTy>> {
+        self.params
+            .iter()
+            .filter(|p| &p.ty == ty)
+            .flat_map(|p| &p.bounds)
+            .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+            .find_map(|b| match b {
+                Bound::Fn(f) => Some(f.clone()),
+                _ => None,
+            })
+    }
     /// The interfaces a type parameter is bounded by, with what they require.
     pub fn param_bounds(&self, ty: &Ty) -> Vec<ItemId> {
         let mut out = Vec::new();
@@ -309,7 +334,7 @@ impl Env<'_> {
             if !match_ty(&d.self_ty, &ty, imp, &mut subst) {
                 continue;
             }
-            if self.bounds_hold(d, &subst, depth) {
+            if self.bounds_hold(imp, d, &subst, depth) {
                 return Some((imp, subst));
             }
         }
@@ -319,51 +344,222 @@ impl Env<'_> {
     /// Whether `ty` implements `iface` with the interface arguments `args`
     /// (7.6). Arguments that are not fully known are taken to match.
     pub fn implements_with_args(&self, ty: &Ty, iface: ItemId, args: &[Ty]) -> bool {
-        if args.is_empty() || args.iter().any(|a| a.has_unknowns() || has_param(a)) {
-            return self.missing(ty, iface, 0).is_none();
+        self.implements_with_args_at(ty, iface, args, 0)
+    }
+
+    fn implements_with_args_at(&self, ty: &Ty, iface: ItemId, args: &[Ty], depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        if args.is_empty() {
+            return self.missing(ty, iface, depth).is_none();
         }
         let Ty::Named(head, _) = ty else {
-            return self.missing(ty, iface, 0).is_none();
-        };
-        let idx = impl_index(self.db, Workspace::get(self.db));
-        idx.with_blanket(*head).into_iter().any(|imp| {
-            let d = impl_def(self.db, imp);
-            let Some((i, iargs)) = &d.iface else {
-                return false;
+            if let Ty::Param(owner, u32::MAX, _) = ty {
+                let actual: Vec<_> = interface_def(self.db, *owner)
+                    .generics
+                    .params
+                    .iter()
+                    .map(|p| p.ty.clone())
+                    .collect();
+                if self.bound_has_args(*owner, &actual, ty, (iface, args), &mut Vec::new(), depth) {
+                    return true;
+                }
+            }
+            let declared = match ty {
+                Ty::Assoc(_, owner, name) => crate::lower::interface_assoc_decls(self.db, *owner)
+                    .iter()
+                    .find(|d| d.name.as_str() == name.as_ref())
+                    .map(|d| d.bounds.as_slice())
+                    .unwrap_or_default(),
+                _ => &[],
             };
+            return self
+                .params
+                .iter()
+                .filter(|p| &p.ty == ty)
+                .flat_map(|p| &p.bounds)
+                .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                .chain(declared)
+                .any(|bound| match bound {
+                    Bound::Iface {
+                        iface: i,
+                        args: actual,
+                        ..
+                    } => self.bound_has_args(*i, actual, ty, (iface, args), &mut Vec::new(), depth),
+                    Bound::Fn(_) => false,
+                });
+        };
+        self.impl_with_args(*head, ty, iface, args, depth).is_some()
+    }
+
+    pub fn impl_with_args(
+        &self,
+        head: ItemId,
+        ty: &Ty,
+        iface: ItemId,
+        args: &[Ty],
+        depth: u32,
+    ) -> Option<(ItemId, Vec<Option<Ty>>)> {
+        let idx = impl_index(self.db, Workspace::get(self.db));
+        idx.with_blanket(head).into_iter().find_map(|imp| {
+            let d = impl_def(self.db, imp);
+            let (i, iargs) = d.iface.as_ref()?;
             let mut subst = Vec::new();
             if *i != iface || !match_ty(&d.self_ty, ty, imp, &mut subst) {
-                return false;
+                return None;
             }
-            if !self.bounds_hold(d, &subst, 0) {
-                return false;
-            }
-            iargs.len() == args.len()
-                && iargs.iter().zip(args).all(|(x, want)| {
-                    let x = x.subst(&|o, k| {
-                        if o == imp {
-                            subst.get(k as usize).cloned().flatten()
-                        } else {
-                            None
-                        }
+            (iargs.len() == args.len()
+                && iargs.iter().zip(args).all(|(p, t)| {
+                    let partially_bound = p.subst(&|owner, i| {
+                        (owner == imp)
+                            .then(|| subst.get(i as usize).cloned().flatten())
+                            .flatten()
                     });
-                    has_param(&x) || x == *want
+                    let pattern = self.resolve_projections(&partially_bound, depth);
+                    let actual = self.resolve_projections(t, depth);
+                    match_ty(&pattern, &actual, imp, &mut subst)
                 })
+                && iargs.iter().zip(args).all(|(p, t)| {
+                    self.resolve_projections(&inst(p, imp, &subst), depth)
+                        .same_argument(&self.resolve_projections(t, depth))
+                })
+                && self.bounds_hold(imp, d, &subst, depth))
+            .then_some((imp, subst))
         })
+    }
+
+    fn bound_has_args(
+        &self,
+        current: ItemId,
+        actual: &[Ty],
+        subject: &Ty,
+        required: (ItemId, &[Ty]),
+        path: &mut Vec<ItemId>,
+        depth: u32,
+    ) -> bool {
+        let (target, expected) = required;
+        if current == target {
+            return actual.len() == expected.len()
+                && actual.iter().zip(expected).all(|(a, b)| {
+                    self.resolve_projections(a, depth)
+                        .same_argument(&self.resolve_projections(b, depth))
+                });
+        }
+        if path.contains(&current) {
+            return false;
+        }
+        path.push(current);
+        let found = interface_def(self.db, current).supers.iter().any(|bound| {
+            let Bound::Iface { iface, args, .. } = bound else {
+                return false;
+            };
+            let args: Vec<_> = args
+                .iter()
+                .map(|arg| {
+                    arg.subst(&|owner, index| {
+                        if owner != current {
+                            return None;
+                        }
+                        if index == u32::MAX {
+                            Some(subject.clone())
+                        } else {
+                            actual.get(index as usize).cloned()
+                        }
+                    })
+                })
+                .collect();
+            self.bound_has_args(*iface, &args, subject, required, path, depth + 1)
+        });
+        path.pop();
+        found
     }
 
     /// Whether the impl's type parameters, bound to `subst` by matching its
     /// self type, satisfy the impl's bounds.
-    fn bounds_hold(&self, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+    fn bounds_hold(&self, imp: ItemId, d: &ImplDef, subst: &[Option<Ty>], depth: u32) -> bool {
+        if depth > 12 {
+            return false;
+        }
+        let resolved = |ty: &Ty| self.resolve_projections(&inst(ty, imp, subst), depth);
+        let holds = |arg: &Ty, bd: &Bound| match bd {
+            Bound::Iface { iface, args, assoc } => {
+                let args: Vec<_> = args.iter().map(resolved).collect();
+                self.implements_with_args_at(arg, *iface, &args, depth + 1)
+                    && assoc.iter().all(|(name, expected)| {
+                        with_supers(self.db, *iface)
+                            .into_iter()
+                            .find(|i| {
+                                interface_def(self.db, *i)
+                                    .assoc
+                                    .iter()
+                                    .any(|n| n == name.as_ref())
+                            })
+                            .is_some_and(|owner| {
+                                let projection = Ty::Assoc(arg.clone().into(), owner, name.clone());
+                                self.resolve_projections(&projection, depth + 1)
+                                    .same_argument(&resolved(expected))
+                            })
+                    })
+            }
+            Bound::Fn(required) => {
+                let want = inst(&Ty::Fn(required.clone()), imp, subst);
+                let found = self
+                    .fn_bound(arg)
+                    .map(Ty::Fn)
+                    .unwrap_or_else(|| arg.clone());
+                let (Ty::Fn(actual), Ty::Fn(expected)) = (&found, &want) else {
+                    return false;
+                };
+                let same = |a: &Ty, b: &Ty| {
+                    self.resolve_projections(a, depth)
+                        .same_argument(&self.resolve_projections(b, depth))
+                };
+                same(&actual.ret, &expected.ret)
+                    && actual.params.len() == expected.params.len()
+                    && actual
+                        .params
+                        .iter()
+                        .zip(&expected.params)
+                        .all(|(a, b)| a.inout == b.inout && same(&a.ty, &b.ty))
+            }
+        };
         d.generics.params.iter().enumerate().all(|(k, gp)| {
-            let Some(Some(arg)) = subst.get(k) else {
-                return true;
-            };
-            gp.bounds.iter().all(|bd| match bd {
-                Bound::Iface { iface, .. } => self.missing(arg, *iface, depth + 1).is_none(),
-                Bound::Fn(_) => true,
-            })
-        })
+            subst
+                .get(k)
+                .and_then(Option::as_ref)
+                .map_or(gp.bounds.is_empty(), |arg| {
+                    gp.bounds.iter().all(|bd| holds(arg, bd))
+                })
+        }) && d
+            .generics
+            .preds
+            .iter()
+            .all(|(ty, bd)| holds(&resolved(ty), bd))
+            && d.generics
+                .eqs
+                .iter()
+                .all(|(a, b)| resolved(a).same_argument(&resolved(b)))
+    }
+
+    fn resolve_projections(&self, ty: &Ty, depth: u32) -> Ty {
+        if depth >= 64 {
+            return ty.clone();
+        }
+        let ty = ty.map_children(&|child| self.resolve_projections(child, depth + 1));
+        if let Ty::Assoc(base, iface, name) = &ty {
+            if let Some(resolved) = self.assoc_at(base, *iface, name, depth + 1).or_else(|| {
+                self.eqs
+                    .iter()
+                    .find(|(lhs, _)| lhs == &ty)
+                    .map(|(_, rhs)| rhs.clone())
+            }) {
+                if resolved != ty {
+                    return self.resolve_projections(&resolved, depth + 1);
+                }
+            }
+        }
+        ty
     }
 
     fn implements_direct(&self, _i: ItemId, _iface: ItemId) -> bool {
@@ -483,6 +679,40 @@ pub struct MethodRef {
 }
 
 impl Env<'_> {
+    /// Key, output and method from each applicable Index implementation.
+    pub fn index_methods(&self, ty: &Ty) -> Vec<(Ty, Ty, MethodRef)> {
+        let (Ty::Named(head, _), Some(index)) = (ty, self.b.index) else {
+            return Vec::new();
+        };
+        let mut candidates = Vec::new();
+        for imp in impl_index(self.db, Workspace::get(self.db)).with_blanket(*head) {
+            let d = impl_def(self.db, imp);
+            let Some((iface, keys)) = &d.iface else {
+                continue;
+            };
+            if *iface != index {
+                continue;
+            }
+            if let (Some(key), Some((_, output)), Some((_, item))) = (
+                keys.first(),
+                d.assoc.iter().find(|(n, _)| n.as_ref() == "Output"),
+                d.methods.iter().find(|(n, _)| n == "index"),
+            ) {
+                candidates.push((
+                    key.clone(),
+                    output.clone(),
+                    MethodRef {
+                        item: *item,
+                        owner: imp,
+                        owner_args: Vec::new(),
+                        self_ty: ty.clone(),
+                    },
+                ));
+            }
+        }
+        candidates
+    }
+
     /// Finds `name` on `ty`: inherent methods first, then interface methods.
     /// `assoc` also finds functions without `self`.
     pub fn method(&self, ty: &Ty, name: &str) -> Option<MethodRef> {
@@ -494,7 +724,19 @@ impl Env<'_> {
                         return Some(MethodRef {
                             item: m,
                             owner: i,
-                            owner_args: Vec::new(),
+                            owner_args: self
+                                .params
+                                .iter()
+                                .filter(|p| &p.ty == ty)
+                                .flat_map(|p| &p.bounds)
+                                .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                                .find_map(|b| match b {
+                                    Bound::Iface { iface, args, .. } if *iface == i => {
+                                        Some(args.clone())
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or_default(),
                             self_ty: ty.clone(),
                         });
                     }
@@ -550,7 +792,7 @@ impl Env<'_> {
                     }
                     // An impl whose bounds `ty` does not meet provides
                     // nothing, as in `method_ifaces`.
-                    if !self.bounds_hold(d, &subst, 0) {
+                    if !self.bounds_hold(imp, d, &subst, 0) {
                         continue;
                     }
                     if let Some(m) = self.in_impl(imp, d, ty, false, name) {
@@ -595,7 +837,7 @@ impl Env<'_> {
                 continue;
             }
             // An impl whose bounds `ty` does not meet provides nothing.
-            if d.iface.is_some() && !self.bounds_hold(d, &subst, 0) {
+            if d.iface.is_some() && !self.bounds_hold(imp, d, &subst, 0) {
                 continue;
             }
             match &d.iface {
@@ -673,6 +915,10 @@ impl Env<'_> {
 
     /// The type bound to `name` by `ty`'s implementation of `iface`.
     pub fn assoc(&self, ty: &Ty, iface: ItemId, name: &str) -> Option<Ty> {
+        self.assoc_at(ty, iface, name, 0)
+    }
+
+    fn assoc_at(&self, ty: &Ty, iface: ItemId, name: &str, depth: u32) -> Option<Ty> {
         match ty {
             Ty::Named(head, _) => {
                 let idx = impl_index(self.db, Workspace::get(self.db));
@@ -683,9 +929,16 @@ impl Env<'_> {
                         continue;
                     }
                     let mut subst = Vec::new();
-                    if !match_ty(&d.self_ty, ty, imp, &mut subst) || !self.bounds_hold(d, &subst, 0)
+                    if !match_ty(&d.self_ty, ty, imp, &mut subst)
+                        || !self.bounds_hold(imp, d, &subst, depth)
                     {
                         continue;
+                    }
+                    // Matching tolerates unknowns for candidate discovery. A
+                    // projection may use a generic impl that preserves those
+                    // variables, but cannot assume a concrete specialization.
+                    if ty.has_unknowns() && !inst(&d.self_ty, imp, &subst).same_argument(ty) {
+                        return None;
                     }
                     if let Some((_, t)) = d.assoc.iter().find(|(n, _)| &**n == name) {
                         return Some(inst(t, imp, &subst));
@@ -697,6 +950,21 @@ impl Env<'_> {
                 .iter()
                 .find(|(n, _)| &**n == name)
                 .map(|(_, t)| t.clone()),
+            Ty::Param(..) | Ty::Assoc(..) => self
+                .params
+                .iter()
+                .filter(|p| &p.ty == ty)
+                .flat_map(|p| &p.bounds)
+                .chain(self.preds.iter().filter(|(t, _)| t == ty).map(|(_, b)| b))
+                .find_map(|bound| match bound {
+                    Bound::Iface {
+                        iface: i, assoc, ..
+                    } if with_supers(self.db, *i).contains(&iface) => assoc
+                        .iter()
+                        .find(|(n, _)| n.as_ref() == name)
+                        .map(|(_, t)| t.clone()),
+                    _ => None,
+                }),
             _ => None,
         }
     }
@@ -730,10 +998,4 @@ pub fn is_ffi_int(db: &dyn Db, b: &Builtins, head: ItemId) -> bool {
                 "CInt" | "CUInt" | "CLong" | "CULong" | "CSize" | "CChar"
             )
         })
-}
-
-fn has_param(t: &Ty) -> bool {
-    let mut p = false;
-    t.walk(&mut |x| p |= matches!(x, Ty::Param(..)));
-    p
 }

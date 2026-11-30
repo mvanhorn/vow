@@ -705,6 +705,7 @@ impl<'a> Lower<'a> {
                         b: &self.b,
                         params: &self.params,
                         preds: &[],
+                        eqs: &[],
                     };
                     let idx =
                         crate::interfaces::impl_index(self.db, vow_db::Workspace::get(self.db));
@@ -1186,20 +1187,29 @@ impl FnSig {
     }
 }
 
-/// The type parameters of `id` with function bounds whose values the body
+/// The type parameters of `owner` with function bounds whose values the body of `id`
 /// can run: those whose type appears in the type of a parameter binding the
 /// body mentions (8.5). A call performs the effects of what these are
 /// instantiated with, and no others. Found from the syntax, so it needs no
 /// other body's types; a function without a body runs all of them.
 #[salsa::tracked]
-pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
-    let sig = fn_sig(db, id).sig.clone();
-    let bounded: Vec<u32> = sig
-        .generics
+pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>> {
+    let sig = &fn_sig(db, id).sig;
+    let implementation = (owner != id).then(|| impl_def(db, owner));
+    let generics = implementation
+        .as_ref()
+        .map_or(&sig.generics, |d| &d.generics);
+    let bounded: Vec<u32> = generics
         .params
         .iter()
         .enumerate()
-        .filter(|(_, g)| g.bounds.iter().any(|b| matches!(b, Bound::Fn(_))))
+        .filter(|(_, g)| {
+            g.bounds.iter().any(|b| matches!(b, Bound::Fn(_)))
+                || generics
+                    .preds
+                    .iter()
+                    .any(|(ty, bound)| ty == &g.ty && matches!(bound, Bound::Fn(_)))
+        })
         .map(|(k, _)| k as u32)
         .collect();
     if bounded.is_empty() {
@@ -1212,7 +1222,7 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
         let mut out = Vec::new();
         t.walk(&mut |x| {
             if let Ty::Param(o, k, _) = x {
-                if *o == id && bounded.contains(k) && !out.contains(k) {
+                if *o == owner && bounded.contains(k) && !out.contains(k) {
                     out.push(*k);
                 }
             }
@@ -1221,10 +1231,16 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
     };
     // Each name a parameter binds, with its type.
     let mut binds: Vec<(String, Ty)> = Vec::new();
+    if let Some(d) = &implementation {
+        if sig.self_param.is_some() {
+            binds.push(("self".into(), d.self_ty.clone()));
+        }
+    }
     let pnodes: Vec<SyntaxNode> = n
         .child(PARAM_LIST)
         .map(|l| l.children_of(PARAM).collect())
         .unwrap_or_default();
+    let mut patterns = None;
     for (i, p) in sig.params.iter().enumerate() {
         if !p.pattern {
             binds.push((p.name.clone(), p.ty.clone()));
@@ -1234,14 +1250,16 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
             .get(i)
             .and_then(|pn| pn.children().find(|c| crate::pats::is_pattern(c.kind())))
         {
-            pattern_binds(&pat, &p.ty, &mut binds);
+            let cx = patterns.get_or_insert_with(|| {
+                crate::infer::Infer::new(db, id, crate::infer::BodyKind::Fn)
+            });
+            let mut fields = Vec::new();
+            cx.pattern_bindings(&pat, &p.ty, &mut fields);
+            binds.extend(fields.into_iter().map(|(name, ty, _, _)| (name, ty)));
         }
     }
-    let used: std::collections::HashSet<String> = n
-        .descendants()
-        .filter(|d| d.kind() == PATH_EXPR)
-        .map(|d| d.text().trim().to_string())
-        .collect();
+    let mut used = std::collections::HashSet::new();
+    collect_parameter_uses(&n, &mut Vec::new(), &mut used);
     let mut out = Vec::new();
     for (name, t) in &binds {
         if used.contains(name) {
@@ -1256,39 +1274,43 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId) -> Arc<Vec<u32>> {
     Arc::new(out)
 }
 
-/// The names a parameter pattern binds, each with the part of `t` it holds.
-/// Where the pattern and type do not line up, a name gets all of `t`.
-fn pattern_binds(p: &SyntaxNode, t: &Ty, out: &mut Vec<(String, Ty)>) {
-    match (p.kind(), t) {
-        (BIND_PAT, _) => {
-            if let Some(name) = p.child_tokens().find(|t| t.kind() == IDENT) {
-                out.push((name.text().to_string(), t.clone()));
-            }
-            for c in p.children().filter(|c| crate::pats::is_pattern(c.kind())) {
-                pattern_binds(&c, t, out);
-            }
+/// Local let bindings take effect after their initializer and else block,
+/// and disappear on leaving the declaring block.
+fn collect_parameter_uses(
+    node: &SyntaxNode,
+    locals: &mut Vec<String>,
+    used: &mut std::collections::HashSet<String>,
+) {
+    let name = match node.kind() {
+        PATH_EXPR | SELF_EXPR => Some(node.text().trim().to_string()),
+        STRUCT_LIT_FIELD if crate::infer::exprs(node).next().is_none() => {
+            crate::infer::ident(node).map(|name| name.text().to_string())
         }
-        (TUPLE_PAT, Ty::Tuple(xs)) => {
-            let subs: Vec<SyntaxNode> = p
-                .children()
-                .filter(|c| crate::pats::is_pattern(c.kind()))
-                .collect();
-            if subs.len() == xs.len() && !subs.iter().any(|s| s.kind() == REST_PAT) {
-                for (s, x) in subs.iter().zip(xs.iter()) {
-                    pattern_binds(s, x, out);
-                }
-            } else {
-                for s in &subs {
-                    pattern_binds(s, t, out);
-                }
-            }
+        _ => None,
+    };
+    if let Some(name) = name {
+        if !locals.contains(&name) {
+            used.insert(name);
         }
-        _ => {
-            for c in p.children() {
-                pattern_binds(&c, t, out);
+    }
+    let start = locals.len();
+    for child in node.children() {
+        collect_parameter_uses(&child, locals, used);
+        if node.kind() == BLOCK && child.kind() == LET_STMT {
+            if let Some(pattern) = child.children().find(|c| crate::pats::is_pattern(c.kind())) {
+                for binding in pattern.descendants().filter(|p| {
+                    matches!(p.kind(), BIND_PAT | AT_PAT | REST_PAT)
+                        || (p.kind() == STRUCT_PAT_FIELD
+                            && !p.children().any(|c| crate::pats::is_pattern(c.kind())))
+                }) {
+                    if let Some(name) = crate::infer::ident(&binding) {
+                        locals.push(name.text().to_string());
+                    }
+                }
             }
         }
     }
+    locals.truncate(start);
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

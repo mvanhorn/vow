@@ -14,6 +14,17 @@ fn quiet() -> Int {
     apply(shout) // error: E0404 @5-17
 }
 
+struct Wrapped[T] { f: T }
+fn destructure[F: fn(Int) -> Int](Wrapped { f }: Wrapped[F]) -> Int { f(1) }
+fn alias[F: fn(Int) -> Int](w @ Wrapped { .. }: Wrapped[F]) -> Int { (w.f)(1) }
+fn rest[F: fn(Int) -> Int]([..fs]: [F]) -> Int { fs[0](1) }
+fn check_patterns() {
+    destructure(Wrapped { f: shout }) // error: E0404 @5-38
+    alias(Wrapped { f: shout }) // error: E0404 @5-32
+    let fs: [fn(Int) -> Int uses io] = [shout]
+    rest(fs) // error: E0404 @5-13
+}
+
 fn main() uses io {
     print(quiet())
 }

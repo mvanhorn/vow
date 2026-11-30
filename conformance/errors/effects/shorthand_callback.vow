@@ -1,0 +1,31 @@
+// spec: 7.6, 8.5
+struct Box[F] { key: F }
+struct Runner[F] { stored: F }
+interface Run[F] { fn run(self, key: F) -> Int uses * }
+impl[F: fn(Int) -> Int] Run[F] for Runner[F] {
+    fn run(self, key: F) -> Int {
+        let boxed = Box { key }
+        let f = boxed.key
+        f(1)
+    }
+}
+fn through[F, R: Run[F]](r: R, callback: F) -> Int { r.run(callback) }
+fn noisy(x: Int) -> Int uses io { print(x); x }
+fn before_shadow[F: fn(Int) -> Int](key: F) -> Int {
+    let key = key(1)
+    key
+}
+fn after_block[F: fn(Int) -> Int](key: F) -> Int {
+    if true { let key = 7; let _ = Box { key } }
+    key(1)
+}
+fn renamed_field[F: fn(Int) -> Int](key: F) -> Int {
+    let Box { key: other } = Box { key: 1 }
+    key(other)
+}
+fn main() {
+    let _ = renamed_field(noisy) // error: E0404 @13-33
+    let _ = before_shadow(noisy) // error: E0404 @13-33
+    let _ = after_block(noisy) // error: E0404 @13-31
+    let _ = through(Runner { stored: noisy }, noisy) // error: E0404 @13-53
+}

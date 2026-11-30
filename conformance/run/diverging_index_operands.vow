@@ -1,0 +1,41 @@
+// spec: 4.7, 7.7
+struct Echo {}
+struct Key { value: Int }
+
+impl Index[Int] for Echo {
+    type Output = Int
+    fn index(self, key: Int) -> Int { key }
+}
+
+fn identity(x: Int) -> Int { x }
+fn list_literal(p: Echo) -> Int { p[[return 41]] }
+fn struct_literal(p: Echo) -> Int { p[Key { value: return 42 }] }
+fn call_argument(p: Echo) -> Int { p[identity(return 43)] }
+fn binary_operand(p: Echo) -> Int { p[1 + (return 44)] }
+fn list_key(xs: [Str]) -> Int { xs[(0, return 45)] }
+fn map_key(xs: Map[Str, Str]) -> Int { xs[(0, return 46)] }
+
+fn short_left(p: Echo) -> Int { p[(return 47) && true] }
+fn arithmetic_left(p: Echo) -> Int { p[(return 48) + 1] }
+
+fn tuple_tail(p: Echo, b: Bool) -> Int { p[(return 49, if b { 1 } else { 2 })] }
+fn map_literal(p: Echo) -> Int { p[{return 50: 1}] }
+
+fn negate_key(p: Echo) -> Int { p[-(return 51)] }
+fn optional_text(x: Int) -> Str? { let _ = x; Some("wrong") }
+fn try_key(p: Echo) -> Int? { Some(p[optional_text(return Some(52))?]) }
+
+fn main() uses io {
+    print(list_literal(Echo {}))
+    print(struct_literal(Echo {}))
+    print(call_argument(Echo {}))
+    print(binary_operand(Echo {}))
+    print(list_key(["x"]))
+    print(map_key({"x": "y"}))
+    print(short_left(Echo {}))
+    print(arithmetic_left(Echo {}))
+    print(tuple_tail(Echo {}, true))
+    print(map_literal(Echo {}))
+    print(negate_key(Echo {}))
+    print(try_key(Echo {}))
+}
