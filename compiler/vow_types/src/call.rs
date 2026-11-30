@@ -3275,7 +3275,7 @@ impl Infer<'_> {
                     return bt;
                 }
                 self.check(l, &bt);
-                self.optional_rhs(|cx| {
+                self.short_circuit(n, l, r, |cx| {
                     cx.check(r, &bt);
                 });
                 bt

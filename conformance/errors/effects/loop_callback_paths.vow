@@ -110,4 +110,90 @@ fn diverging_initializer(f: fn(Int) -> Int uses *) -> fn(Int) -> Int {
     }
     fn(x: Int) => x
 }
+fn diverging_and_condition(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => x] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        if cond && (break) {
+            row = Row { values: [fn(x: Int) => f(x)] }
+            i += 1
+            continue
+        }
+        break
+    }
+    fn(x: Int) => x
+}
+fn diverging_or_condition(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => x] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        if cond || (break) {
+            break
+        } else {
+            row = Row { values: [fn(x: Int) => f(x)] }
+            i += 1
+            continue
+        }
+    }
+    fn(x: Int) => x
+}
+fn chained_condition(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => x] }
+    var i = 0
+    outer: while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        let _ = (cond && (break)) && (loop {
+            row = Row { values: [fn(x: Int) => f(x)] }
+            i += 1
+            continue outer
+        })
+        break
+    }
+    fn(x: Int) => x
+}
+fn pattern_condition(f: fn(Int) -> Int uses *, opt: Int?) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => x] }
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        if let Some(_) = opt && (break) {
+            row = Row { values: [fn(x: Int) => f(x)] }
+            i += 1
+            continue
+        }
+        break
+    }
+    fn(x: Int) => x
+}
+fn while_condition(f: fn(Int) -> Int uses *, cond: Bool) -> fn(Int) -> Int {
+    var row = Row { values: [fn(x: Int) => x] }
+    var i = 0
+    outer: while i < 2 {
+        if i == 1 {
+            let g = Reader {}[row]
+            return g
+        }
+        while cond && (break outer) {
+            row = Row { values: [fn(x: Int) => f(x)] }
+            i += 1
+            continue outer
+        }
+        break
+    }
+    fn(x: Int) => x
+}
 fn main() {}

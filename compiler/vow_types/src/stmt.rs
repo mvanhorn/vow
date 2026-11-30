@@ -439,23 +439,73 @@ impl Infer<'_> {
         }
     }
 
-    /// A short-circuit expression may skip its right operand completely.
-    pub(crate) fn optional_rhs(&mut self, check: impl FnOnce(&mut Self)) {
+    /// Which boolean results can reach the next expression (true, false).
+    fn outcomes(&self, n: &SyntaxNode) -> (bool, bool) {
+        let span = n.span();
+        let key = (span.start, span.end);
+        if self.diverging_values.contains(&key) {
+            return (false, false);
+        }
+        if let Some(&outcomes) = self.condition_outcomes.get(&key) {
+            return outcomes;
+        }
+        if n.kind() == PAREN_EXPR || (n.kind() == PREFIX_EXPR && n.token(BANG).is_some()) {
+            if let Some(child) = exprs(n).next() {
+                let (yes, no) = self.outcomes(&child);
+                return if n.kind() == PAREN_EXPR {
+                    (yes, no)
+                } else {
+                    (no, yes)
+                };
+            }
+        }
+        (true, true)
+    }
+
+    pub(crate) fn short_circuit(
+        &mut self,
+        n: &SyntaxNode,
+        lhs: &SyntaxNode,
+        rhs: &SyntaxNode,
+        check: impl FnOnce(&mut Self),
+    ) {
+        let and = n.token(AMP2).is_some();
+        let (yes, no) = self.outcomes(lhs);
+        let (run, skip) = if and { (yes, no) } else { (no, yes) };
         let scopes = self.scopes.len();
-        let mut outgoing = self.capture_state(scopes);
+        let mut outgoing = if skip {
+            self.capture_state(scopes)
+        } else {
+            CaptureState::new()
+        };
         let lhs_diverges = std::mem::take(&mut self.diverged);
         let unreachable = self.flow_unreachable;
-        self.flow_unreachable |= lhs_diverges;
+        self.flow_unreachable |= lhs_diverges || !run;
         let before = self.assigned_in_branch.len();
         self.branch_depth += 1;
         check(self);
         self.branch_depth -= 1;
         self.assigned_in_branch.truncate(before);
+        let (rhs_yes, rhs_no) = if self.diverged {
+            (false, false)
+        } else {
+            self.outcomes(rhs)
+        };
         if !self.flow_unreachable && !self.diverged {
             join_states(&mut outgoing, self.capture_state(scopes));
         }
         self.restore_captures(scopes, &outgoing);
-        self.diverged = lhs_diverges;
+        let outcomes = if and {
+            (run && rhs_yes, skip || (run && rhs_no))
+        } else {
+            (skip || (run && rhs_yes), run && rhs_no)
+        };
+        self.diverged = lhs_diverges || outcomes == (false, false);
+        let span = n.span();
+        if outcomes != (true, true) {
+            self.condition_outcomes
+                .insert((span.start, span.end), outcomes);
+        }
         self.flow_unreachable = unreachable;
     }
 
@@ -732,14 +782,10 @@ impl Infer<'_> {
                 if n.token(AMP2).is_some() && n.descendants().any(|d| d.kind() == LET_COND) =>
             {
                 let mut conditions = n.children();
-                if let Some(first) = conditions.next() {
-                    self.condition(&first);
+                if let (Some(lhs), Some(rhs)) = (conditions.next(), conditions.next()) {
+                    self.condition(&lhs);
+                    self.short_circuit(n, &lhs, &rhs, |cx| cx.condition(&rhs));
                 }
-                self.optional_rhs(|cx| {
-                    for condition in conditions {
-                        cx.condition(&condition);
-                    }
-                });
             }
             _ => {
                 let bt = self.bool_ty();
@@ -795,7 +841,8 @@ impl Infer<'_> {
         self.condition(cond);
         let condition_diverges = std::mem::take(&mut self.diverged);
         let prior_unreachable = self.flow_unreachable;
-        self.flow_unreachable |= condition_diverges;
+        let (can_then, can_else) = self.outcomes(cond);
+        self.flow_unreachable |= condition_diverges || !can_then;
         let scopes = self.scopes.len() - 1;
         let incoming = self.capture_state(scopes);
         let then = kids.get(1).cloned();
@@ -809,21 +856,26 @@ impl Infer<'_> {
             Some(b) => self.expr(b, want),
             None => Ty::unit(),
         };
-        let then_div = self.diverged;
+        let then_div = self.diverged || !can_then;
         let then_state = self.capture_state(scopes);
         self.restore_captures(scopes, &incoming);
         self.pop_scope();
         let then_assigned: Vec<String> = self.assigned_in_branch.drain(before..).collect();
         self.diverged = false;
+        self.flow_unreachable = prior_unreachable || condition_diverges || !can_else;
         let result = match &els {
             None => {
                 if !then_div {
-                    let mut joined = incoming.clone();
+                    let mut joined = if can_else {
+                        incoming.clone()
+                    } else {
+                        CaptureState::new()
+                    };
                     join_states(&mut joined, then_state);
                     self.restore_captures(scopes, &joined);
                 }
                 self.branch_depth -= 1;
-                self.diverged = false;
+                self.diverged = then_div && !can_else;
                 // Without `else` the block must have type `()` (4.9).
                 let r = self.literal_defaults(&self.resolve(&tt));
                 if !then_div
@@ -846,7 +898,7 @@ impl Infer<'_> {
                 self.discard_tail = discard;
                 let et = self.expr(e, Some(want.unwrap_or(&tt)));
                 self.discard_tail = false;
-                let else_div = self.diverged;
+                let else_div = self.diverged || !can_else;
                 let mut joined = if else_div {
                     CaptureState::new()
                 } else {
@@ -1097,6 +1149,7 @@ impl Infer<'_> {
             self.apply_loop_origins(header, outer_scopes);
         }
         self.push_scope();
+        let mut can_enter = true;
         match n.kind() {
             WHILE_EXPR => {
                 if let Some(c) = n
@@ -1104,6 +1157,7 @@ impl Infer<'_> {
                     .find(|c| c.kind() != LABEL && c.kind() != BLOCK)
                 {
                     self.condition(&c);
+                    can_enter = self.outcomes(&c).0;
                 }
             }
             FOR_EXPR => {
@@ -1137,7 +1191,7 @@ impl Infer<'_> {
         }
         let header_diverges = std::mem::take(&mut self.diverged);
         let prior_unreachable = self.flow_unreachable;
-        self.flow_unreachable |= header_diverges;
+        self.flow_unreachable |= header_diverges || !can_enter;
         self.loops.push(LoopCx {
             header,
             outer_scopes,

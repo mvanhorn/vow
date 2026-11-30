@@ -231,6 +231,7 @@ pub struct Infer<'a> {
     /// Capture status at a local read, retained after its arm scope closes.
     pub local_captures: HashMap<(u32, u32), Option<(String, String)>>,
     /// Expressions that cannot supply a value when a branch is joined.
+    pub condition_outcomes: HashMap<(u32, u32), (bool, bool)>,
     pub diverging_values: std::collections::HashSet<(u32, u32)>,
     /// The value of the block being checked is dropped, so its tail
     /// expression is checked like a statement.
@@ -326,6 +327,7 @@ impl<'a> Infer<'a> {
             scope_values: Default::default(),
             use_decl: HashMap::new(),
             local_captures: Default::default(),
+            condition_outcomes: Default::default(),
             diverging_values: Default::default(),
             discard_tail: false,
             callback_result_args: Default::default(),
