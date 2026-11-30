@@ -1241,16 +1241,14 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
     let Some(n) = syntax(db, id).filter(|_| sig.has_body) else {
         return Arc::new(bounded);
     };
-    let mentions = |t: &Ty| -> Vec<u32> {
-        let mut out = Vec::new();
-        t.walk(&mut |x| {
-            if let Ty::Param(o, k, _) = x {
-                if *o == owner && bounded.contains(k) && !out.contains(k) {
-                    out.push(*k);
+    let mentions = |ty: &Ty, found: &mut Vec<u32>| {
+        ty.walk(&mut |node| {
+            if let Ty::Param(o, k, _) = node {
+                if *o == owner && !found.contains(k) {
+                    found.push(*k);
                 }
             }
         });
-        out
     };
     // Each name a parameter binds, with its type.
     let mut binds: Vec<(String, Ty)> = Vec::new();
@@ -1286,13 +1284,40 @@ pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId) -> Arc<Vec<u32>
     let mut out = Vec::new();
     for (name, t) in &binds {
         if used.contains(name) {
-            for k in mentions(t) {
-                if !out.contains(&k) {
-                    out.push(k);
+            mentions(t, &mut out);
+        }
+    }
+    // A used parameter can supply a callback through an associated item,
+    // including chains such as T.Item = U and U.Callback = F.
+    let bounds = generics
+        .params
+        .iter()
+        .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b)))
+        .chain(generics.preds.iter().map(|(ty, b)| (ty, b)));
+    let mut cursor = 0;
+    while let Some(&k) = out.get(cursor) {
+        cursor += 1;
+        let Some(param) = generics.params.get(k as usize) else {
+            continue;
+        };
+        for (subject, bound) in bounds.clone() {
+            if subject == &param.ty {
+                if let Bound::Iface { assoc, .. } = bound {
+                    for (_, ty) in assoc {
+                        mentions(ty, &mut out);
+                    }
+                }
+            }
+        }
+        for (a, b) in &generics.eqs {
+            for (source, value) in [(a, b), (b, a)] {
+                if matches!(source, Ty::Assoc(base, ..) if base.as_ref() == &param.ty) {
+                    mentions(value, &mut out);
                 }
             }
         }
     }
+    out.retain(|k| bounded.contains(k));
     out.sort();
     Arc::new(out)
 }
