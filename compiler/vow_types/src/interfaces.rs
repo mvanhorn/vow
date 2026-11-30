@@ -453,7 +453,7 @@ impl Env<'_> {
         if args.is_empty() {
             return self.missing(ty, iface, depth).is_none();
         }
-        let Ty::Named(head, _) = ty else {
+        if !matches!(ty, Ty::Named(..) | Ty::Tuple(..) | Ty::Fn(_)) {
             if let Ty::Param(owner, u32::MAX, _) = ty {
                 let actual: Vec<_> = interface_def(self.db, *owner)
                     .generics
@@ -565,38 +565,42 @@ impl Env<'_> {
             return declared_match
                 || (matches!(ty, Ty::Param(..) | Ty::Assoc(..))
                     && self.blanket_with_args(ty, iface, args, depth).is_some());
-        };
-        self.impl_with_args(*head, ty, iface, args, depth).is_some()
+        }
+        self.impl_with_args(ty, iface, args, depth).is_some()
     }
 
     pub fn impl_with_args(
         &self,
-        head: ItemId,
         ty: &Ty,
         iface: ItemId,
         args: &[Ty],
         depth: u32,
     ) -> Option<(ItemId, Vec<Option<Ty>>)> {
         let idx = impl_index(self.db, Workspace::get(self.db));
-        self.match_impl_args(
-            idx.with_blanket(head).into_iter(),
-            ty,
-            (iface, iface),
-            args,
-            depth,
-        )
+        match ty {
+            Ty::Named(head, _) => self.match_impl_args(
+                idx.with_blanket(*head).into_iter(),
+                ty,
+                (iface, iface),
+                args,
+                depth,
+            ),
+            Ty::Tuple(_) | Ty::Fn(_) => {
+                self.match_impl_args(idx.other.iter().copied(), ty, (iface, iface), args, depth)
+            }
+            _ => None,
+        }
     }
 
     pub(crate) fn selected_assoc(
         &self,
-        head: ItemId,
         ty: &Ty,
         iface: ItemId,
         args: &[Ty],
         name: &str,
         depth: u32,
     ) -> Option<Ty> {
-        let (imp, values) = self.impl_with_args(head, ty, iface, args, depth)?;
+        let (imp, values) = self.impl_with_args(ty, iface, args, depth)?;
         impl_def(self.db, imp)
             .assoc
             .iter()
@@ -1380,12 +1384,12 @@ impl Env<'_> {
         args: &[Ty],
         depth: u32,
     ) -> Option<Ty> {
-        if let Ty::Named(head, _) = base {
+        if matches!(base, Ty::Named(..) | Ty::Tuple(..) | Ty::Fn(_)) {
             if !args.is_empty() {
                 if base.has_unknowns() || args.iter().any(Ty::has_unknowns) {
                     return None;
                 }
-                return self.selected_assoc(*head, base, iface, args, name, depth);
+                return self.selected_assoc(base, iface, args, name, depth);
             }
         }
         if !args.is_empty() && matches!(base, Ty::Param(..) | Ty::Assoc(..)) {

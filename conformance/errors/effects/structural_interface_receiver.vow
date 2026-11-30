@@ -1,0 +1,15 @@
+// spec: 7.4, 8.5
+interface Action[K] { fn act(self, key: K) -> Int uses * }
+impl[T] Action[Int] for T {
+    fn act(self, key: Int) -> Int uses io { print(key); 1 }
+}
+impl[T] Action[Str] for T {
+    fn act(self, key: Str) -> Int { let _ = key; 2 }
+}
+fn noisy[T: Action[Int]](x: T) -> Int { x.act(42) }
+fn quiet[T: Action[Str]](x: T) -> Int { x.act("ok") }
+fn allowed() -> Int { quiet((1, 2)) }
+fn wrong() -> Int {
+    noisy((1, 2)) // error: E0404 @5-18
+}
+fn main() {}

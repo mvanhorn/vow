@@ -1,0 +1,6 @@
+// spec: 7.4, 7.6
+interface Accept[K] { fn accept(self, k: K) -> Int }
+impl[T, K] Accept[K] for T { fn accept(self, k: K) -> Int { let _ = self; let _ = k; 7 } }
+fn use_accept[X: Accept[Str]](x: X) -> Int { x.accept("hi") }
+fn id(x: Int) -> Int { x }
+fn main() uses io { print(use_accept((1, 2))); print(use_accept(id)) }

@@ -1259,8 +1259,8 @@ impl Infer<'_> {
             out = out.union(self.instance_effects_at(&r, parent, &args, path));
         }
         let selected = match &r {
-            Ty::Named(h, _) if !required.is_empty() => {
-                self.env().impl_with_args(*h, &r, iface, required, 0)
+            Ty::Named(..) | Ty::Tuple(..) | Ty::Fn(_) if !required.is_empty() => {
+                self.env().impl_with_args(&r, iface, required, 0)
             }
             Ty::Named(h, args) => self.env().explicit_impl(*h, args, iface, 0),
             Ty::Param(..) | Ty::Assoc(..) => self.env().blanket_with_args(&r, iface, required, 0),
