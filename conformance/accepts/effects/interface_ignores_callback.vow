@@ -1,0 +1,22 @@
+// spec: 8.5
+// mode: check
+interface Factory { type Item; fn make() -> Self.Item }
+struct Loud {}
+fn noisy(x: Int) -> Int uses io { print(x); x }
+impl Factory for Loud {
+    type Item = fn(Int) -> Int uses io
+    fn make() -> fn(Int) -> Int uses io { noisy }
+}
+
+interface Caller[G: fn(Int) -> Int] {
+    fn invoke(self, g: G, x: Int) -> Int
+}
+struct Impl {}
+impl[G: fn(Int) -> Int] Caller[G] for Impl {
+    fn invoke(self, g: G, x: Int) -> Int { x }
+}
+fn apply[T: Factory[Item = F], F: fn(Int) -> Int](x: Int) -> Int {
+    Caller.invoke(Impl {}, T.make(), x)
+}
+fn pure() -> Int { apply[Loud, fn(Int) -> Int uses io](5) }
+fn main() {}

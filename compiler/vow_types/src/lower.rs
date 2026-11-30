@@ -1247,10 +1247,17 @@ impl FnSig {
 #[salsa::tracked]
 pub fn reached_fn_params(db: &dyn Db, id: ItemId, owner: ItemId, typed: bool) -> Arc<Vec<u32>> {
     let sig = &fn_sig(db, id).sig;
-    let implementation = (owner != id).then(|| impl_def(db, owner));
+    let owner_kind = (owner != id)
+        .then(|| info(db, owner))
+        .flatten()
+        .map(|i| i.kind);
+    let implementation = (owner_kind == Some(ItemKind::Impl)).then(|| impl_def(db, owner));
+    let interface = (owner_kind == Some(ItemKind::Interface)).then(|| interface_def(db, owner));
     let generics = implementation
         .as_ref()
-        .map_or(&sig.generics, |d| &d.generics);
+        .map(|d| &d.generics)
+        .or_else(|| interface.as_ref().map(|d| &d.generics))
+        .unwrap_or(&sig.generics);
     let bounded: Vec<u32> = generics
         .params
         .iter()

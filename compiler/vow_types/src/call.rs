@@ -158,6 +158,36 @@ fn callback_results(arg: &SyntaxNode) -> Vec<SyntaxNode> {
 }
 
 impl Infer<'_> {
+    /// Follow a concrete interface override when summarizing which callbacks it runs.
+    fn callback_override(&self, item: ItemId, c: &Callee) -> Option<(ItemId, ItemId, Vec<Ty>)> {
+        let iface = fn_sig(self.db, item).sig.owner?;
+        if info(self.db, iface)?.kind != ItemKind::Interface {
+            return None;
+        }
+        let receiver = self.normalize(&self.resolve(c.inst.self_ty.as_ref()?));
+        let args: Vec<_> = c
+            .inst
+            .owner_args
+            .iter()
+            .map(|ty| self.normalize(&self.resolve(ty)))
+            .collect();
+        let (imp, bindings) = self.env().impl_with_args(&receiver, iface, &args, 0)?;
+        let name = info(self.db, item)?.name;
+        let method = impl_def(self.db, imp)
+            .methods
+            .iter()
+            .find(|(n, _)| n == &name)?
+            .1;
+        Some((
+            method,
+            imp,
+            bindings
+                .into_iter()
+                .map(|ty| ty.unwrap_or(Ty::Error))
+                .collect(),
+        ))
+    }
+
     fn record_forwarded_callbacks(&mut self, item: ItemId, owner: ItemId, args: &[Ty]) {
         for (index, ty) in args.iter().enumerate() {
             if let Ty::Param(source, k, _) = self.normalize(&self.resolve(ty)) {
@@ -1146,9 +1176,19 @@ impl Infer<'_> {
         }
         if self.collecting_callback_calls {
             if let Some(item) = c.item {
-                self.record_forwarded_callbacks(item, item, &c.generic_args);
-                if let Some(owner) = fn_sig(self.db, item).sig.owner {
-                    self.record_forwarded_callbacks(item, owner, &c.inst.owner_args);
+                let (target, owner, owner_args) = self
+                    .callback_override(item, &c)
+                    .map(|(method, imp, args)| (method, Some(imp), args))
+                    .unwrap_or_else(|| {
+                        (
+                            item,
+                            fn_sig(self.db, item).sig.owner,
+                            c.inst.owner_args.clone(),
+                        )
+                    });
+                self.record_forwarded_callbacks(target, target, &c.generic_args);
+                if let Some(owner) = owner {
+                    self.record_forwarded_callbacks(target, owner, &owner_args);
                 }
             }
         }
