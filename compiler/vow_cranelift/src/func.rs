@@ -386,6 +386,13 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
         let li = p.local.0 as usize;
         // The address of the value so far; `None` while it is still the
         // local held in a variable.
+        // A zero-sized record has no storage until a field or an inout
+        // argument needs its address. Reuse that storage for the same local.
+        if matches!(self.locals[li], St::None) {
+            let layout = self.layout(t);
+            debug_assert_eq!(layout.repr, Repr::Zst);
+            self.locals[li] = St::Slot(self.slot(&layout));
+        }
         let mut addr: Option<Value> = self.local_addr(li);
         for pr in &p.proj {
             match *pr {
