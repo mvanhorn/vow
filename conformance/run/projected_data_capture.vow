@@ -1,0 +1,21 @@
+// spec: 7.7, 8.5
+interface Source { type Item; fn item(self) -> Self.Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int; fn item(self) -> Int { 7 } }
+impl Source for Row[Str] { type Item = Str; fn item(self) -> Str { "s" } }
+struct Reader {}
+impl[T: Source, F: fn(Int) -> Int] Index[(T, F)] for Reader {
+    type Output = T.Item
+    fn index(self, key: (T, F)) -> T.Item {
+        let _ = (key.1)(1)
+        key.0.item()
+    }
+}
+fn run(f: fn(Int) -> Int uses *) -> Int {
+    let row = Row { values: [] }
+    let out = Reader {}[(row, fn(x: Int) => f(x))]
+    let _: Row[Int] = row
+    out
+}
+fn inc(x: Int) -> Int { x + 1 }
+fn main() uses io { print(run(inc) + 1) }

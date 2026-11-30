@@ -215,7 +215,17 @@ impl Infer<'_> {
             let before = self.scopes.last().map(|s| s.len()).unwrap_or(0);
             // A closure that captures something not sendable stays so when
             // it is named (3.8).
-            let is_fn = matches!(self.resolve(&t), Ty::Fn(_));
+            let value_type = self.dispatch_type(&t, p.trimmed_span());
+            if let Some(expr) = value
+                .as_ref()
+                .filter(|expr| matches!(expr.kind(), CALL_EXPR | METHOD_CALL_EXPR | INDEX_EXPR))
+            {
+                if self.data_result_type(&value_type, false, &mut Vec::new()) {
+                    let span = expr.span();
+                    self.plain_call_results.insert((span.start, span.end));
+                }
+            }
+            let is_fn = matches!(value_type, Ty::Fn(_));
             let unsendable = value.as_ref().and_then(|v| {
                 if is_fn {
                     self.fn_value_unsendable(v)
