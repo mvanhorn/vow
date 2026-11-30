@@ -198,6 +198,12 @@ pub fn calls_callback(db: &dyn Db, item: ItemId, param: CallbackParam) -> bool {
 
 type Checked = (Vec<Diag>, Option<Box<crate::record::Record>>, CallbackCalls);
 
+fn contains_callback(ty: &Ty) -> bool {
+    let mut found = false;
+    ty.walk(&mut |t| found |= matches!(t, Ty::Fn(_)));
+    found
+}
+
 fn check_body(
     db: &dyn Db,
     id: ItemId,
@@ -229,13 +235,21 @@ fn check_body(
         }
         // Preserve unconstrained numeric literals for overload resolution.
         index_inputs = std::mem::take(&mut cx.index_inputs);
+        let mut late_indexes = Vec::new();
+        let mut late_receivers = Vec::new();
+        let mut late_captures = Vec::new();
         let previous_indexes = index_inputs.len();
         for (site, receiver, key) in std::mem::take(&mut cx.pending_index_inputs) {
             let resolved = |ty| {
                 let ty = cx.normalize(&cx.resolve(ty));
                 (!ty.has_unknowns() && !ty.has_error()).then_some(ty)
             };
-            index_inputs.insert(site, (resolved(&receiver), resolved(&key)));
+            let pair = (resolved(&receiver), resolved(&key));
+            if pair.0.iter().chain(&pair.1).any(contains_callback) {
+                late_indexes.push((site, pair));
+            } else {
+                index_inputs.insert(site, pair);
+            }
         }
         finish(&mut cx);
 
@@ -246,7 +260,12 @@ fn check_body(
         for (span, ty) in std::mem::take(&mut cx.pending_dispatch) {
             let actual = cx.normalize(&cx.resolve(&ty));
             if !matches!(actual, Ty::Var(_)) && !actual.has_error() {
-                receivers.insert((span.start, span.end), actual);
+                let site = (span.start, span.end);
+                if contains_callback(&actual) {
+                    late_receivers.push((site, actual));
+                } else {
+                    receivers.insert(site, actual);
+                }
             } else {
                 cx.err(Diagnostic::error(
                     "E0308",
@@ -259,11 +278,26 @@ fn check_body(
         let previous_captures = captures.len();
         for (binding, ty) in std::mem::take(&mut cx.pending_capture_types) {
             let ty = cx.normalize(&cx.resolve(&ty));
-            // A newly resolved method can change the effects of an enclosing closure.
-            // Derive its capture type after replaying that dispatch.
-            if receivers.len() == known && !ty.has_unknowns() && !ty.has_error() {
-                captures.insert(binding, ty);
+            if !ty.has_unknowns() && !ty.has_error() {
+                if contains_callback(&ty) {
+                    late_captures.push((binding, ty));
+                } else {
+                    captures.insert(binding, ty);
+                }
             }
+        }
+        // Effects in a closure signature depend on dispatch inside its body.
+        // Replay newly discovered data types before retaining those signatures.
+        if receivers.len() == known
+            && captures.len() == previous_captures
+            && index_inputs.len() == previous_indexes
+        {
+            let resolved_dispatch = !late_receivers.is_empty() || !late_indexes.is_empty();
+            receivers.extend(late_receivers);
+            if !resolved_dispatch {
+                captures.extend(late_captures);
+            }
+            index_inputs.extend(late_indexes);
         }
         function_bindings = std::mem::take(&mut cx.function_bindings);
         let previous_functions = function_bindings.len();

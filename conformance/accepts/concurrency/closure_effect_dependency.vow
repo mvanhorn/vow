@@ -1,0 +1,23 @@
+// spec: 6.6, 8.5
+// mode: check
+import io
+interface Reader { fn read(self) -> Int uses * }
+struct Console {}
+impl Reader for Console {
+    fn read(self) -> Int uses io { io.write("hi"); 1 }
+}
+fn test_fn() uses io {
+    var opt1 = None
+    var opt2 = None
+    var box = None
+    let use_opt1 = fn() { let _ = opt1 }
+    let use_opt2 = fn() { let _ = opt2 }
+    let make2 = fn() { let _ = opt2.unwrap()() }
+    let make1 = fn() { let _ = box.unwrap().read() }
+    opt1 = Some(make2)
+    opt2 = Some(make1)
+    box = Some(Console {})
+    use_opt1()
+    use_opt2()
+}
+fn main() {}
