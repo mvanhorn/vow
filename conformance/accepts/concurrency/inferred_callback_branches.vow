@@ -15,11 +15,13 @@ fn test_fn(c: Bool) uses io {
     var opt = None
     var box = None
     let f = if c { opt.unwrap() } else { fn() {} }
+    let g = if c { fn() {} } else { opt.unwrap() }
     let make = fn() {
         let _ = box.unwrap().read()
     }
     opt = Some(make)
     box = Some(Console {})
     f()
+    g()
 }
 fn main() {}

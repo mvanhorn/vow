@@ -904,7 +904,16 @@ impl Infer<'_> {
             }
             Some(e) => {
                 self.discard_tail = discard;
-                let et = self.expr(e, Some(want.unwrap_or(&tt)));
+                // A call can return a callback with more effects than the first
+                // branch. Infer its result before joining the function types.
+                let hint = want.or_else(|| {
+                    let callback_call = matches!(self.resolve(&tt), Ty::Fn(_))
+                        && block_tail(e).is_some_and(|tail| {
+                            matches!(tail.kind(), CALL_EXPR | METHOD_CALL_EXPR | INDEX_EXPR)
+                        });
+                    (!callback_call).then_some(&tt)
+                });
+                let et = self.expr(e, hint);
                 self.discard_tail = false;
                 let else_div = self.diverged || !can_else;
                 let mut joined = if else_div {
