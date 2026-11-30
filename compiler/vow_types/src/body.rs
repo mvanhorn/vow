@@ -240,12 +240,12 @@ fn check_body(
         finish(&mut cx);
 
         // Recheck in the original lexical and effect scopes once later statements
-        // have established a receiver. Only fully inferred types survive a pass.
+        // have established a receiver. Partial types retain their shape, with fresh variables on replay.
         receivers = std::mem::take(&mut cx.dispatch_receivers);
         let known = receivers.len();
         for (span, ty) in std::mem::take(&mut cx.pending_dispatch) {
             let actual = cx.normalize(&cx.resolve(&ty));
-            if !actual.has_unknowns() && !actual.has_error() {
+            if !matches!(actual, Ty::Var(_)) && !actual.has_error() {
                 receivers.insert((span.start, span.end), actual);
             } else {
                 cx.err(Diagnostic::error(
@@ -604,6 +604,19 @@ impl Infer<'_> {
         }
     }
 
+    // A prior pass can discover the constructor while leaving some arguments
+    // open. Its variable numbers identify equal holes only within that shape.
+    fn instantiate_receiver(
+        &mut self,
+        ty: &Ty,
+        holes: &mut std::collections::HashMap<u32, Ty>,
+    ) -> Ty {
+        match ty {
+            Ty::Var(v) => holes.entry(*v).or_insert_with(|| self.fresh()).clone(),
+            _ => ty.map_children(|child| self.instantiate_receiver(child, holes)),
+        }
+    }
+
     pub(crate) fn dispatch_type(&mut self, ty: &Ty, span: Span) -> Ty {
         if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_projections.is_empty() {
             self.apply_projections();
@@ -615,6 +628,11 @@ impl Infer<'_> {
                 .get(&(span.start, span.end))
                 .cloned()
             {
+                let known = if known.has_unknowns() {
+                    self.instantiate_receiver(&known, &mut Default::default())
+                } else {
+                    known
+                };
                 if self.unify_index_types(&receiver, &known) {
                     return known;
                 }

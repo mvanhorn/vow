@@ -1,0 +1,14 @@
+// spec: 2.15, 5.8
+fn main() uses io {
+    var pair = None
+    var i = 0
+    while i < 2 {
+        if i == 1 {
+            let (a, ..) = pair.unwrap()
+            let number: Option[Int] = a
+            print(number)
+        }
+        pair = Some((None, 1))
+        i += 1
+    }
+}
