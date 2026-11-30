@@ -8,7 +8,7 @@ impl Source for FnSrc {
 }
 struct Boxed[T] { value: T }
 impl[T: Source[Item = F], F: fn(Int) -> Int] Boxed[T] {
-    fn ignore(self, x: Int) -> Int { x }
+    fn ignore(self, x: Int) -> Int { let _ = self; let _ = (self.value); x }
     fn call_it(self, x: Int) -> Int { let f: F = self.value.item(); f(x) }
 }
 fn pure() -> Int { (Boxed { value: FnSrc {} }).ignore(4) }

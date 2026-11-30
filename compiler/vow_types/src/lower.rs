@@ -1372,6 +1372,20 @@ fn collect_parameter_uses(
     // Calls, indexing and other expressions evaluate their children separately.
     let mut inner_fields = Vec::new();
     for child in node.children() {
+        // Discarding a binding or one of its fields cannot invoke a callback.
+        // Keep walking through evaluated receivers, such as make(f).field.
+        if node.kind() == LET_STMT && node.child(WILDCARD_PAT).is_some() {
+            let mut base = child.clone();
+            while matches!(base.kind(), FIELD_EXPR | PAREN_EXPR) {
+                let Some(inner) = crate::infer::exprs(&base).next() else {
+                    break;
+                };
+                base = inner;
+            }
+            if matches!(base.kind(), PATH_EXPR | SELF_EXPR) {
+                continue;
+            }
+        }
         collect_parameter_uses(
             &child,
             locals,
