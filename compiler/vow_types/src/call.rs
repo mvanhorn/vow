@@ -1175,11 +1175,25 @@ impl Infer<'_> {
             }
         }
         let selected = c.item.and_then(|item| self.callback_override(item, &c));
-        if let Some((method, _, _)) = &selected {
+        // Method type parameters belong to different scopes. Corresponding
+        // formal arguments supply their positions even when names differ.
+        let mut positions: Vec<_> = (0..c.generic_args.len()).collect();
+        if let (Some(item), Some((method, _, _))) = (c.item, &selected) {
+            let declaration = &fn_sig(self.db, item).sig;
+            let implementation = &fn_sig(self.db, *method).sig;
+            for (decl, imp) in declaration.params.iter().zip(&implementation.params) {
+                if let (Ty::Param(d, i, _), Ty::Param(m, j, _)) = (&decl.ty, &imp.ty) {
+                    if *d == item && *m == *method {
+                        if let Some(pos) = positions.get_mut(*j as usize) {
+                            *pos = *i as usize;
+                        }
+                    }
+                }
+            }
             c.forwarded = self
                 .reached_fn_params(*method, *method)
                 .iter()
-                .map(|&k| k as usize)
+                .filter_map(|&k| positions.get(k as usize).copied())
                 .collect();
         }
         if self.collecting_callback_calls {
@@ -1192,7 +1206,11 @@ impl Infer<'_> {
                         fn_sig(self.db, item).sig.owner,
                         c.inst.owner_args.as_slice(),
                     ));
-                self.record_forwarded_callbacks(target, target, &c.generic_args);
+                let method_args: Vec<_> = positions
+                    .iter()
+                    .map(|&i| c.generic_args[i].clone())
+                    .collect();
+                self.record_forwarded_callbacks(target, target, &method_args);
                 if let Some(owner) = owner {
                     self.record_forwarded_callbacks(target, owner, owner_args);
                 }
