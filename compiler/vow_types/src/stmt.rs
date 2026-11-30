@@ -202,7 +202,10 @@ impl Infer<'_> {
                 let scopes = self.scopes.len();
                 let incoming = self.capture_state(scopes);
                 self.diverged = false;
+                let unreachable = self.flow_unreachable;
+                self.flow_unreachable |= saved;
                 let bt = self.block(&b, None);
+                self.flow_unreachable = unreachable;
                 if !self.diverged && !self.is_never(&bt) {
                     let d = Diagnostic::error("E0323", self.loc(le.trimmed_span()), "the `else` block of `let ... else` must not finish normally")
                         .label("falls through")
@@ -436,7 +439,27 @@ impl Infer<'_> {
         }
     }
 
-    fn capture_state(&self, scope_count: usize) -> CaptureState {
+    /// A short-circuit expression may skip its right operand completely.
+    pub(crate) fn optional_rhs(&mut self, check: impl FnOnce(&mut Self)) {
+        let scopes = self.scopes.len();
+        let mut outgoing = self.capture_state(scopes);
+        let lhs_diverges = std::mem::take(&mut self.diverged);
+        let unreachable = self.flow_unreachable;
+        self.flow_unreachable |= lhs_diverges;
+        let before = self.assigned_in_branch.len();
+        self.branch_depth += 1;
+        check(self);
+        self.branch_depth -= 1;
+        self.assigned_in_branch.truncate(before);
+        if !self.flow_unreachable && !self.diverged {
+            join_states(&mut outgoing, self.capture_state(scopes));
+        }
+        self.restore_captures(scopes, &outgoing);
+        self.diverged = lhs_diverges;
+        self.flow_unreachable = unreachable;
+    }
+
+    pub(crate) fn capture_state(&self, scope_count: usize) -> CaptureState {
         let mut state = CaptureState::new();
         for (scope, locals) in self.scopes[..scope_count].iter().enumerate() {
             for (slot, l) in locals.iter().enumerate() {
@@ -457,7 +480,7 @@ impl Infer<'_> {
         state
     }
 
-    fn restore_captures(&mut self, scope_count: usize, state: &CaptureState) {
+    pub(crate) fn restore_captures(&mut self, scope_count: usize, state: &CaptureState) {
         for (scope, locals) in self.scopes[..scope_count].iter_mut().enumerate() {
             for (slot, l) in locals.iter_mut().enumerate().filter(|(_, l)| l.mutable) {
                 let origin = state.get(&(scope, slot));
@@ -712,15 +735,11 @@ impl Infer<'_> {
                 if let Some(first) = conditions.next() {
                     self.condition(&first);
                 }
-                let lhs_diverges = self.diverged;
-                let before = self.assigned_in_branch.len();
-                self.branch_depth += 1;
-                for rhs in conditions {
-                    self.condition(&rhs);
-                }
-                self.branch_depth -= 1;
-                self.assigned_in_branch.truncate(before);
-                self.diverged = lhs_diverges;
+                self.optional_rhs(|cx| {
+                    for condition in conditions {
+                        cx.condition(&condition);
+                    }
+                });
             }
             _ => {
                 let bt = self.bool_ty();
@@ -1339,13 +1358,11 @@ impl Infer<'_> {
     }
 
     fn record_break(&mut self, i: usize, value: Option<Ty>, span: Span) {
-        if value.as_ref().is_some_and(|t| self.is_never(t)) {
+        if self.flow_unreachable || value.as_ref().is_some_and(|t| self.is_never(t)) {
             return;
         }
-        if !self.flow_unreachable {
-            let state = self.capture_state(self.loops[i].outer_scopes);
-            join_states(&mut self.loops[i].exit_origins, state);
-        }
+        let state = self.capture_state(self.loops[i].outer_scopes);
+        join_states(&mut self.loops[i].exit_origins, state);
         let lp = &mut self.loops[i];
         if !lp.broke {
             lp.broke = true;
@@ -1385,9 +1402,11 @@ impl Infer<'_> {
                     let t = self.use_local(at, l.span());
                     let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
                     if let Some(i) = idx {
-                        self.loops[i].break_scope |= self.local(at).captures_scope;
-                        if let Some(name) = self.local(at).captured_star.clone() {
-                            self.loops[i].break_star = Some(name);
+                        if !self.flow_unreachable {
+                            self.loops[i].break_scope |= self.local(at).captures_scope;
+                            if let Some(name) = self.local(at).captured_star.clone() {
+                                self.loops[i].break_star = Some(name);
+                            }
                         }
                         if let Some(lp) = self.loops[i].discard_break.clone() {
                             self.discarded_at(&n.child(LABEL).unwrap(), &t, Some(&lp));
@@ -1427,12 +1446,12 @@ impl Infer<'_> {
                 }
                 let want = self.loops[i].break_ty.clone();
                 let t = self.expr(v, want.as_ref());
-                if !self.diverged {
+                if !self.diverged && !self.flow_unreachable {
                     self.record_break(i, Some(t), v.trimmed_span());
-                }
-                self.loops[i].break_scope |= self.captures_scope(v);
-                if let Some(name) = self.star_capture(v) {
-                    self.loops[i].break_star = Some(name);
+                    self.loops[i].break_scope |= self.captures_scope(v);
+                    if let Some(name) = self.star_capture(v) {
+                        self.loops[i].break_star = Some(name);
+                    }
                 }
                 if !self.loops[i].is_loop {
                     let d = Diagnostic::error(
@@ -1515,6 +1534,7 @@ impl Infer<'_> {
         let mut result = want.filter(|t| !self.is_never(t)).cloned();
         let mut default_seen: Option<Span> = None;
         let prior_diverged = self.diverged;
+        let prior_unreachable = self.flow_unreachable;
         let mut header_diverges = false;
         let mut live_assignments: Option<Vec<String>> = None;
         let mut bodies = Vec::with_capacity(arms.len());
@@ -1562,6 +1582,7 @@ impl Infer<'_> {
                     _ => None,
                 };
                 self.diverged = false;
+                self.flow_unreachable |= header_diverges;
                 let t = self.expr(a, elem.as_ref());
                 header_diverges |= self.diverged;
                 arg_tys.push(t);
@@ -1661,7 +1682,12 @@ impl Infer<'_> {
         if header_diverges {
             result = None;
         }
+        let scopes = self.scopes.len();
+        let incoming = self.capture_state(scopes);
+        let mut joined = CaptureState::new();
+        self.flow_unreachable |= header_diverges;
         for (arm, received) in bodies {
+            self.restore_captures(scopes, &incoming);
             self.push_scope();
             if let (Some(item), Some(p)) = (
                 received,
@@ -1694,6 +1720,7 @@ impl Infer<'_> {
             self.branch_depth -= 1;
             let assigned: Vec<_> = self.assigned_in_branch.drain(before..).collect();
             if !self.diverged {
+                join_states(&mut joined, self.capture_state(scopes));
                 if let Some(live) = &mut live_assignments {
                     live.retain(|name| assigned.contains(name));
                 } else {
@@ -1702,6 +1729,8 @@ impl Infer<'_> {
             }
             self.pop_scope();
         }
+        self.restore_captures(scopes, &joined);
+        self.flow_unreachable = prior_unreachable;
         let diverges = header_diverges || live_assignments.is_none();
         self.diverged = prior_diverged || diverges;
         if diverges {

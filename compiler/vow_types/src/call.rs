@@ -3277,13 +3277,9 @@ impl Infer<'_> {
                     return bt;
                 }
                 self.check(l, &bt);
-                let lhs_diverges = self.diverged;
-                let before = self.assigned_in_branch.len();
-                self.branch_depth += 1;
-                self.check(r, &bt);
-                self.branch_depth -= 1;
-                self.assigned_in_branch.truncate(before);
-                self.diverged = lhs_diverges;
+                self.optional_rhs(|cx| {
+                    cx.check(r, &bt);
+                });
                 bt
             }
             EQ2 | NEQ | LT | LTEQ | GT | GTEQ => {
@@ -3459,7 +3455,11 @@ impl Infer<'_> {
     /// Checks a closure; its type is recorded for code generation, also
     /// when it is checked as an argument rather than through `expr`.
     pub fn closure(&mut self, n: &SyntaxNode, want: Option<FnTy>) -> (Ty, Vec<String>) {
+        // Checking the closure body cannot assign a new value in its creator.
+        let scopes = self.scopes.len();
+        let incoming = self.capture_state(scopes);
         let r = self.closure_inner(n, want);
+        self.restore_captures(scopes, &incoming);
         self.rec_expr(n, &r.0);
         r
     }
