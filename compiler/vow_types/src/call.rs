@@ -1914,12 +1914,10 @@ impl Infer<'_> {
                 .skip(1)
                 .filter(|c| matches!(c.kind(), BLOCK | IF_EXPR))
                 .find_map(|c| self.value_unsendable_in(&c, strict)),
-            // `loop { break f }`: what its `break`s give.
-            LOOP_EXPR => e
-                .descendants()
-                .filter(|d| d.kind() == BREAK_EXPR)
-                .filter_map(|b| exprs(&b).next())
-                .find_map(|x| self.value_unsendable_in(&x, strict)),
+            LOOP_EXPR => {
+                let sp = e.trimmed_span();
+                self.block_unsendable.get(&(sp.start, sp.end)).cloned()
+            }
             // `Type.f` or `module.f`: a named function captures nothing; a
             // field of a value holds a function value of unknown origin.
             FIELD_EXPR => {

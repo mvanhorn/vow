@@ -1154,6 +1154,7 @@ impl Infer<'_> {
             broke: false,
             break_scope: false,
             break_star: None,
+            break_unsendable: None,
             discard_break: self
                 .discarded_break_leaves
                 .get(&(n.span().start, n.span().end))
@@ -1184,6 +1185,10 @@ impl Infer<'_> {
         if let Some(name) = lp.break_star.filter(|_| !discard) {
             self.value_star.insert((span.start, span.end), name);
         }
+        if let Some(capture) = lp.break_unsendable.filter(|_| !discard) {
+            let sp = n.trimmed_span();
+            self.block_unsendable.insert((sp.start, sp.end), capture);
+        }
         // A spawn earlier in the body than an assignment that makes the
         // value unsendable sends it on the next iteration (13.8).
         for (at, name, span) in &lp.spawned {
@@ -1192,7 +1197,11 @@ impl Infer<'_> {
             {
                 continue;
             }
-            if let Some((inner, why)) = self.local(*at).unsendable.clone() {
+            if let Some((inner, why)) = self
+                .loop_origins
+                .get(&(lp.header, self.local(*at).span.start))
+                .and_then(|o| o.unsendable.clone())
+            {
                 let what = if &inner == name {
                     why
                 } else {
@@ -1403,6 +1412,9 @@ impl Infer<'_> {
                     let idx = self.loops.iter().rposition(|lp| lp.depth == depth);
                     if let Some(i) = idx {
                         if !self.flow_unreachable {
+                            if let Some(bad) = self.local(at).unsendable.clone() {
+                                self.loops[i].break_unsendable = Some(bad);
+                            }
                             self.loops[i].break_scope |= self.local(at).captures_scope;
                             if let Some(name) = self.local(at).captured_star.clone() {
                                 self.loops[i].break_star = Some(name);
@@ -1447,6 +1459,14 @@ impl Infer<'_> {
                 let want = self.loops[i].break_ty.clone();
                 let t = self.expr(v, want.as_ref());
                 if !self.diverged && !self.flow_unreachable {
+                    let capture = if matches!(self.resolve(&t), Ty::Fn(_)) {
+                        self.fn_value_unsendable(v)
+                    } else {
+                        self.value_unsendable(v)
+                    };
+                    if let Some(bad) = capture {
+                        self.loops[i].break_unsendable = Some(bad);
+                    }
                     self.record_break(i, Some(t), v.trimmed_span());
                     self.loops[i].break_scope |= self.captures_scope(v);
                     if let Some(name) = self.star_capture(v) {

@@ -1,0 +1,22 @@
+// spec: 4.11, 13.8
+import task
+fn single_iteration() uses task {
+    task.scope(fn(s) {
+        var cb = fn() {}
+        loop {
+            let _ = s.spawn(cb)
+            cb = fn() { let _ = s }
+            break
+        }
+    })
+}
+fn break_value() uses task {
+    task.scope(fn(s) {
+        let bad = fn() { let _ = s }
+        let cb = loop {
+            break bad
+        }
+        let _ = s.spawn(cb) // error: E0901 @25-27
+    })
+}
+fn main() {}
