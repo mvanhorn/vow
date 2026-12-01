@@ -72,6 +72,28 @@ fn list_of_lists_releases_everything() {
 }
 
 #[test]
+fn a_shared_parent_publishes_children_on_push_insert_and_set() {
+    use vow_platform::rc::{vow_rt_is_shared, vow_rt_mark_shared};
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let before = vow_rt_live_cells();
+        let mut outer = vow_list_new(0, 8, 8, Some(visit_cell));
+        vow_rt_mark_shared(outer);
+        let pushed = vow_list_new(0, 1, 1, None);
+        vow_list_push(&mut outer, std::ptr::from_ref(&pushed).cast());
+        assert_eq!(vow_rt_is_shared(pushed), 1);
+        let inserted = vow_list_new(0, 1, 1, None);
+        vow_list_insert(&mut outer, 0, std::ptr::from_ref(&inserted).cast());
+        assert_eq!(vow_rt_is_shared(inserted), 1);
+        let replaced = vow_list_new(0, 1, 1, None);
+        vow_list_set(&mut outer, 1, std::ptr::from_ref(&replaced).cast());
+        assert_eq!(vow_rt_is_shared(replaced), 1);
+        vow_rt_drop(outer);
+        assert_eq!(vow_rt_live_cells(), before);
+    }
+}
+
+#[test]
 fn writes_copy_a_shared_list() {
     let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {

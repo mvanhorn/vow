@@ -10,8 +10,16 @@
 # later units, as do the standard library modules beyond the prelude and
 # the testing features that need them.
 [cranelift]
-sections = ["13", "18"]
+sections = ["18"]
 tests = [
+    "concurrency/cancel_flag.vow",
+    "concurrency/channel_counter.vow",
+    "concurrency/channel_order.vow",
+    "concurrency/deadlock.vow",
+    "concurrency/panic_cancels_siblings.vow",
+    "concurrency/select.vow",
+    "concurrency/slice_releases_handles.vow",
+    "testing/simulation.vow",
     "run/handle_copies_share_resource.vow",
     "run/std_collections.vow",
     "run/std_fmt_and_str.vow",
@@ -37,8 +45,16 @@ tests = []
 # the standard library modules beyond the prelude and the testing features
 # that need them.
 [interp]
-sections = ["13", "18"]
+sections = ["18"]
 tests = [
+    "concurrency/cancel_flag.vow",
+    "concurrency/channel_counter.vow",
+    "concurrency/channel_order.vow",
+    "concurrency/deadlock.vow",
+    "concurrency/panic_cancels_siblings.vow",
+    "concurrency/select.vow",
+    "concurrency/slice_releases_handles.vow",
+    "testing/simulation.vow",
     "run/handle_copies_share_resource.vow",
     "run/std_collections.vow",
     "run/std_fmt_and_str.vow",

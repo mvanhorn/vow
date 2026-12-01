@@ -57,6 +57,8 @@ pub enum Type {
     },
     /// A reference-counted cell holding one value of the type.
     Box(TyId),
+    /// A shared completion handle with a result of the given type.
+    Task(TyId),
     /// A cell whose payload type is known only to the code that made it.
     /// Null is a valid value. Counting goes through the cell's descriptor.
     AnyBox,
@@ -121,6 +123,7 @@ impl Types {
             | Type::List(_)
             | Type::Fn { .. }
             | Type::Box(_)
+            | Type::Task(_)
             | Type::AnyBox => true,
             Type::Struct { fields, .. } => {
                 let fs: Vec<TyId> = fields.iter().map(|f| f.1).collect();
@@ -164,6 +167,7 @@ impl Types {
             Type::Struct { name, .. } | Type::Enum { name, .. } => name.clone(),
             Type::Fn { .. } => "fn".into(),
             Type::Box(t) => format!("Box[{}]", self.name(*t)),
+            Type::Task(t) => format!("Task[{}]", self.name(*t)),
             Type::AnyBox => "AnyBox".into(),
             Type::CodePtr => "CodePtr".into(),
         }
@@ -344,6 +348,11 @@ pub enum Intrinsic {
     Exit,
     /// () -> Int: live cells, for tests of the leak checker
     LiveCells,
+    TaskCancelled,
+    TaskScope,
+    TaskSpawn,
+    TaskJoin,
+    TaskDone,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -1874,6 +1874,16 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let sig = fn_sig(self.l.db, item).sig.clone();
         let name = info(self.l.db, item).map(|i| i.name).unwrap_or_default();
         let std = vow_hir::items::is_std_path(item.file(self.l.db).path(self.l.db));
+        if !sig.has_body
+            && name == "scope"
+            && self
+                .l
+                .b
+                .scope
+                .is_some_and(|s| s.file(self.l.db) == item.file(self.l.db))
+        {
+            return self.intrinsic("__task_scope", &[], avs, ty, loc);
+        }
         // Intrinsics: bodyless standard library functions named `__...`.
         if std && !sig.has_body && name.starts_with("__") {
             let gargs: Vec<Ty> = generic_args.iter().map(|t| self.concrete(t)).collect();

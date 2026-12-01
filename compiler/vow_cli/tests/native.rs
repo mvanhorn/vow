@@ -105,6 +105,22 @@ fn assert_same(src: &str) {
 }
 
 #[test]
+fn root_task_reports_uncancelled_on_both_backends() {
+    if !native() {
+        return;
+    }
+    let (native, interp) = both("import task\nfn main() uses io { print(task.cancelled()) }");
+    for run in [native, interp] {
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert_eq!(run.stdout, b"false\n");
+    }
+}
+
+#[test]
 fn panic_traces_match_the_interpreter() {
     if !native() {
         return;

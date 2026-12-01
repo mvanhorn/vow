@@ -74,9 +74,18 @@ extern "C" {
         arg: *mut c_void,
         out: *mut *mut VowCoro,
     ) -> i32;
+    fn vow_coro_new_child(
+        parent: *mut VowCoro,
+        stack: usize,
+        entry: Option<extern "C" fn(*mut c_void, *mut VowCoro, u64) -> u64>,
+        arg: *mut c_void,
+        out: *mut *mut VowCoro,
+    ) -> i32;
     fn vow_coro_resume(c: *mut VowCoro, input: u64, value: *mut u64, done: *mut u8) -> i32;
     fn vow_coro_suspend(c: *mut VowCoro, value: u64) -> u64;
     fn vow_coro_current() -> *mut VowCoro;
+    fn vow_coro_cancel(c: *mut VowCoro);
+    fn vow_coro_cancelled() -> u8;
     fn vow_coro_is_done(c: *mut VowCoro) -> u8;
     fn vow_coro_free(c: *mut VowCoro);
 }
@@ -391,6 +400,172 @@ fn coroutines_suspend_resume_and_return() {
         assert_eq!(vow_coro_is_done(c), 1);
         assert_eq!(vow_coro_resume(c, 0, &mut v, &mut done), INVALID_INPUT);
         assert!(vow_coro_current().is_null());
+        vow_coro_free(c);
+    }
+}
+
+#[test]
+fn cancelling_before_first_resume_is_local_to_that_coroutine() {
+    extern "C" fn observe(_: *mut c_void, _: *mut VowCoro, _: u64) -> u64 {
+        u64::from(unsafe { vow_coro_cancelled() })
+    }
+
+    unsafe {
+        for requested in [true, false] {
+            let mut coro = std::ptr::null_mut();
+            assert_eq!(
+                vow_coro_new(0, Some(observe), std::ptr::null_mut(), &mut coro),
+                OK
+            );
+            if requested {
+                vow_coro_cancel(coro);
+            }
+            let mut value = u64::MAX;
+            let mut done = 0;
+            assert_eq!(vow_coro_resume(coro, 0, &mut value, &mut done), OK);
+            assert_eq!((value, done), (u64::from(requested), 1));
+            vow_coro_free(coro);
+        }
+    }
+}
+
+#[test]
+fn cancellation_follows_ancestry_across_handle_lifetimes() {
+    extern "C" fn observe(_: *mut c_void, _: *mut VowCoro, _: u64) -> u64 {
+        u64::from(unsafe { vow_coro_cancelled() })
+    }
+
+    unsafe {
+        let new_child = |parent| {
+            let mut child = std::ptr::null_mut();
+            assert_eq!(
+                vow_coro_new_child(parent, 0, Some(observe), std::ptr::null_mut(), &mut child),
+                OK
+            );
+            child
+        };
+        let finish = |coro, expected| {
+            let mut value = u64::MAX;
+            let mut done = 0;
+            assert_eq!(vow_coro_resume(coro, 0, &mut value, &mut done), OK);
+            assert_eq!((value, done), (expected, 1));
+            vow_coro_free(coro);
+        };
+        let mut root = std::ptr::null_mut();
+        assert_eq!(
+            vow_coro_new(0, Some(observe), std::ptr::null_mut(), &mut root),
+            OK
+        );
+        let parent = new_child(root);
+        let early = new_child(parent);
+        vow_coro_cancel(parent);
+        let late = new_child(parent);
+        finish(parent, 1);
+        finish(early, 1);
+        finish(late, 1);
+        finish(new_child(root), 0);
+        let child = new_child(root);
+        let grandchild = new_child(child);
+        vow_coro_cancel(root);
+        finish(root, 1);
+        finish(child, 1);
+        finish(grandchild, 1);
+    }
+}
+
+#[test]
+fn cancellation_reaches_running_coroutine_and_stays_set_after_suspend() {
+    use std::sync::Barrier;
+    struct Handle(*mut VowCoro);
+    // Only the cancellation flag is written remotely, while the handle is live.
+    unsafe impl Send for Handle {}
+    extern "C" fn poll(arg: *mut c_void, me: *mut VowCoro, _: u64) -> u64 {
+        unsafe {
+            let initial = vow_coro_cancelled();
+            (&*arg.cast::<Barrier>()).wait();
+            if initial != 0 {
+                return 2;
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while vow_coro_cancelled() == 0 && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            vow_coro_suspend(me, u64::from(vow_coro_cancelled()));
+            u64::from(vow_coro_cancelled())
+        }
+    }
+    let barrier = Barrier::new(2);
+    unsafe {
+        let mut c = std::ptr::null_mut();
+        assert_eq!(
+            vow_coro_new(
+                0,
+                Some(poll),
+                std::ptr::from_ref(&barrier).cast_mut().cast(),
+                &mut c
+            ),
+            OK
+        );
+        let handle = Handle(c);
+        let mut value = 0;
+        let mut done = 0;
+        std::thread::scope(|scope| {
+            let ready = &barrier;
+            scope.spawn(move || {
+                let handle = handle;
+                ready.wait();
+                vow_coro_cancel(handle.0);
+                vow_coro_cancel(handle.0);
+            });
+            assert_eq!(vow_coro_resume(c, 0, &mut value, &mut done), OK);
+            assert_eq!((value, done), (1, 0));
+        });
+        assert_eq!(vow_coro_cancelled(), 0);
+        assert_eq!(vow_coro_resume(c, 0, &mut value, &mut done), OK);
+        assert_eq!((value, done), (1, 1));
+        vow_coro_free(c);
+    }
+}
+
+#[test]
+fn completion_can_be_observed_while_another_worker_resumes() {
+    struct Handle(*mut VowCoro);
+    // The observer only reads the published completion state. The handle
+    // stays alive until the observer joins and only this thread resumes it.
+    unsafe impl Send for Handle {}
+    unsafe {
+        let mut c = std::ptr::null_mut();
+        let rounds = 2048;
+        assert_eq!(
+            vow_coro_new(0, Some(counter_body), rounds as *mut c_void, &mut c),
+            OK
+        );
+        let observer = Handle(c);
+        let ready = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            let barrier = &ready;
+            let observed = scope.spawn(move || {
+                let handle = observer;
+                assert_eq!(vow_coro_is_done(handle.0), 0);
+                barrier.wait();
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+                while vow_coro_is_done(handle.0) == 0 {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "completion was never published"
+                    );
+                    std::thread::yield_now();
+                }
+                assert_eq!(vow_coro_is_done(handle.0), 1);
+            });
+            ready.wait();
+            for i in 0..=rounds {
+                let mut done = 0;
+                assert_eq!(vow_coro_resume(c, 0, std::ptr::null_mut(), &mut done), OK);
+                assert_eq!(done, u8::from(i == rounds));
+            }
+            observed.join().unwrap();
+        });
         vow_coro_free(c);
     }
 }
