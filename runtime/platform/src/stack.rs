@@ -1,21 +1,34 @@
-//! The main thread's stack limit, for stack overflow checks in compiled
-//! code (spec 10.4).
-//!
-//! `vow_rt_init` stores the lowest usable stack address plus [`MARGIN`] in
-//! `vow_rt_stack_limit`. Every compiled function compares the stack pointer
-//! with it on entry and panics with `stack overflow` when it is below. The
-//! margin leaves room for the runtime functions a Vow function calls and
-//! for printing the panic. Zero, before `vow_rt_init` runs, disables the
-//! check.
+//! Stack limits for compiled entry checks (spec 10.4). Each worker and
+//! coroutine installs its own lower bound, reserving space for the runtime
+//! to report an overflow. The main-stack symbol is kept for older objects
+//! and for the Unix main-stack fault handler.
 
 use std::sync::atomic::AtomicUsize;
 
 /// Bytes kept free below the limit.
 pub const MARGIN: usize = 256 * 1024;
 
-/// The limit compiled code reads; an `AtomicUsize` has `usize`'s layout.
+/// Main-stack limit retained for previously compiled objects and the process fault handler.
 #[export_name = "vow_rt_stack_limit"]
 pub static LIMIT: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static ACTIVE_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn set_active_limit(limit: usize) {
+    ACTIVE_LIMIT.set(limit);
+}
+
+/// The limit of the coroutine or native worker stack executing this call.
+#[no_mangle]
+pub extern "C" fn vow_rt_current_stack_limit() -> usize {
+    ACTIVE_LIMIT.get()
+}
+
+pub(crate) fn thread_limit() -> usize {
+    lowest().map_or(0, |low| low + MARGIN)
+}
 
 /// The lowest address of the current thread's stack, when known.
 #[cfg(target_vendor = "apple")]

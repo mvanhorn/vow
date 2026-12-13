@@ -54,7 +54,8 @@ void vow_rt_init(void);
 /* The lowest stack address a compiled function may start at; set by
  * vow_rt_init, 0 until then. Below it a function panics with "stack
  * overflow". */
-extern uintptr_t vow_rt_stack_limit;
+extern uintptr_t vow_rt_stack_limit; /* main thread, for older objects */
+uintptr_t vow_rt_current_stack_limit(void); /* active worker or coroutine */
 
 /* ---- Status codes ---------------------------------------------------- */
 typedef int32_t vow_status;
@@ -138,11 +139,55 @@ typedef uint64_t (*vow_coro_entry)(void *arg, VowCoro *self, uint64_t input);
 #define VOW_CORO_DEFAULT_STACK (256u * 1024u)
 #define VOW_CORO_MAX_STACK (1024u * 1024u * 1024u)
 vow_status vow_coro_new(size_t stack_size, vow_coro_entry entry, void *arg, VowCoro **out);
+/* A child observes cancellation of any ancestor, including a request made
+ * before creation. Cancelling a child leaves its siblings and parent alone.
+ * parent must stay live during this call. */
+vow_status vow_coro_new_child(VowCoro *parent, size_t stack_size, vow_coro_entry entry, void *arg, VowCoro **out);
 vow_status vow_coro_resume(VowCoro *c, uint64_t input, uint64_t *value /* optional */, uint8_t *done /* optional */);
 uint64_t vow_coro_suspend(VowCoro *self, uint64_t value);
 VowCoro *vow_coro_current(void);
+/* A cancellation request is sticky and may come from another worker holding
+ * a live handle. The current coroutine can poll it even without suspending.
+ * On a thread's own stack, vow_coro_cancelled() returns zero. */
+void vow_coro_cancel(VowCoro *c);
+uint8_t vow_coro_cancelled(void);
 uint8_t vow_coro_is_done(VowCoro *c);
 void vow_coro_free(VowCoro *c);
+
+/* ---- Runnable tasks --------------------------------------------------- */
+typedef struct VowSchedWorker VowSchedWorker;
+typedef void (*vow_sched_entry)(const VowSchedWorker *worker, void *arg);
+typedef void (*vow_scope_body)(const VowSchedWorker *worker, const void *closure, void *out);
+/* Invoke body on the caller and wait for its descendants. The closure and
+ * result slot remain owned by the caller. Nested calls reuse the pool. */
+void vow_task_scope(vow_scope_body body, const void *closure, void *out);
+/* Run root and every transitively submitted entry, once each, on a pool of
+ * workers (>0). Returns after all entries and worker threads have exited.
+ * Worker creation failure returns an error without invoking root. */
+vow_status vow_sched_run(size_t workers, vow_sched_entry root, void *arg);
+/* On the calling worker, run body with a fresh scope on the same pool.
+ * Returns once all entries submitted through the new scope have finished.
+ * Invoke from the worker thread that received the context. */
+vow_status vow_sched_scope(const VowSchedWorker *worker, vow_sched_entry body, void *arg);
+/* worker is borrowed for its entry invocation. Submitted arg must remain
+ * live for the new invocation and be safe to access on another thread. */
+vow_status vow_sched_submit(const VowSchedWorker *worker, vow_sched_entry entry, void *arg);
+typedef struct VowSchedTask VowSchedTask;
+/* Spawn publishes writes performed by entry to every successful join.
+ * The handle remains valid after scope exit. Drop it exactly once after
+ * all borrowers have returned. Dropping early leaves the task running. */
+vow_status vow_sched_spawn(const VowSchedWorker *worker, vow_sched_entry entry, void *arg,
+                           const VowSchedTask **out);
+uint8_t vow_sched_task_done(const VowSchedTask *task);
+void vow_sched_task_join(const VowSchedTask *task);
+void vow_sched_task_drop(const VowSchedTask *task);
+typedef struct VowTaskClosure { const void *code; VowCell *env; } VowTaskClosure;
+/* Spawn borrows closure and returns an owned task cell. Join borrows its
+ * result storage; copy and retain its children before releasing task. */
+VowCell *vow_task_spawn(const VowSchedWorker *worker, vow_scope_body body, const VowTaskClosure *closure,
+                        const VowCellType *result_type, uint64_t size);
+const void *vow_task_join(VowCell *task);
+uint8_t vow_task_done(VowCell *task);
 
 /* ---- Threads and parkers --------------------------------------------- */
 typedef struct VowThread VowThread;

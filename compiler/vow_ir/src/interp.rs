@@ -88,6 +88,7 @@ pub fn run_on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 
 pub struct Interp<'p> {
     p: &'p Program,
+    cancelled: Option<&'p std::sync::atomic::AtomicBool>,
     heap: Vec<Option<Cell>>,
     free: Vec<usize>,
     statics: Vec<Option<usize>>,
@@ -122,6 +123,7 @@ impl<'p> Interp<'p> {
     pub fn new(p: &'p Program) -> Interp<'p> {
         Interp {
             p,
+            cancelled: None,
             heap: Vec::new(),
             free: Vec::new(),
             statics: vec![None; p.strings.len()],
@@ -135,6 +137,13 @@ impl<'p> Interp<'p> {
             passthrough: false,
             dest: TyId(0),
         }
+    }
+
+    /// Read the enclosing task's live flag when interpreting task.cancelled().
+    /// The root invocation has no enclosing task.
+    pub fn with_cancellation(mut self, flag: &'p std::sync::atomic::AtomicBool) -> Self {
+        self.cancelled = Some(flag);
+        self
     }
 
     pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
@@ -1174,7 +1183,7 @@ impl<'p> Interp<'p> {
                 let v = std::mem::replace(&mut a[0], V::Undef);
                 Ok(V::Box(Some(self.alloc(CellData::Box(v)))))
             }
-            BoxGet => {
+            BoxGet | TaskJoin => {
                 let V::Box(Some(c)) = a[0] else {
                     return internal("BoxGet of an empty box");
                 };
@@ -1290,6 +1299,26 @@ impl<'p> Interp<'p> {
                 panic(msg)
             }
             Exit => Err(Trap::Exit(Self::int(&a[0])? as i32)),
+            TaskScope => {
+                let V::Fn(fid, env) = a[0] else {
+                    return internal("scope body is not callable");
+                };
+                let (result, _) = self.call_inout(fid, vec![V::Box(env), V::Int(0)])?;
+                Ok(result)
+            }
+            TaskSpawn => {
+                let V::Fn(fid, env) = a[1] else {
+                    return internal("spawn body is not callable");
+                };
+                let (result, _) = self.call_inout(fid, vec![V::Box(env)])?;
+                Ok(V::Box(Some(self.alloc(CellData::Box(result)))))
+            }
+            TaskDone => Ok(V::Bool(true)),
+            TaskCancelled => {
+                Ok(V::Bool(self.cancelled.is_some_and(|flag| {
+                    flag.load(std::sync::atomic::Ordering::Acquire)
+                })))
+            }
             LiveCells => Ok(V::Int(self.live as i128)),
         }
     }

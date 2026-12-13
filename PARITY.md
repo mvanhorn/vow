@@ -10,8 +10,8 @@ Parity is the floor. Beating Rust and Go is measured separately, on the vectors 
 
 | Capability | Rust | Go | Spec | Evidence |
 | --- | --- | --- | --- | --- |
-| Spawn concurrent tasks | `std::thread`, tokio | goroutines | 13.2 | |
-| Structured scopes that wait for their tasks | `thread::scope` | `errgroup` | 13.2 | |
+| Spawn concurrent tasks | `std::thread`, tokio | goroutines | 13.2 | [Spawn and join separate computations](conformance/concurrency/scope_sum.vow), [count shared values from two tasks](conformance/concurrency/shared_parent_local_child.vow) |
+| Structured scopes that wait for their tasks | `thread::scope` | `errgroup` | 13.2 | [Discard a handle and wait for its child at scope exit](conformance/concurrency/repeated_join.vow), [nested scope completion](runtime/platform/tests/scheduler.rs) |
 | Typed channels, buffered and rendezvous | `mpsc`, crossbeam | `chan` | 13.4 | |
 | Select over several channel operations | `crossbeam::select!`, `tokio::select!` | `select` | 13.5 | |
 | Cancellation that propagates through scopes | tokio `CancellationToken` | `context` | 13.6 | |

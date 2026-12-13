@@ -32,7 +32,7 @@ use crate::error::{status, VowStatus, VOW_E_INVALID_INPUT, VOW_OK};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 /// Body of a coroutine. Receives the user argument, the coroutine itself (for
 /// `vow_coro_suspend`) and the input of the first resume; its return value is
@@ -45,9 +45,18 @@ pub const VOW_CORO_DEFAULT_STACK: usize = 256 * 1024;
 /// are `VOW_E_INVALID_INPUT` rather than overflowing the page rounding.
 pub const VOW_CORO_MAX_STACK: usize = 1 << 30;
 
+const SUSPENDED: u8 = 0;
+const RUNNING: u8 = 1;
+const FINISHED: u8 = 2;
+
+struct Cancellation {
+    requested: AtomicBool,
+    parent: Option<std::sync::Arc<Cancellation>>,
+}
+
 pub struct VowCoro {
-    /// Set while the coroutine runs (between resume and suspend or return).
-    active: AtomicBool,
+    state: AtomicU8,
+    cancellation: std::sync::Arc<Cancellation>,
     imp: imp::Coro,
 }
 
@@ -63,6 +72,38 @@ pub unsafe extern "C" fn vow_coro_new(
     arg: *mut c_void,
     out: *mut *mut VowCoro,
 ) -> VowStatus {
+    new_coroutine(None, stack_size, entry, arg, out)
+}
+
+/// Create a child in the parent's cancellation tree. Ownership of its stack
+/// and its scheduling are independent of the lifetime of the parent handle.
+#[no_mangle]
+pub unsafe extern "C" fn vow_coro_new_child(
+    parent: *mut VowCoro,
+    stack_size: usize,
+    entry: Option<VowCoroEntry>,
+    arg: *mut c_void,
+    out: *mut *mut VowCoro,
+) -> VowStatus {
+    let Some(parent) = parent.as_ref() else {
+        return status(VOW_E_INVALID_INPUT);
+    };
+    new_coroutine(
+        Some(parent.cancellation.clone()),
+        stack_size,
+        entry,
+        arg,
+        out,
+    )
+}
+
+unsafe fn new_coroutine(
+    parent: Option<std::sync::Arc<Cancellation>>,
+    stack_size: usize,
+    entry: Option<VowCoroEntry>,
+    arg: *mut c_void,
+    out: *mut *mut VowCoro,
+) -> VowStatus {
     tri!(need(out));
     let Some(entry) = entry else {
         return status(VOW_E_INVALID_INPUT);
@@ -73,7 +114,11 @@ pub unsafe extern "C" fn vow_coro_new(
         n => n,
     };
     let c = Box::into_raw(Box::new(VowCoro {
-        active: AtomicBool::new(false),
+        state: AtomicU8::new(SUSPENDED),
+        cancellation: std::sync::Arc::new(Cancellation {
+            requested: AtomicBool::new(false),
+            parent,
+        }),
         imp: imp::Coro::empty(),
     }));
     if let Err(code) = imp::init(c, size, entry, arg) {
@@ -97,19 +142,27 @@ pub unsafe extern "C" fn vow_coro_resume(
     let Some(co) = c.as_ref() else {
         return status(VOW_E_INVALID_INPUT);
     };
-    // Claim the coroutine first: an active one is never inspected, since its
-    // state is borrowed by the resume that is running it.
-    if co.active.swap(true, Ordering::Acquire) {
-        return status(VOW_E_INVALID_INPUT);
-    }
-    if co.imp.is_done() {
-        co.active.store(false, Ordering::Release);
+    // Only the thread that claims a suspended coroutine may access its backend.
+    if co
+        .state
+        .compare_exchange(SUSPENDED, RUNNING, Ordering::Acquire, Ordering::Relaxed)
+        .is_err()
+    {
         return status(VOW_E_INVALID_INPUT);
     }
     let prev = CURRENT.with(|cur| cur.replace(c));
+    let previous_limit = crate::stack::vow_rt_current_stack_limit();
     let r = imp::resume(c, input, prev);
+    crate::stack::set_active_limit(previous_limit);
     CURRENT.with(|cur| cur.set(prev));
-    co.active.store(false, Ordering::Release);
+    co.state.store(
+        if matches!(r, Ok((_, true))) {
+            FINISHED
+        } else {
+            SUSPENDED
+        },
+        Ordering::Release,
+    );
     match r {
         Ok((v, finished)) => {
             put(value, v);
@@ -124,7 +177,10 @@ pub unsafe extern "C" fn vow_coro_resume(
 /// returns the input of the next resume. Must be called from inside `c`.
 #[no_mangle]
 pub unsafe extern "C" fn vow_coro_suspend(c: *mut VowCoro, value: u64) -> u64 {
-    imp::suspend(c, value)
+    let limit = crate::stack::vow_rt_current_stack_limit();
+    let input = imp::suspend(c, value);
+    crate::stack::set_active_limit(limit);
+    input
 }
 
 /// The coroutine running on this thread, or null on a thread's own stack.
@@ -133,13 +189,34 @@ pub extern "C" fn vow_coro_current() -> *mut VowCoro {
     CURRENT.with(|cur| cur.get())
 }
 
+/// Request cooperative cancellation. The caller keeps the handle alive.
+#[no_mangle]
+pub unsafe extern "C" fn vow_coro_cancel(c: *mut VowCoro) {
+    if let Some(co) = c.as_ref() {
+        co.cancellation.requested.store(true, Ordering::Release);
+    }
+}
+
+/// Read the running coroutine's cancellation flag, including between park points.
+#[no_mangle]
+pub extern "C" fn vow_coro_cancelled() -> u8 {
+    // CURRENT is installed only while resume holds a live coroutine.
+    let mut node = unsafe { vow_coro_current().as_ref() }.map(|co| co.cancellation.as_ref());
+    while let Some(token) = node {
+        if token.requested.load(Ordering::Acquire) {
+            return 1;
+        }
+        node = token.parent.as_deref();
+    }
+    0
+}
+
 /// 1 once the coroutine has returned.
 #[no_mangle]
 pub unsafe extern "C" fn vow_coro_is_done(c: *mut VowCoro) -> u8 {
     match c.as_ref() {
         None => 1,
-        Some(co) if co.active.load(Ordering::Acquire) => 0,
-        Some(co) => co.imp.is_done() as u8,
+        Some(co) => (co.state.load(Ordering::Acquire) == FINISHED) as u8,
     }
 }
 
@@ -157,7 +234,7 @@ pub unsafe extern "C" fn vow_coro_free(c: *mut VowCoro) {
 mod imp {
     use super::{VowCoro, VowCoroEntry};
     use crate::error::{from_io, VowStatus};
-    use corosensei::stack::DefaultStack;
+    use corosensei::stack::{DefaultStack, Stack};
     use corosensei::{Coroutine, CoroutineResult, Yielder};
     use std::cell::{Cell, UnsafeCell};
     use std::ffi::c_void;
@@ -181,12 +258,6 @@ mod imp {
             }
         }
 
-        pub fn is_done(&self) -> bool {
-            // SAFETY: callers check that the coroutine is not active, and
-            // `resume` holds the mutable borrow only while it is active.
-            unsafe { (*self.inner.get()).as_ref().is_none_or(|i| i.done()) }
-        }
-
         pub unsafe fn release(self) {
             if let Some(mut inner) = self.inner.into_inner() {
                 if inner.started() && !inner.done() {
@@ -203,10 +274,13 @@ mod imp {
         entry: VowCoroEntry,
         arg: *mut c_void,
     ) -> Result<(), VowStatus> {
-        let stack = DefaultStack::new(size).map_err(|e| from_io(&e))?;
+        let usable = size.max(16 * 1024);
+        let stack = DefaultStack::new(usable + crate::stack::MARGIN).map_err(|e| from_io(&e))?;
+        let limit = stack.base().get() - usable;
         let self_addr = c as usize;
         let arg_addr = arg as usize;
         let co = Coroutine::with_stack(stack, move |y: &Yielder<u64, u64>, input: u64| {
+            crate::stack::set_active_limit(limit);
             let me = self_addr as *mut VowCoro;
             // SAFETY: the box outlives its coroutine; only the `yielder`
             // cell is touched, through a shared reference.
@@ -255,6 +329,7 @@ mod imp {
 
     pub struct Coro {
         fiber: Cell<*mut c_void>,
+        usable: Cell<usize>,
         /// Fiber to switch back to on suspend or return.
         caller: Cell<*mut c_void>,
         entry: Cell<Option<VowCoroEntry>>,
@@ -273,6 +348,7 @@ mod imp {
         pub fn empty() -> Coro {
             Coro {
                 fiber: Cell::new(ptr::null_mut()),
+                usable: Cell::new(0),
                 caller: Cell::new(ptr::null_mut()),
                 entry: Cell::new(None),
                 arg: Cell::new(ptr::null_mut()),
@@ -280,10 +356,6 @@ mod imp {
                 output: Cell::new(0),
                 done: Cell::new(false),
             }
-        }
-
-        pub fn is_done(&self) -> bool {
-            self.done.get()
         }
 
         pub unsafe fn release(self) {
@@ -297,6 +369,9 @@ mod imp {
     unsafe extern "system" fn fiber_main(param: *mut c_void) {
         let c = param.cast::<VowCoro>();
         let co = &(*c).imp;
+        let (mut low, mut top) = (0, 0);
+        windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut top);
+        crate::stack::set_active_limit(top - co.usable.get());
         let entry = co.entry.get().expect("set before the fiber starts");
         let r = entry(co.arg.get(), c, co.input.get());
         co.output.set(r);
@@ -316,7 +391,15 @@ mod imp {
         let co = &(*c).imp;
         co.entry.set(Some(entry));
         co.arg.set(arg);
-        let fiber = CreateFiberEx(0, size, 0, Some(fiber_main), c as *const c_void);
+        let usable = size.max(16 * 1024);
+        co.usable.set(usable);
+        let fiber = CreateFiberEx(
+            0,
+            usable + crate::stack::MARGIN,
+            0,
+            Some(fiber_main),
+            c as *const c_void,
+        );
         if fiber.is_null() {
             return Err(crate::error::from_io(&std::io::Error::last_os_error()));
         }

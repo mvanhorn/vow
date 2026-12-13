@@ -18,6 +18,42 @@ pub(crate) fn flags() -> MemFlagsData {
     MemFlagsData::trusted()
 }
 
+/// Adapt the scheduler callback ABI to the monomorphized Vow closure ABI.
+pub(crate) fn scope_body(
+    be: &mut Backend,
+    ft: TyId,
+    func: &mut Function,
+    fbc: &mut FunctionBuilderContext,
+) {
+    let Type::Fn { ret, params } = be.p.types.get(ft) else {
+        unreachable!()
+    };
+    let takes_scope = !params.is_empty();
+    let repr = be.repr(*ret);
+    let sig = be.fn_value_sig(ft);
+    let mut fx = Fx::new(be, func, fbc);
+    let entry = fx.b.create_block();
+    fx.b.append_block_params_for_function_params(entry);
+    fx.b.switch_to_block(entry);
+    let scope = fx.b.block_params(entry)[0];
+    let closure = fx.b.block_params(entry)[1];
+    let out = fx.b.block_params(entry)[2];
+    let code = fx.load(PTR, closure, 0);
+    let env = fx.load(PTR, closure, 8);
+    let sr = fx.b.import_signature(sig);
+    let args = [out, env, scope];
+    let start = usize::from(repr != Repr::Mem);
+    let args = &args[start..2 + usize::from(takes_scope)];
+    let call = fx.b.ins().call_indirect(sr, code, args);
+    if let Repr::Scalar(_) = repr {
+        let value = fx.b.inst_results(call)[0];
+        fx.store(value, out, 0);
+    }
+    fx.b.ins().return_(&[]);
+    fx.b.seal_all_blocks();
+    fx.finish();
+}
+
 /// A function under construction, with caches of imported references.
 pub(crate) struct Fx<'a> {
     pub b: FunctionBuilder<'a>,
@@ -137,7 +173,12 @@ impl<'a> Fx<'a> {
         }
         let sig = self.visit_sig();
         match be.p.types.get(t).clone() {
-            Type::Str | Type::List(_) | Type::StrBuilder | Type::Box(_) | Type::AnyBox => {
+            Type::Str
+            | Type::List(_)
+            | Type::StrBuilder
+            | Type::Task(_)
+            | Type::Box(_)
+            | Type::AnyBox => {
                 let c = self.load(PTR, addr, 0);
                 self.if_nonnull(c, |fx| {
                     fx.b.ins().call_indirect(sig, visit, &[c]);
@@ -168,7 +209,12 @@ impl<'a> Fx<'a> {
             return;
         }
         match be.p.types.get(t).clone() {
-            Type::Str | Type::List(_) | Type::StrBuilder | Type::Box(_) | Type::AnyBox => {
+            Type::Str
+            | Type::List(_)
+            | Type::StrBuilder
+            | Type::Task(_)
+            | Type::Box(_)
+            | Type::AnyBox => {
                 let c = self.load(PTR, addr, 0);
                 self.rc_cell(be, t, c, dup);
             }
@@ -337,6 +383,14 @@ pub(crate) fn box_unique(
     fx.b.ins().brif(c, check, &[], ret, &[]);
     fx.b.switch_to_block(check);
     let u = fx.rt(be, "vow_rt_is_unique", &[c])[0];
+    // A projected box can be passed to inout code that writes a new child.
+    // Detach shared managed payloads before exposing that writable address.
+    let u = if be.managed(t) {
+        let shared = fx.rt(be, "vow_rt_is_shared", &[c])[0];
+        fx.b.ins().band_not(u, shared)
+    } else {
+        u
+    };
     fx.b.ins().brif(u, ret, &[], copy, &[]);
     fx.b.switch_to_block(copy);
     let l = layout(be, t);

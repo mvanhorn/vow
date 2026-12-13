@@ -462,6 +462,9 @@ impl<'a> Lowerer<'a> {
         if Some(h) == b.never {
             return self.never();
         }
+        if Some(h) == b.scope {
+            return self.intern(Type::CodePtr);
+        }
         if Some(h) == b.list {
             let e = self.ty(&args[0]);
             return self.intern(Type::List(e));
@@ -470,6 +473,10 @@ impl<'a> Lowerer<'a> {
         let std = vow_hir::items::is_std_path(h.file(self.db).path(self.db));
         if std {
             match name.as_str() {
+                "Task" => {
+                    let result = self.ty(&args[0]);
+                    return self.intern(Type::Task(result));
+                }
                 "StrBuilder" => return self.intern(Type::StrBuilder),
                 // Built-in types represented by private prelude structs.
                 "Map" | "Set" | "Range" | "Hasher" | "Iter" | "Peekable" | "Gen" => {

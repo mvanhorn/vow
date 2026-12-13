@@ -38,6 +38,7 @@ pub unsafe extern "C" fn vow_thread_spawn(
     let h = tri!(b
         .spawn(move || {
             let arg = arg;
+            crate::stack::set_active_limit(crate::stack::thread_limit());
             entry(arg.0)
         })
         .map_err(|e| from_io(&e)));

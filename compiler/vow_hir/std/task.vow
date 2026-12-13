@@ -13,7 +13,9 @@ pub fn scope[T](body: fn(Scope) -> T uses *) -> T uses task
 // A capacity of 0 makes a rendezvous channel. T must be sendable (E0901).
 pub fn channel[T](capacity: Int) -> (Sender[T], Receiver[T])
 // Whether the current task has been cancelled.
-pub fn cancelled() -> Bool
+pub fn cancelled() -> Bool { __task_cancelled() }
+
+fn __task_cancelled() -> Bool
 
 impl Scope {
     pub fn spawn[T](self, f: fn() -> T uses *) -> Task[T] uses task

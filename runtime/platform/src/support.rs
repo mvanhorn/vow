@@ -26,8 +26,8 @@
 
 use crate::alloc::{vow_alloc, vow_free, vow_realloc};
 use crate::rc::{
-    vow_rt_alloc, vow_rt_drop, vow_rt_dup, vow_rt_is_unique, vow_rt_live_cells, VowCell,
-    VowCellType, VowVisit, VOW_CELL_HEADER,
+    vow_rt_alloc, vow_rt_drop, vow_rt_dup, vow_rt_is_shared, vow_rt_is_unique, vow_rt_live_cells,
+    vow_rt_mark_shared, VowCell, VowCellType, VowVisit, VOW_CELL_HEADER,
 };
 use std::ffi::c_void;
 use std::fmt::Write as _;
@@ -194,6 +194,20 @@ unsafe fn elem(p: &ListPayload, i: u64) -> *mut u8 {
     p.data.add((i * p.elem_size as u64) as usize)
 }
 
+extern "C" fn share_visit(child: *mut VowCell) {
+    unsafe { vow_rt_mark_shared(child) }
+}
+
+// A shared cell can become uniquely owned again. Publishing it later skips
+// the already-shared root, so new managed children must be shared on store.
+unsafe fn share_stored_element(cell: *mut VowCell, visit: Option<VowElemVisit>, element: *mut u8) {
+    if let Some(visit) = visit {
+        if vow_rt_is_shared(cell) != 0 {
+            visit(element.cast(), share_visit);
+        }
+    }
+}
+
 /// Appends the element at `src` (moved in).
 #[no_mangle]
 pub unsafe extern "C" fn vow_list_push(cell: *mut *mut VowCell, src: *const u8) {
@@ -203,7 +217,9 @@ pub unsafe extern "C" fn vow_list_push(cell: *mut *mut VowCell, src: *const u8) 
     grow(c, len + 1);
     let p = &mut *payload(c);
     if p.elem_size > 0 {
-        std::ptr::copy_nonoverlapping(src, elem(p, p.len), p.elem_size as usize);
+        let dest = elem(p, p.len);
+        std::ptr::copy_nonoverlapping(src, dest, p.elem_size as usize);
+        share_stored_element(c, p.elem_visit, dest);
     }
     p.len += 1;
 }
@@ -232,6 +248,7 @@ pub unsafe extern "C" fn vow_list_set(cell: *mut *mut VowCell, i: u64, src: *con
         f(e.cast(), drop_visit);
     }
     std::ptr::copy_nonoverlapping(src, e, p.elem_size as usize);
+    share_stored_element(*cell, p.elem_visit, e);
 }
 
 /// Inserts the element at `src` before index `i` (at most the length).
@@ -247,6 +264,7 @@ pub unsafe extern "C" fn vow_list_insert(cell: *mut *mut VowCell, i: u64, src: *
         let at = elem(p, i);
         std::ptr::copy(at, at.add(es), (p.len - i) as usize * es);
         std::ptr::copy_nonoverlapping(src, at, es);
+        share_stored_element(c, p.elem_visit, at);
     }
     p.len += 1;
 }

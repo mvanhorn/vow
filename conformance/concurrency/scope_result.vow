@@ -1,0 +1,15 @@
+// spec: 13.2
+import task
+
+fn answer(_s: task.Scope) -> Int { 42 }
+
+fn main() uses task, io {
+    let prefix = "result".repeat(2)
+    let pair = task.scope(fn(_s) {
+        let nested = task.scope(answer)
+        (prefix, nested)
+    })
+    print(pair.0)
+    print(pair.1)
+    task.scope(fn(_s) { print("unit") })
+}

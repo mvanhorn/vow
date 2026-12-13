@@ -5,6 +5,18 @@ mod common;
 use common::{compile, run, stderr, stdout};
 
 #[test]
+fn interpreted_program_reads_its_current_task_cancellation() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use vow_ir::interp::Interp;
+
+    let program = compile("import task\nfn main() uses io { print(task.cancelled()) }");
+    let flag = AtomicBool::new(false);
+    let interp = Interp::new(&program).with_cancellation(&flag);
+    flag.store(true, Ordering::Release);
+    assert_eq!(stdout(&interp.run_main().unwrap()), "true\n");
+}
+
+#[test]
 fn a_generic_function_used_at_two_types_lowers_to_two_functions() {
     let p = compile(
         r#"

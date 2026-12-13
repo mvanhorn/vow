@@ -108,9 +108,12 @@ impl Layouts {
             }),
             Type::Float { bits: 32 } => Self::scalar(types::F32),
             Type::Float { .. } => Self::scalar(types::F64),
-            Type::StrBuilder | Type::List(_) | Type::Box(_) | Type::AnyBox | Type::CodePtr => {
-                Self::scalar(PTR)
-            }
+            Type::StrBuilder
+            | Type::List(_)
+            | Type::Task(_)
+            | Type::Box(_)
+            | Type::AnyBox
+            | Type::CodePtr => Self::scalar(PTR),
             Type::Str => Layout {
                 size: 24,
                 align: 8,

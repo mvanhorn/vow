@@ -135,6 +135,7 @@ enum Glue {
     Visit(TyId),
     /// `unique_T(cell) -> cell`: a box of `T` made unique.
     BoxUnique(TyId),
+    ScopeBody(TyId),
 }
 
 pub(crate) struct Backend<'p> {
@@ -149,7 +150,6 @@ pub(crate) struct Backend<'p> {
     descriptors: HashMap<TyId, DataId>,
     strings: HashMap<u32, DataId>,
     zero_byte: Option<DataId>,
-    stack_limit: Option<DataId>,
     trap: Option<ClifFunc>,
     /// Code ranges and their location indexes, per function.
     ranges: Vec<(ClifFunc, u32, u32, u32)>,
@@ -171,7 +171,6 @@ impl<'p> Backend<'p> {
             descriptors: HashMap::new(),
             strings: HashMap::new(),
             zero_byte: None,
-            stack_limit: None,
             trap: None,
             ranges: Vec::new(),
             data_count: 0,
@@ -308,6 +307,10 @@ impl<'p> Backend<'p> {
         }
         let mut s = Signature::new(self.call_conv);
         let name = match g {
+            Glue::ScopeBody(t) => {
+                s.params.extend([AbiParam::new(PTR); 3]);
+                format!("vow_scope_body_{}", t.0)
+            }
             Glue::Visit(t) => {
                 s.params.push(AbiParam::new(PTR));
                 s.params.push(AbiParam::new(PTR));
@@ -369,20 +372,6 @@ impl<'p> Backend<'p> {
         }
         let id = self.data(vec![0], 1);
         self.zero_byte = Some(id);
-        id
-    }
-
-    /// The runtime's `vow_rt_stack_limit`, the lowest stack address a
-    /// function may start at.
-    pub fn stack_limit(&mut self) -> DataId {
-        if let Some(d) = self.stack_limit {
-            return d;
-        }
-        let id = self
-            .module
-            .declare_data("vow_rt_stack_limit", Linkage::Import, true, false)
-            .expect("stack limit declaration");
-        self.stack_limit = Some(id);
         id
     }
 
@@ -486,6 +475,7 @@ impl<'p> Backend<'p> {
                 .signature
                 .clone();
             match g {
+                Glue::ScopeBody(t) => glue::scope_body(self, t, &mut ctx.func, fbc),
                 Glue::Visit(t) => glue::visit(self, t, &mut ctx.func, fbc),
                 Glue::BoxUnique(t) => glue::box_unique(self, t, &mut ctx.func, fbc),
             }
@@ -660,10 +650,17 @@ fn abi(k: K) -> AbiParam {
 fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
     use K::*;
     match name {
+        "vow_rt_current_stack_limit" => (&[], &[P]),
         "vow_rt_init" => (&[], &[]),
         "vow_rt_alloc" => (&[P, I64], &[P]),
         "vow_rt_dup" | "vow_rt_drop" => (&[P], &[]),
         "vow_rt_is_unique" => (&[P], &[I32]),
+        "vow_rt_is_shared" => (&[P], &[I32]),
+        "vow_coro_cancelled" => (&[], &[I8]),
+        "vow_task_scope" => (&[P, P, P], &[]),
+        "vow_task_spawn" => (&[P, P, P, P, I64], &[P]),
+        "vow_task_join" => (&[P], &[P]),
+        "vow_task_done" => (&[P], &[I8]),
         "vow_rt_live_cells" => (&[], &[I64]),
         "vow_list_new" => (&[I64, I32, I32, P], &[P]),
         "vow_list_unique" => (&[P], &[]),
