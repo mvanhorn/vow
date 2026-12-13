@@ -92,7 +92,7 @@ impl Infer<'_> {
         if let Some(lp) = self.discarded_break_leaves.remove(&(sp.start, sp.end)) {
             self.discarded_at(n, &t, Some(&lp));
         }
-        if matches!(n.kind(), CALL_EXPR | METHOD_CALL_EXPR)
+        if matches!(n.kind(), CALL_EXPR | METHOD_CALL_EXPR | INDEX_EXPR)
             && self.data_result_type(&t, false, &mut Vec::new())
         {
             self.plain_call_results.insert((sp.start, sp.end));
@@ -777,8 +777,11 @@ impl Infer<'_> {
             Some(Ty::Named(h, a)) if Some(h) == self.b.list && a.len() == 1 => a[0].clone(),
             _ => self.fresh(),
         };
-        for e in exprs(n).collect::<Vec<_>>() {
+        let elements = exprs(n).collect::<Vec<_>>();
+        let mut only_never = !elements.is_empty();
+        for e in elements {
             let t = self.expr(&e, Some(&elem));
+            only_never &= self.is_never(&t);
             let w = self.shallow(&elem);
             if let Ty::Any(..) = w {
                 self.coerce(&t, &w, e.trimmed_span());
@@ -793,6 +796,9 @@ impl Infer<'_> {
                 .label(format!("this is `{ts}`"));
                 self.err(d);
             }
+        }
+        if only_never && matches!(self.resolve(&elem), Ty::Var(_)) {
+            return self.list_of(self.never_ty());
         }
         self.list_of(elem)
     }
@@ -813,14 +819,20 @@ impl Infer<'_> {
             }
             _ => (self.fresh(), self.fresh()),
         };
-        for en in entries {
+        let mut first_entry_diverges = false;
+        for (i, en) in entries.into_iter().enumerate() {
             let es: Vec<SyntaxNode> = exprs(&en).collect();
             if let Some(ke) = es.first() {
-                self.check(ke, &k);
+                let ty = self.check(ke, &k);
+                first_entry_diverges |= i == 0 && self.is_never(&ty);
             }
             if let Some(ve) = es.get(1) {
-                self.check(ve, &v);
+                let ty = self.check(ve, &v);
+                first_entry_diverges |= i == 0 && self.is_never(&ty);
             }
+        }
+        if first_entry_diverges {
+            return self.never_ty();
         }
         if let Some(h) = &self.b.hash {
             let h = *h;

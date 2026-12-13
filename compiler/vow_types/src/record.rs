@@ -66,6 +66,7 @@ pub enum ValueRec {
 #[derive(Clone, Debug, Default)]
 pub struct Record {
     pub exprs: HashMap<NodeKey, Ty>,
+    pub index_methods: HashMap<NodeKey, crate::interfaces::MethodRef>,
     pub pats: HashMap<NodeKey, Ty>,
     pub calls: HashMap<(u32, u32), CallRec>,
     /// A use of a local (by name span) to its declaration span.
@@ -161,6 +162,12 @@ impl Infer<'_> {
         }
         for t in r.coercions.values_mut() {
             f(self, t);
+        }
+        for method in r.index_methods.values_mut() {
+            f(self, &mut method.self_ty);
+            for t in &mut method.owner_args {
+                f(self, t);
+            }
         }
         for c in r.calls.values_mut() {
             for t in c.generic_args.iter_mut() {

@@ -1,0 +1,31 @@
+// spec: 7.7, 8.5
+interface Outer[T] { fn run(self) -> Int uses * }
+struct Callable[T] { value: T }
+impl[F: fn(Int) -> Int] Outer[Int] for Callable[F] {
+    fn run(self) -> Int {
+        let f = self.value
+        f(1)
+    }
+}
+struct Reader {}
+impl[K: Outer[Int]] Index[K] for Reader {
+    type Output = Int
+    fn index(self, key: K) -> Int { key.run() }
+}
+fn noisy(x: Int) -> Int uses io {
+    print("leaked-nested-fn")
+    x
+}
+fn pure_leak() -> Int { Reader {}[Callable { value: noisy }] } // error: E0404 @25-61
+fn main() { let _ = pure_leak() }
+
+struct Multi { n: Int }
+impl Outer[Str] for Multi {
+    fn run(self) -> Int { self.n }
+}
+impl Outer[Int] for Multi {
+    fn run(self) -> Int uses io { noisy(self.n) }
+}
+fn pure_multi() -> Int {
+    Reader {}[Multi { n: 3 }] // error: E0404 @5-30
+}

@@ -129,7 +129,7 @@ fn term_uses(t: &Terminator) -> Vec<(LocalId, Use)> {
     out
 }
 
-fn succs(t: &Terminator) -> Vec<BlockId> {
+pub(crate) fn succs(t: &Terminator) -> Vec<BlockId> {
     match t {
         Terminator::Goto(b) => vec![*b],
         Terminator::If(_, a, b) => vec![*a, *b],

@@ -1,0 +1,26 @@
+// spec: 7.7, 8.5
+struct Call {}
+impl[F: fn(Int) -> Int] Index[F] for Call {
+    type Output = Int
+    fn index(self, key: F) -> Int { key(1) }
+}
+fn noisy(x: Int) -> Int uses io {
+    print("callback")
+    x
+}
+fn invoke() -> Int uses io {
+    var opt = None
+    var out = 0
+    var i = 0
+    while i < 2 {
+        if let Some(f) = opt {
+            out = Call {}[f]
+        }
+        opt = Some(noisy)
+        i += 1
+    }
+    out
+}
+fn main() uses io {
+    print(invoke())
+}

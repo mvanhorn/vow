@@ -956,7 +956,7 @@ impl Infer<'_> {
                         // The loop calls the iterator's `next` (8.3, 8.5).
                         let mut need = Effects::NONE;
                         for i in [self.b.iterator, self.b.iterable].into_iter().flatten() {
-                            need = need.union(self.instance_effects(&t, i, 0));
+                            need = need.union(self.instance_effects(&t, i));
                         }
                         let what = format!("{}.next", self.show(&self.resolve(&t)));
                         self.perform(need, e.trimmed_span(), &what);

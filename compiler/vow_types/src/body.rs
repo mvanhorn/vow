@@ -149,8 +149,9 @@ fn check_fn(
         .collect();
     if let Some(o) = owner {
         if info(db, o).map(|i| i.kind) == Some(ItemKind::Impl) {
-            cx.preds
-                .extend(crate::lower::impl_def(db, o).generics.preds.iter().cloned());
+            let generics = &crate::lower::impl_def(db, o).generics;
+            cx.preds.extend(generics.preds.iter().cloned());
+            cx.assoc_eqs.extend(generics.eqs.iter().cloned());
         }
     }
     cx.lower.params = generics;
@@ -399,10 +400,75 @@ fn check_const(db: &dyn Db, id: ItemId, n: &SyntaxNode, name: &str, record: bool
     out
 }
 
+impl Infer<'_> {
+    /// Discharge known projections until no further receiver types become known.
+    fn apply_index_projections(&mut self) {
+        let mut pending = std::mem::take(&mut self.pending_index_results);
+        loop {
+            let previous = pending.len();
+            pending.retain(|(span, projection, inferred)| {
+                let actual = self.normalize(&self.resolve(projection));
+                if actual.has_unknowns() {
+                    return true;
+                }
+                if !self.unify_index_types(&actual, inferred) {
+                    self.mismatch(&actual, inferred, *span);
+                }
+                false
+            });
+            if pending.is_empty() || pending.len() == previous {
+                break;
+            }
+        }
+        self.pending_index_results = pending;
+    }
+
+    pub(crate) fn dispatch_type(&mut self, ty: &Ty) -> Ty {
+        if matches!(self.shallow(ty), Ty::Var(_)) && !self.pending_index_results.is_empty() {
+            self.apply_index_projections();
+        }
+        self.resolve(ty)
+    }
+}
+
 /// Checks that need every constraint of the body: unresolved types,
 /// deferred bounds and literal ranges.
 fn finish(mut cx: Infer) -> Checked {
+    loop {
+        cx.apply_index_projections();
+        let pending = std::mem::take(&mut cx.pending_index_coercions);
+        let mut applied = false;
+        for (span, found, want) in pending {
+            if matches!(cx.shallow(&found), Ty::Fn(_)) {
+                cx.coerce(&found, &want, span);
+                applied = true;
+            } else {
+                cx.pending_index_coercions.push((span, found, want));
+            }
+        }
+        if !applied {
+            break;
+        }
+    }
     cx.default_literals();
+    cx.apply_index_projections();
+    let pending = std::mem::take(&mut cx.pending_index_results);
+    for (span, projection, inferred) in pending {
+        let actual = cx.normalize(&cx.resolve(&projection));
+        if !cx.unify_index_types(&actual, &inferred) {
+            cx.mismatch(&actual, &inferred, span);
+        }
+    }
+    for (span, found, want) in std::mem::take(&mut cx.pending_index_coercions) {
+        cx.coerce(&found, &want, span);
+    }
+    cx.finish_index_effects(0);
+    for (span, ty, op, text) in std::mem::take(&mut cx.pending_operators) {
+        let ty = cx.resolve(&ty);
+        if !matches!(ty, Ty::Var(_)) && !cx.is_never(&ty) {
+            cx.check_operator(span, &ty, op, &text);
+        }
+    }
     // E0102: integer literals out of range of their type.
     for (span, text, neg, t) in std::mem::take(&mut cx.int_literals) {
         let r = cx.resolve(&t);
@@ -426,6 +492,17 @@ fn finish(mut cx: Infer) -> Checked {
                 "integer literals must fit their type (1.6); use a wider type or a smaller value",
             );
             cx.err(d);
+        }
+    }
+    for (span, t, iface, args) in std::mem::take(&mut cx.pending_index_args) {
+        let t = cx.normalize(&cx.resolve(&t));
+        let args: Vec<_> = args.iter().map(|a| cx.normalize(&cx.resolve(a))).collect();
+        if !cx.env().implements_with_args(&t, iface, &args) {
+            cx.err(Diagnostic::error(
+                "E0307",
+                cx.loc(span),
+                "index key does not satisfy the required interface arguments",
+            ));
         }
     }
     for (span, t, iface, why) in std::mem::take(&mut cx.pending_bounds) {

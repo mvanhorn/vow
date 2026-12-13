@@ -1,0 +1,23 @@
+// spec: 7.6, 7.7
+interface Source { type Item }
+struct Row[T] { values: [T] }
+impl Source for Row[Int] { type Item = Int }
+impl Source for Row[Str] { type Item = Str }
+struct Reader {}
+impl[T: Source] Index[T] for Reader {
+    type Output = T.Item
+    fn index(self, key: T) -> T.Item { panic("unused") }
+}
+fn wrong() {
+    let row = Row { values: [] }
+    let result = Reader {}[row] // error: E0301 @18-32
+    let _: Row[Str] = row
+    let _: Int = result
+}
+fn main() {}
+fn unsupported_operator() {
+    let words = Row { values: [] }
+    let word = Reader {}[words]
+    let _: Row[Str] = words
+    let _ = word - word // error: E0307 @13-24
+}

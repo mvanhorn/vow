@@ -1,0 +1,33 @@
+// spec: 4.7, 7.7
+struct Pair[A, B] { a: A, b: B }
+impl[A, B] Index[A] for Pair[A, B] {
+    type Output = B
+    fn index(self, key: A) -> B {
+        let other = Pair { a: self.b, b: key }
+        let _: A = other[self.a] // error: E0318 @20-33
+        self.b
+    }
+}
+interface Read[T] { fn read(self) -> T }
+interface Derived[T]: Read[T] {}
+struct Lookup {}
+impl[K: Read[Int]] Index[K] for Lookup {
+    type Output = Int
+    fn index(self, key: K) -> Int { 1 }
+}
+fn via_bound[K: Derived[Str]](key: K) -> Int {
+    Lookup {}[key] // error: E0307 @5-19
+}
+fn main() {}
+
+interface Marker { fn tag(self) -> Int }
+struct Tagged {}
+impl Marker for Tagged { fn tag(self) -> Int { 1 } }
+struct DynamicItems {}
+impl[K: Iterable] Index[K] for DynamicItems where K.Item == any Marker {
+    type Output = Int
+    fn index(self, key: K) -> Int { 1 }
+}
+fn concrete_items(xs: [Tagged]) -> Int {
+    DynamicItems {}[xs] // error: E0301 @5-24
+}

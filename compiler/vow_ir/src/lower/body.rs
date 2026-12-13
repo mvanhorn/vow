@@ -45,6 +45,7 @@ pub struct FnCx<'l, 'a> {
     pub sub: Subst,
     pub f: Func,
     pub cur: BlockId,
+    reachable: Vec<bool>,
     pub vars: HashMap<(u32, u32), LocalId>,
     /// For a closure: captured declarations, in environment order.
     pub captures: Vec<(u32, u32)>,
@@ -428,6 +429,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 env: false,
             },
             cur: BlockId(0),
+            reachable: Vec::new(),
             vars: HashMap::new(),
             captures: Vec::new(),
             env: None,
@@ -481,6 +483,7 @@ impl<'l, 'a> FnCx<'l, 'a> {
 
     pub fn new_block(&mut self) -> BlockId {
         let id = BlockId(self.f.blocks.len() as u32);
+        self.reachable.push(id.0 == 0);
         self.f.blocks.push(Block {
             stmts: Vec::new(),
             term: Terminator::Unreachable,
@@ -503,24 +506,24 @@ impl<'l, 'a> FnCx<'l, 'a> {
     pub fn terminate(&mut self, t: Terminator) {
         let b = self.cur.0 as usize;
         self.f.blocks[b].term = t;
+        if self.reachable[b] {
+            let mut pending = crate::rc::succs(&self.f.blocks[b].term);
+            while let Some(next) = pending.pop() {
+                let i = next.0 as usize;
+                if !self.reachable[i] {
+                    self.reachable[i] = true;
+                    pending.extend(crate::rc::succs(&self.f.blocks[i].term));
+                }
+            }
+        }
         let nb = self.new_block();
         self.f.blocks[nb.0 as usize].term = Terminator::Unreachable;
         self.cur = nb;
     }
 
-    /// Whether the current block can be reached: a block nothing jumps to
-    /// after a terminator.
+    /// Whether control flow from the function entry can reach the current block.
     pub fn dead(&self) -> bool {
-        let cur = self.cur;
-        if cur.0 == 0 {
-            return false;
-        }
-        !self.f.blocks.iter().any(|b| match &b.term {
-            Terminator::Goto(t) => *t == cur,
-            Terminator::If(_, a, b) => *a == cur || *b == cur,
-            Terminator::Switch(_, cs, d) => *d == cur || cs.iter().any(|c| c.1 == cur),
-            _ => false,
-        }) && self.f.blocks[cur.0 as usize].stmts.is_empty()
+        !self.reachable[self.cur.0 as usize]
     }
 
     pub fn goto(&mut self, b: BlockId) {
@@ -1200,6 +1203,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
     // ----- Expressions -----
 
     pub fn expr(&mut self, n: &SyntaxNode) -> Operand {
+        if self.dead() {
+            return self.unit_const();
+        }
         let ty = self.node_ty(n);
         let v = self.expr_inner(n, ty);
         let sp = n.trimmed_span();
@@ -1657,7 +1663,28 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let target = match (owner, &self_ty) {
             (Some(o), Some(st)) => {
                 let okind = info(self.l.db, o).map(|i| i.kind);
-                if okind == Some(ItemKind::Interface) {
+                if let (Some(ItemKind::Interface), Ty::Named(head, _), false) =
+                    (okind, st, owner_args.is_empty())
+                {
+                    let selected = self.l.env().impl_with_args(*head, st, o, &owner_args, 0);
+                    if let Some((imp, subst)) = selected {
+                        let def = vow_types::lower::impl_def(self.l.db, imp);
+                        if let Some((_, method)) = def.methods.iter().find(|(n, _)| n == &name) {
+                            let args = subst
+                                .into_iter()
+                                .map(|a| a.unwrap_or(Ty::Error))
+                                .collect::<Vec<_>>();
+                            self.l.target(*method, imp, &args, st, &name)?
+                        } else {
+                            self.l.target(item, o, &owner_args, st, &name)?
+                        }
+                    } else {
+                        self.l.error(format!(
+                            "no matching interface implementation for `{name}` on `{st:?}`"
+                        ));
+                        return None;
+                    }
+                } else if okind == Some(ItemKind::Interface) {
                     // Dispatch on the concrete receiver type.
                     match self.l.method(st, &name) {
                         Some(t) => t,
@@ -2159,7 +2186,13 @@ impl<'l, 'a> FnCx<'l, 'a> {
         let bt = self.node_vty(base);
         let kt = self.node_vty(k);
         let bv = self.expr(base);
+        if self.dead() {
+            return self.unit_const();
+        }
         let kv = self.expr(k);
+        if self.dead() {
+            return self.unit_const();
+        }
         let b = self.l.b.clone();
         if self.l.is_head(&bt, b.list) && self.l.is_head(&kt, b.int) {
             return self.call_intr(
@@ -2170,7 +2203,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             );
         }
         // Slicing by a range: a prelude helper, since a list has two `index`es.
-        if self.l.is_head(&kt, b.range) {
+        if self.l.is_head(&kt, b.range)
+            && (self.l.is_head(&bt, b.list) || self.l.is_head(&bt, b.str_))
+        {
             let (helper, sub) = if self.l.is_head(&bt, b.list) {
                 (
                     "__list_index_range",
@@ -2185,7 +2220,22 @@ impl<'l, 'a> FnCx<'l, 'a> {
                 return self.call_fn(f, vec![Arg::Val(bv), Arg::Val(kv)], ty, loc);
             }
         }
-        self.call_method_named(&bt, "index", vec![Arg::Val(bv), Arg::Val(kv)], loc)
+        if self.l.is_head(&bt, b.map) {
+            return self.call_method_named(&bt, "index", vec![Arg::Val(bv), Arg::Val(kv)], loc);
+        }
+        if let Some(method) = self.rec.rec.index_methods.get(&key(n)).cloned() {
+            let args: Vec<_> = method.owner_args.iter().map(|t| self.concrete(t)).collect();
+            let sub = Subst {
+                self_ty: Some(bt),
+                ..Default::default()
+            }
+            .with(method.owner, &args);
+            let f = self.l.func(method.item, sub);
+            return self.call_fn(f, vec![Arg::Val(bv), Arg::Val(kv)], ty, loc);
+        }
+        self.l
+            .error(format!("no index method for `{bt:?}` with key `{kt:?}`"));
+        self.unit_const()
     }
 
     fn try_expr(&mut self, n: &SyntaxNode, ty: TyId, loc: u32) -> Operand {
@@ -2194,6 +2244,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
         };
         let et = self.node_vty(&e);
         let v = self.expr(&e);
+        if self.dead() {
+            return self.unit_const();
+        }
         let etid = self.op_ty(&v);
         let src = self.into_local(v, etid);
         let int = self.l.int_ty();
@@ -2310,6 +2363,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
         }
         let et = self.node_vty(&e);
         let v = self.expr(&e);
+        if self.dead() {
+            return self.unit_const();
+        }
         match op {
             Some(BANG) => self.tmp(ty, Rvalue::UnOp(UnOp::Not, v), loc),
             Some(MINUS) => {
@@ -2346,10 +2402,13 @@ impl<'l, 'a> FnCx<'l, 'a> {
             return self.unit_const();
         };
         let op = op.kind();
+        let av = self.expr(a);
+        if self.dead() {
+            return self.unit_const();
+        }
         // Short-circuit operators.
         if matches!(op, AMP2 | PIPE2) {
             let res = self.temp(ty);
-            let av = self.expr(a);
             let rhs = self.new_block();
             let short = self.new_block();
             let done = self.new_block();
@@ -2364,14 +2423,18 @@ impl<'l, 'a> FnCx<'l, 'a> {
             self.goto_(done);
             self.cur = rhs;
             let bv = self.expr(b);
-            self.assign(res, Rvalue::Use(bv), loc);
-            self.goto_(done);
+            if !self.dead() {
+                self.assign(res, Rvalue::Use(bv), loc);
+                self.goto_(done);
+            }
             self.cur = done;
             return Operand::Copy(res);
         }
         let at = self.node_vty(a);
-        let av = self.expr(a);
         let bv = self.expr(b);
+        if self.dead() {
+            return self.unit_const();
+        }
         self.binary_values(op, &at, av, bv, loc)
     }
 
@@ -2487,6 +2550,15 @@ impl<'l, 'a> FnCx<'l, 'a> {
     }
 
     fn map_expr(&mut self, n: &SyntaxNode, ty: TyId, loc: u32) -> Operand {
+        if self.is_never(ty) {
+            // The first entry diverges before an insertion can occur.
+            if let Some(entry) = n.children_of(MAP_ENTRY).next() {
+                for operand in exprs(&entry) {
+                    self.expr(&operand);
+                }
+            }
+            return self.unit_const();
+        }
         let vt = self.node_vty(n);
         let res = self.temp(ty);
         let newf = self.method_func(&vt, "default");
@@ -2498,6 +2570,9 @@ impl<'l, 'a> FnCx<'l, 'a> {
             if let (Some(k), Some(v)) = (kv.first(), kv.get(1)) {
                 let k = self.expr(k);
                 let v = self.expr(v);
+                if self.dead() {
+                    return self.unit_const();
+                }
                 self.call_method_named(
                     &vt,
                     "insert",

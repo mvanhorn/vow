@@ -10,8 +10,8 @@ use vow_hir::ItemId;
 use vow_syntax::{SyntaxKind, SyntaxKind::*, SyntaxNode};
 
 use crate::expr::Res;
-use crate::infer::{exprs, ident, ClosureCx, Infer};
-use crate::interfaces::{impl_index, MethodRef};
+use crate::infer::{exprs, ident, ClosureCx, IndexEffectSource, Infer};
+use crate::interfaces::{impl_index, inst, MethodRef};
 use crate::lower::{adt_def, fn_sig, impl_def, info, interface_def, with_supers, Bound};
 use crate::ty::{Effects, FnTy, ParamTy, Ty};
 
@@ -266,7 +266,7 @@ impl Infer<'_> {
             .copied()
             .filter(|&i| matches!(sig.params[i].ty, Ty::Param(..)))
             .collect();
-        let forwarded = crate::lower::reached_fn_params(self.db, id)
+        let forwarded = crate::lower::reached_fn_params(self.db, id, id)
             .iter()
             .map(|&k| k as usize)
             .collect();
@@ -292,29 +292,51 @@ impl Infer<'_> {
 
     /// Resolves associated types that became known.
     pub fn normalize(&self, t: &Ty) -> Ty {
+        self.normalize_at(t, 0)
+    }
+
+    fn normalize_at(&self, t: &Ty, depth: usize) -> Ty {
+        if depth >= 64 {
+            return t.clone();
+        }
+        let next = |ty: &Ty| self.normalize_at(ty, depth + 1);
         match t {
             Ty::Assoc(base, iface, name) => {
-                let b = self.resolve(base);
-                self.env()
+                let b = next(&self.resolve(base));
+                let projection = Ty::Assoc(Arc::new(b.clone()), *iface, name.clone());
+                let resolved = self
+                    .env()
                     .assoc(&b, *iface, name)
-                    .unwrap_or_else(|| self.where_eq(&Ty::Assoc(Arc::new(b), *iface, name.clone())))
+                    .unwrap_or_else(|| self.where_eq(&projection));
+                if resolved == projection {
+                    projection
+                } else {
+                    next(&resolved)
+                }
             }
-            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(|x| self.normalize(x)).collect()),
-            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|x| self.normalize(x)).collect()),
+            Ty::Named(h, a) => Ty::Named(*h, a.iter().map(next).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(next).collect()),
             Ty::Fn(f) => Ty::Fn(Arc::new(FnTy {
                 params: f
                     .params
                     .iter()
                     .map(|p| ParamTy {
-                        ty: self.normalize(&p.ty),
+                        ty: next(&p.ty),
                         inout: p.inout,
                         label: p.label.clone(),
                     })
                     .collect(),
-                ret: self.normalize(&f.ret),
+                ret: next(&f.ret),
                 effects: f.effects,
                 star: f.star,
             })),
+            Ty::Any(id, bindings) => Ty::Any(
+                *id,
+                bindings
+                    .iter()
+                    .map(|(name, ty)| (name.clone(), next(ty)))
+                    .collect(),
+            ),
             _ => t.clone(),
         }
     }
@@ -322,16 +344,7 @@ impl Infer<'_> {
     /// A callee for a value of function type.
     /// The function-type bound of a type parameter, if it has one.
     pub fn fn_bound(&self, t: &Ty) -> Option<std::sync::Arc<crate::ty::FnTy>> {
-        let from_params = self
-            .generics
-            .iter()
-            .filter(|g| &g.ty == t)
-            .flat_map(|g| g.bounds.iter());
-        let from_preds = self.preds.iter().filter(|(x, _)| x == t).map(|(_, b)| b);
-        from_params.chain(from_preds).find_map(|b| match b {
-            Bound::Fn(f) => Some(f.clone()),
-            _ => None,
-        })
+        self.env().fn_bound(t)
     }
 
     pub fn callee_of_fn(&self, name: String, f: &FnTy, star_value: bool) -> Callee {
@@ -533,7 +546,7 @@ impl Infer<'_> {
         star: bool,
         want: Option<&Ty>,
     ) -> Ty {
-        match self.shallow(&t) {
+        match self.dispatch_type(&t) {
             Ty::Fn(f) => {
                 let c = self.callee_of_fn(name, &f, star);
                 self.call(c, args, span, None, want)
@@ -1000,7 +1013,7 @@ impl Infer<'_> {
             }
             self.require(&t, *iface, span, why);
             // The instantiated operations' effects (8.5).
-            need = need.union(self.instance_effects(&t, *iface, 0));
+            need = need.union(self.instance_effects(&t, *iface));
         }
         // The functions the callee's bounded type parameters stand for (8.5).
         for &k in &c.forwarded {
@@ -1090,10 +1103,26 @@ impl Infer<'_> {
     /// method's own for a default method and for `any I`. A type parameter
     /// forwards them on to its own instantiation. For `Iterable`, the effects
     /// of the iterator it returns are included.
-    pub fn instance_effects(&self, t: &Ty, iface: ItemId, depth: u32) -> Effects {
-        let r = self.resolve(t);
-        if depth > 4 {
+    pub fn instance_effects(&self, t: &Ty, iface: ItemId) -> Effects {
+        self.instance_effects_at(t, iface, &[], &mut Vec::new())
+    }
+
+    fn instance_effects_at(
+        &self,
+        t: &Ty,
+        iface: ItemId,
+        required: &[Ty],
+        path: &mut Vec<(Ty, ItemId, Vec<Ty>)>,
+    ) -> Effects {
+        let r = self.normalize(&self.resolve(t));
+        if path
+            .iter()
+            .any(|(ty, i, args)| ty == &r && *i == iface && args == required)
+        {
             return Effects::NONE;
+        }
+        if path.len() >= 64 {
+            return Effects::ALL;
         }
         if let Ty::Any(..) = &r {
             let mut out = Effects::NONE;
@@ -1110,12 +1139,56 @@ impl Infer<'_> {
         let Ty::Named(h, args) = &r else {
             return Effects::NONE;
         };
+        path.push((r.clone(), iface, required.to_vec()));
         let mut out = Effects::NONE;
         for i in with_supers(self.db, iface) {
-            let Some((imp, _)) = self.env().explicit_impl(*h, args, i, 0) else {
+            let selected = if i == iface && !required.is_empty() {
+                self.env().impl_with_args(*h, &r, i, required, 0)
+            } else {
+                self.env().explicit_impl(*h, args, i, 0)
+            };
+            let Some((imp, subst)) = selected else {
                 continue;
             };
             let d = impl_def(self.db, imp);
+            for (subject, bound) in d
+                .generics
+                .params
+                .iter()
+                .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b)))
+                .chain(d.generics.preds.iter().map(|(t, b)| (t, b)))
+            {
+                let actual = self.normalize(&inst(subject, imp, &subst));
+                match bound {
+                    Bound::Iface { iface, args, .. } => {
+                        let args: Vec<_> = args
+                            .iter()
+                            .map(|a| self.normalize(&inst(a, imp, &subst)))
+                            .collect();
+                        out = out.union(self.instance_effects_at(&actual, *iface, &args, path));
+                    }
+                    Bound::Fn(_) => {
+                        if let Ty::Param(owner, k, _) = subject {
+                            if *owner == imp
+                                && !interface_def(self.db, i).methods.iter().any(|(name, _)| {
+                                    d.methods
+                                        .iter()
+                                        .find(|(method, _)| method == name)
+                                        .is_none_or(|(_, method)| {
+                                            crate::lower::reached_fn_params(self.db, *method, imp)
+                                                .contains(k)
+                                        })
+                                })
+                            {
+                                continue;
+                            }
+                        }
+                        if let Ty::Fn(f) = self.fn_bound(&actual).map(Ty::Fn).unwrap_or(actual) {
+                            out = out.union(f.effects);
+                        }
+                    }
+                }
+            }
             for (mname, iid) in &interface_def(self.db, i).methods {
                 if let Some((_, m)) = d.methods.iter().find(|(n, _)| n == mname) {
                     out = out.union(fn_sig(self.db, *m).sig.effects);
@@ -1128,11 +1201,61 @@ impl Infer<'_> {
             }
             if Some(i) == self.b.iterable {
                 if let (Some(it), Some(itr)) = (self.env().assoc(&r, i, "Iter"), self.b.iterator) {
-                    out = out.union(self.instance_effects(&it, itr, depth + 1));
+                    out = out.union(self.instance_effects_at(&it, itr, &[], path));
                 }
             }
         }
+        path.pop();
         out
+    }
+
+    /// Charge inferred index effects while the owning closure is still active.
+    pub fn finish_index_effects(&mut self, start: usize) {
+        for (span, subject, source, contract) in self.pending_index_effects.split_off(start) {
+            let subject = self.normalize(&self.resolve(&subject));
+            let want = match source {
+                IndexEffectSource::Callback(want) => want,
+                IndexEffectSource::Interface(iface, args) => {
+                    // Fix the same literal types that select the implementation's effects.
+                    // Later inference must not silently dispatch to a different implementation.
+                    for ty in std::iter::once(&subject).chain(&args) {
+                        let ty = self.normalize(&self.resolve(ty));
+                        let defaulted = self.literal_defaults(&ty);
+                        if defaulted != ty {
+                            self.unify_index_types(&ty, &defaulted);
+                        }
+                    }
+                    let subject = self.normalize(&self.resolve(&subject));
+                    let args: Vec<_> = args
+                        .iter()
+                        .map(|a| self.normalize(&self.resolve(a)))
+                        .collect();
+                    if subject.has_unknowns() || args.iter().any(Ty::has_unknowns) {
+                        self.err(Diagnostic::error("E0308", self.loc(span), "cannot infer the index implementation's effects before leaving this body"));
+                    } else {
+                        let need =
+                            self.instance_effects_at(&subject, iface, &args, &mut Vec::new());
+                        let saved = std::mem::replace(&mut self.contract, contract);
+                        self.perform(need, span, "index");
+                        self.contract = saved;
+                    }
+                    continue;
+                }
+            };
+            let found = self.fn_bound(&subject).map(Ty::Fn).unwrap_or(subject);
+            let want = self.normalize(&self.resolve(&want));
+            let Ty::Fn(callback) = &found else {
+                self.mismatch(&found, &want, span);
+                continue;
+            };
+            let saved = std::mem::replace(&mut self.contract, contract);
+            self.perform(callback.effects, span, "index");
+            self.contract = saved;
+            let actual = Self::widened_fn(&found, &want).unwrap_or(found);
+            if !self.unify_index_types(&actual, &want) {
+                self.mismatch(&actual, &want, span);
+            }
+        }
     }
 
     pub fn is_std_item(&self, id: ItemId) -> bool {
@@ -1205,7 +1328,7 @@ impl Infer<'_> {
             _ => {}
         }
         let rt = self.expr(&recv, None);
-        let mut r = self.resolve(&rt);
+        let mut r = self.dispatch_type(&rt);
         // A method of a bare literal (`2.5.round()`): the literal takes its
         // default type, as it would at the end of the body.
         if let Ty::Var(v) = r {
@@ -1449,7 +1572,7 @@ impl Infer<'_> {
                     .note("a call qualified with an interface runs that interface's implementation for the first argument's type (4.8)");
                 self.err(d);
             } else {
-                let need = self.instance_effects(&st, owner, 0);
+                let need = self.instance_effects(&st, owner);
                 self.perform(need, span, &format!("{iname}.{name}"));
             }
         }
@@ -1868,7 +1991,7 @@ impl Infer<'_> {
                 | STRUCT_LIT_FIELD | ARG_LIST | ARG => leaf
                     .children()
                     .find_map(|c| self.escaping_capture(&c, reason)),
-                METHOD_CALL_EXPR => leaf
+                METHOD_CALL_EXPR | INDEX_EXPR => leaf
                     .children()
                     .find_map(|c| self.escaping_capture(&c, reason)),
                 CALL_EXPR => leaf
@@ -2346,7 +2469,7 @@ impl Infer<'_> {
             _ => {}
         }
         let bt = self.expr(&base, None);
-        let r = self.resolve(&bt);
+        let r = self.dispatch_type(&bt);
         if matches!(r, Ty::Error | Ty::Var(_)) {
             return Ty::Error;
         }
@@ -2413,6 +2536,11 @@ impl Infer<'_> {
         Ty::Error
     }
 
+    fn index_operand_diverges(&self, operand: &SyntaxNode, ty: &Ty) -> bool {
+        let span = operand.span();
+        self.diverging_values.contains(&(span.start, span.end)) || self.is_never(ty)
+    }
+
     pub fn index_expr(&mut self, n: &SyntaxNode) -> Ty {
         let es: Vec<SyntaxNode> = exprs(n).collect();
         if n.child(TYPE_ARGS).is_some() {
@@ -2427,11 +2555,24 @@ impl Infer<'_> {
         };
         let bt = self.expr(base, None);
         // An integer literal's variable is an `Int` all the same (4.7).
-        let r = self.literal_defaults(&self.resolve(&bt));
+        let resolved = self.dispatch_type(&bt);
+        let r = self.normalize(&resolved);
+        let r = if matches!(r, Ty::Var(_)) {
+            self.literal_defaults(&r)
+        } else {
+            r
+        };
+        if self.index_operand_diverges(base, &r) {
+            self.expr(idx, None);
+            return self.never_ty();
+        }
         match &r {
             Ty::Named(h, a) if Some(*h) == self.b.list => {
                 let it = self.int_ty();
                 let xt = self.expr(idx, Some(&it));
+                if self.index_operand_diverges(idx, &xt) {
+                    return self.never_ty();
+                }
                 if let Ty::Named(rh, _) = self.resolve(&xt) {
                     if Some(rh) == self.b.range {
                         self.check(idx, &Ty::Named(rh, vec![it].into()));
@@ -2442,7 +2583,11 @@ impl Infer<'_> {
                 a[0].clone()
             }
             Ty::Named(h, a) if Some(*h) == self.b.map => {
-                self.check(idx, &a[0]);
+                let key = self.expr(idx, Some(&a[0]));
+                if self.index_operand_diverges(idx, &key) {
+                    return self.never_ty();
+                }
+                self.coerce(&key, &a[0], idx.trimmed_span());
                 a[1].clone()
             }
             Ty::Error | Ty::Var(_) => {
@@ -2451,48 +2596,209 @@ impl Infer<'_> {
             }
             _ => {
                 let s = self.show(&r);
-                let Some(ix) = self.b.index else {
-                    return Ty::Error;
-                };
-                let t = self.expr(idx, None);
-                // The key types `r` accepts: `K` of each `impl Index[K]`.
-                let mut keys: Vec<Ty> = Vec::new();
-                if let Ty::Named(h, _) = &r {
-                    for imp in impl_index(self.db, Workspace::get(self.db))
-                        .for_head(*h)
-                        .to_vec()
-                    {
-                        let d = impl_def(self.db, imp);
-                        let Some((i, args)) = &d.iface else { continue };
-                        if *i != ix {
+                // A direct callback key can be validated as a use of the local
+                // once we know which index implementation receives it.
+                let key_expr = unparenthesized(idx.clone());
+                let callback_local = (key_expr.kind() == PATH_EXPR)
+                    .then(|| self.find_local(key_expr.text().trim()))
+                    .flatten()
+                    .map(|at| self.local(at))
+                    .filter(|local| {
+                        local.star
+                            && (matches!(local.ty, Ty::Fn(_)) || self.fn_bound(&local.ty).is_some())
+                    })
+                    .map(|local| local.ty.clone());
+                let t = callback_local
+                    .clone()
+                    .unwrap_or_else(|| self.expr(idx, None));
+                let actual_key = self.normalize(&self.resolve(&t));
+                if self.index_operand_diverges(idx, &actual_key) {
+                    return self.never_ty();
+                }
+                let candidates = self.env().index_methods(&r);
+                if !candidates.is_empty() {
+                    let mut rejected = Vec::new();
+                    for (key, output, template) in &candidates {
+                        let mut method = template.clone();
+                        let def = impl_def(self.db, method.owner);
+                        let generics = &def.generics;
+                        let saved = (self.vars.clone(), self.kinds.clone());
+                        method.owner_args = generics.params.iter().map(|_| self.fresh()).collect();
+                        let subst = |ty: &Ty| {
+                            ty.subst(&|o, i| {
+                                (o == method.owner)
+                                    .then(|| method.owner_args.get(i as usize).cloned())
+                                    .flatten()
+                            })
+                        };
+                        if !self.unify_index_types(&r, &subst(&def.self_ty)) {
+                            (self.vars, self.kinds) = saved;
                             continue;
                         }
-                        let mut sub = Vec::new();
-                        if crate::interfaces::match_ty(&d.self_ty, &r, imp, &mut sub) {
-                            if let Some(k) = args.first() {
-                                keys.push(k.subst(&|o, j| {
-                                    if o == imp {
-                                        sub.get(j as usize).cloned().flatten()
-                                    } else {
-                                        None
-                                    }
-                                }));
+                        let key = self.normalize(&self.resolve(&subst(key)));
+                        let widened = Self::widened_fn(&actual_key, &key);
+                        if self.unify_index_types(widened.as_ref().unwrap_or(&actual_key), &key) {
+                            let diag_start = self.diags.len();
+                            let bounds_start = self.pending_bounds.len();
+                            let args_start = self.pending_index_args.len();
+                            let index_effects_start = self.pending_index_effects.len();
+                            let span = n.trimmed_span();
+                            for (lhs, rhs) in &generics.eqs {
+                                let lhs = self.normalize(&self.resolve(&subst(lhs)));
+                                let rhs = self.normalize(&self.resolve(&subst(rhs)));
+                                if !self.unify_index_types(&lhs, &rhs) {
+                                    self.mismatch(&lhs, &rhs, span);
+                                }
                             }
+                            let mut effects = fn_sig(self.db, method.item).sig.effects;
+                            for (subject, bound) in generics
+                                .params
+                                .iter()
+                                .flat_map(|p| p.bounds.iter().map(move |b| (&p.ty, b)))
+                                .chain(generics.preds.iter().map(|(t, b)| (t, b)))
+                            {
+                                let subject = self.normalize(&self.resolve(&subst(subject)));
+                                match bound {
+                                    Bound::Iface { iface, args, assoc } => {
+                                        let args: Vec<_> = args
+                                            .iter()
+                                            .map(|a| self.normalize(&self.resolve(&subst(a))))
+                                            .collect();
+                                        if args.is_empty() {
+                                            self.require(&subject, *iface, span, None);
+                                        }
+                                        if subject.has_unknowns()
+                                            || args.iter().any(Ty::has_unknowns)
+                                        {
+                                            self.pending_index_effects.push((
+                                                span,
+                                                subject.clone(),
+                                                IndexEffectSource::Interface(*iface, args.clone()),
+                                                self.contract,
+                                            ));
+                                        } else {
+                                            effects = effects.union(self.instance_effects_at(
+                                                &subject,
+                                                *iface,
+                                                &args,
+                                                &mut Vec::new(),
+                                            ));
+                                        }
+                                        if !args.is_empty() {
+                                            if !subject.has_unknowns()
+                                                && !args.iter().any(Ty::has_unknowns)
+                                            {
+                                                if !self
+                                                    .env()
+                                                    .implements_with_args(&subject, *iface, &args)
+                                                {
+                                                    self.err(Diagnostic::error("E0307", self.loc(span), "index key does not satisfy the required interface arguments"));
+                                                }
+                                            } else {
+                                                self.pending_index_args.push((
+                                                    span,
+                                                    subject.clone(),
+                                                    *iface,
+                                                    args,
+                                                ));
+                                            }
+                                        }
+                                        for (name, ty) in assoc {
+                                            let owner = with_supers(self.db, *iface)
+                                                .into_iter()
+                                                .find(|i| {
+                                                    interface_def(self.db, *i)
+                                                        .assoc
+                                                        .iter()
+                                                        .any(|n| n == name.as_ref())
+                                                })
+                                                .unwrap_or(*iface);
+                                            let projection = self.normalize(&Ty::Assoc(
+                                                Arc::new(subject.clone()),
+                                                owner,
+                                                name.clone(),
+                                            ));
+                                            let want = self.normalize(&self.resolve(&subst(ty)));
+                                            if !self.unify_index_types(&projection, &want) {
+                                                self.mismatch(&projection, &want, span);
+                                            }
+                                        }
+                                    }
+                                    Bound::Fn(f) => {
+                                        let callable = self
+                                            .fn_bound(&subject)
+                                            .map(Ty::Fn)
+                                            .unwrap_or(subject.clone());
+                                        if let Ty::Fn(actual) = &callable {
+                                            effects = effects.union(actual.effects);
+                                        }
+                                        let want = self
+                                            .normalize(&self.resolve(&subst(&Ty::Fn(f.clone()))));
+                                        if matches!(callable, Ty::Var(_)) {
+                                            self.pending_index_effects.push((
+                                                span,
+                                                callable,
+                                                IndexEffectSource::Callback(want),
+                                                self.contract,
+                                            ));
+                                            continue;
+                                        }
+                                        let actual =
+                                            Self::widened_fn(&callable, &want).unwrap_or(callable);
+                                        if !self.unify_index_types(&actual, &want) {
+                                            self.mismatch(&actual, &want, span);
+                                        }
+                                    }
+                                }
+                            }
+                            let result = self.normalize(&self.resolve(&subst(output)));
+                            let mut open = false;
+                            result.walk(&mut |t| {
+                                open |= matches!(t, Ty::Assoc(base, ..) if base.has_unknowns())
+                            });
+                            if self.diags.len() > diag_start {
+                                rejected = self.diags.split_off(diag_start);
+                                self.pending_bounds.truncate(bounds_start);
+                                self.pending_index_args.truncate(args_start);
+                                self.pending_index_effects.truncate(index_effects_start);
+                                (self.vars, self.kinds) = saved;
+                                continue;
+                            }
+                            if callback_local.is_some() {
+                                let saved = self.star_ok;
+                                self.star_ok = fn_sig(self.db, method.item).sig.params.len() == 1
+                                    && *only_invokes_parameter(self.db, method.item, 0)
+                                    && self.data_result_type(
+                                        &self.normalize(&self.resolve(&subst(output))),
+                                        false,
+                                        &mut Vec::new(),
+                                    );
+                                self.expr(idx, None);
+                                self.star_ok = saved;
+                            }
+                            self.perform(effects, span, "index");
+                            if let Some(rec) = &mut self.rec {
+                                rec.index_methods
+                                    .insert(crate::record::key(n), method.clone());
+                            }
+                            if open {
+                                let inferred = self.fresh();
+                                self.pending_index_results
+                                    .push((span, result, inferred.clone()));
+                                return inferred;
+                            }
+                            return result;
                         }
+                        (self.vars, self.kinds) = saved;
                     }
-                }
-                if !keys.is_empty() {
-                    let fits = keys.iter().any(|k| self.unify_probe(&t, k));
-                    if fits && self.env().implements(&r, ix) {
-                        if let Some(k) = keys.iter().find(|k| self.unify_probe(&t, k)).cloned() {
-                            self.unify(&t, &k);
-                        }
-                        return self.env().assoc(&r, ix, "Output").unwrap_or(Ty::Error);
+                    if !rejected.is_empty() {
+                        self.diags.extend(rejected);
+                        return Ty::Error;
                     }
                     let ts = self.show(&t);
-                    let accepted = keys
+                    let accepted = candidates
                         .iter()
-                        .map(|k| format!("`{}`", self.show(k)))
+                        .map(|(key, _, _)| format!("`{}`", self.show(key)))
                         .collect::<Vec<_>>()
                         .join(", ");
                     let mut d = Diagnostic::error(
@@ -2849,7 +3155,11 @@ impl Infer<'_> {
     /// type parameter has only through a bound.
     pub fn check_operator(&mut self, span: Span, t: &Ty, op: SyntaxKind, text: &str) -> bool {
         let t = self.resolve(t);
-        if matches!(t, Ty::Var(_) | Ty::Error) {
+        if matches!(t, Ty::Var(_)) {
+            self.pending_operators.push((span, t, op, text.to_owned()));
+            return true;
+        }
+        if matches!(t, Ty::Error) {
             return true;
         }
         let bits = matches!(op, AMP | PIPE | CARET | SHL | SHR);
@@ -3068,6 +3378,7 @@ impl Infer<'_> {
                 self.err(d);
             }
         }
+        let index_effects_start = self.pending_index_effects.len();
         let saved_loops = std::mem::take(&mut self.loops);
         let saved_div = self.diverged;
         let body = n
@@ -3086,6 +3397,7 @@ impl Infer<'_> {
         self.diverged = saved_div;
         self.loops = saved_loops;
         self.pop_scope();
+        self.finish_index_effects(index_effects_start);
         let cx = self.closures.pop().unwrap();
         // `?` returns from the closure, so the closure must return a
         // `Result` or an option (10.3).

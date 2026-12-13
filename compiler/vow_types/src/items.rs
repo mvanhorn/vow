@@ -753,6 +753,7 @@ impl Rules<'_> {
             b: &bi,
             params: &[],
             preds: &[],
+            eqs: &[],
         };
         defs.iter().all(|(id, d)| {
             d.generics.params.iter().enumerate().all(|(k, gp)| {
@@ -854,6 +855,7 @@ impl Rules<'_> {
             b: &bi,
             params: &d.generics.params,
             preds: &d.generics.preds,
+            eqs: &d.generics.eqs,
         };
         for s in with_supers(self.db, iface).into_iter().skip(1) {
             if env.missing(&d.self_ty, s, 0).is_some() {
@@ -1038,6 +1040,7 @@ impl Rules<'_> {
             b: &bi,
             params: &d.generics.params,
             preds: &d.generics.preds,
+            eqs: &d.generics.eqs,
         };
         let iargs = d.iface.as_ref().map(|x| x.1.clone()).unwrap_or_default();
         let norm = |t: &Ty| -> Ty {

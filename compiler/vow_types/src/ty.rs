@@ -134,27 +134,64 @@ impl Ty {
 
     /// Replaces type parameters with `f`'s answer.
     pub fn subst(&self, f: &dyn Fn(ItemId, u32) -> Option<Ty>) -> Ty {
+        if let Ty::Param(owner, index, _) = self {
+            return f(*owner, *index).unwrap_or_else(|| self.clone());
+        }
+        self.map_children(&|child| child.subst(f))
+    }
+
+    pub(crate) fn map_children(&self, f: &dyn Fn(&Ty) -> Ty) -> Ty {
         match self {
-            Ty::Param(o, i, _) => f(*o, *i).unwrap_or_else(|| self.clone()),
-            Ty::Named(id, a) => Ty::Named(*id, a.iter().map(|t| t.subst(f)).collect()),
-            Ty::Tuple(a) => Ty::Tuple(a.iter().map(|t| t.subst(f)).collect()),
+            Ty::Named(id, a) => Ty::Named(*id, a.iter().map(f).collect()),
+            Ty::Tuple(a) => Ty::Tuple(a.iter().map(f).collect()),
             Ty::Fn(ft) => Ty::Fn(Arc::new(FnTy {
                 params: ft
                     .params
                     .iter()
                     .map(|p| ParamTy {
-                        ty: p.ty.subst(f),
+                        ty: f(&p.ty),
                         inout: p.inout,
                         label: p.label.clone(),
                     })
                     .collect(),
-                ret: ft.ret.subst(f),
+                ret: f(&ft.ret),
                 effects: ft.effects,
                 star: ft.star,
             })),
-            Ty::Any(i, b) => Ty::Any(*i, b.iter().map(|(n, t)| (n.clone(), t.subst(f))).collect()),
-            Ty::Assoc(t, i, n) => Ty::Assoc(Arc::new(t.subst(f)), *i, n.clone()),
-            Ty::Var(_) | Ty::Error => self.clone(),
+            Ty::Any(i, b) => Ty::Any(*i, b.iter().map(|(n, t)| (n.clone(), f(t))).collect()),
+            Ty::Assoc(t, i, n) => Ty::Assoc(Arc::new(f(t)), *i, n.clone()),
+            Ty::Param(..) | Ty::Var(_) | Ty::Error => self.clone(),
+        }
+    }
+
+    /// Interface arguments ignore function parameter labels and the written
+    /// order of associated bindings. Effects and parameter modes matter.
+    pub fn same_argument(&self, other: &Ty) -> bool {
+        fn same_args(left: &[Ty], right: &[Ty]) -> bool {
+            left.len() == right.len() && left.iter().zip(right).all(|(a, b)| a.same_argument(b))
+        }
+        match (self, other) {
+            (Ty::Named(a, xs), Ty::Named(b, ys)) => a == b && same_args(xs, ys),
+            (Ty::Tuple(xs), Ty::Tuple(ys)) => same_args(xs, ys),
+            (Ty::Fn(a), Ty::Fn(b)) => {
+                a.effects == b.effects
+                    && a.star == b.star
+                    && a.ret.same_argument(&b.ret)
+                    && a.params.len() == b.params.len()
+                    && a.params
+                        .iter()
+                        .zip(&b.params)
+                        .all(|(x, y)| x.inout == y.inout && x.ty.same_argument(&y.ty))
+            }
+            (Ty::Any(a, xs), Ty::Any(b, ys)) => {
+                a == b
+                    && xs.len() == ys.len()
+                    && xs
+                        .iter()
+                        .all(|(name, x)| ys.iter().any(|(n, y)| name == n && x.same_argument(y)))
+            }
+            (Ty::Assoc(x, a, m), Ty::Assoc(y, b, n)) => a == b && m == n && x.same_argument(y),
+            _ => self == other,
         }
     }
 
