@@ -1,0 +1,24 @@
+{
+  "files": [
+    {
+      "path": "spec/02-types.md",
+      "scope": [
+        "compiler/vow_types/**",
+        "compiler/vow_ir/**"
+      ]
+    },
+    {
+      "path": "spec/07-generics.md",
+      "scope": [
+        "compiler/vow_types/**"
+      ]
+    },
+    {
+      "path": "conformance/README.md",
+      "scope": [
+        "conformance/**",
+        "compiler/vow_test/**"
+      ]
+    }
+  ]
+}
