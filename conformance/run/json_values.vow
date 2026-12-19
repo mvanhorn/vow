@@ -1,0 +1,25 @@
+// spec: 15.6
+import json
+
+fn main() uses io {
+    let source = r#"{"z":[null,true,-9223372036854775808,1.25e2],"a":"é\uD83D\uDE00\u0000\"\\","empty":{}}"#
+    let value = json.parse(source).unwrap()
+    print(json.stringify(value))
+    print(json.pretty(value))
+    print(json.stringify(json.parse(json.stringify(value)).unwrap()) == json.stringify(value))
+    let items = value.get("z").unwrap()
+    print(items.at(0).unwrap().is_null())
+    print(items.at(1).unwrap().as_bool().unwrap())
+    print(items.at(2).unwrap().as_int().unwrap())
+    print(items.at(3).unwrap().as_float().unwrap())
+    print(items.at(-1).is_none() && value.get("absent").is_none())
+    let beyond = json.parse("9223372036854775808").unwrap()
+    print(beyond.as_int().is_none() && beyond.as_float().is_some())
+    for bad in ["", "[1,]", r#"{"x":}"#, "01", "+1", "1.", "1e+", "true x", r#""\uD800""#, r#""\uDC00""#, r#""\q""#] {
+        if json.parse(bad).is_ok() { panic("accepted malformed JSON") }
+    }
+    match json.parse("[\n  \"é\", ?]") {
+        Err(json.JsonError.Syntax(_, line, col)) => print("{line}:{col}"),
+        _ => panic("expected syntax error"),
+    }
+}

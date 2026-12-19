@@ -1,0 +1,10 @@
+import wire
+
+fn main() uses io {
+    let lines = read_all().split("\n")
+    if lines.len() >= 2 {
+        print(wire.decide(lines[0], lines[1]))
+    } else {
+        print("reply\tinvalid")
+    }
+}

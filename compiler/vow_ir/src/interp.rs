@@ -2,7 +2,7 @@
 //! modeled explicitly so that the leak checker and copy counter work the same
 //! way as in compiled code. It is the oracle the backends are tested against.
 
-use std::io::{Read as _, Write as _};
+use std::io::{Cursor, Write as _};
 
 use crate::ir::*;
 
@@ -93,7 +93,7 @@ pub struct Interp<'p> {
     statics: Vec<Option<usize>>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
-    stdin: Option<Vec<u8>>,
+    stdin: Option<Cursor<Vec<u8>>>,
     argv: Vec<String>,
     /// Location of the current statement in each active frame.
     stack: Vec<u32>,
@@ -140,7 +140,7 @@ impl<'p> Interp<'p> {
     }
 
     pub fn with_stdin(mut self, input: Vec<u8>) -> Self {
-        self.stdin = Some(input);
+        self.stdin = Some(Cursor::new(input));
         self
     }
 
@@ -1299,9 +1299,19 @@ impl<'p> Interp<'p> {
                     Atan2 => x.atan2(y),
                 }))
             }
-            Write => {
+            Write | WriteBytes => {
                 let fd = Self::int(&a[0])?;
-                let b = self.str_bytes(&a[1])?.to_vec();
+                let b = if i == WriteBytes {
+                    let V::List(cell) = a[1] else {
+                        return internal("expected byte list");
+                    };
+                    self.list_items(cell)?
+                        .iter()
+                        .map(|v| Self::int(v).map(|b| b as u8))
+                        .collect::<R<Vec<_>>>()?
+                } else {
+                    self.str_bytes(&a[1])?.to_vec()
+                };
                 if fd == 2 {
                     self.stderr.extend_from_slice(&b);
                 } else {
@@ -1312,16 +1322,23 @@ impl<'p> Interp<'p> {
                 }
                 Ok(V::Unit)
             }
-            ReadStdin => {
-                let input = match self.stdin.take() {
-                    Some(b) => b,
-                    None => {
-                        let mut b = Vec::new();
-                        let _ = std::io::stdin().read_to_end(&mut b);
-                        b
+            ReadStdin | ReadStdinLine => {
+                let mut input = Vec::new();
+                let mut read = |source: &mut dyn std::io::BufRead| {
+                    if i == ReadStdinLine {
+                        source.read_until(b'\n', &mut input)
+                    } else {
+                        source.read_to_end(&mut input)
                     }
                 };
-                self.stdin = Some(Vec::new());
+                if let Some(source) = &mut self.stdin {
+                    let _ = read(source);
+                } else {
+                    let _ = read(&mut std::io::stdin().lock());
+                }
+                if i == ReadStdinLine && std::str::from_utf8(&input).is_err() {
+                    input = String::from_utf8_lossy(&input).into_owned().into_bytes();
+                }
                 Ok(self.new_str(input))
             }
             EnvArgCount => Ok(V::Int(self.argv.len() as i128)),

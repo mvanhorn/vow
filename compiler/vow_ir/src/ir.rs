@@ -345,8 +345,11 @@ pub enum Intrinsic {
     // System.
     /// (fd, s): writes the string to standard output or error
     Write,
+    /// Writes the borrowed byte list to the specified file descriptor.
+    WriteBytes,
     /// () -> Str: all of standard input
     ReadStdin,
+    ReadStdinLine,
     EnvArgCount,
     EnvArg,
     FsText,

@@ -577,7 +577,7 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
         let str_ty = || self.find_ty(&Type::Str).unwrap_or(TyId(0));
         match i {
             StrSlice | StrFromBytes | StrCase | SbFinish | IntToStr | StrAppendInt | FloatToStr
-            | FloatFixed | ReadStdin | EnvArg => str_ty(),
+            | FloatFixed | ReadStdin | ReadStdinLine | EnvArg => str_ty(),
             FsText | FsBytes => self
                 .find_ty(&Type::Struct {
                     name: String::new(),
@@ -1630,13 +1630,19 @@ impl<'a, 'b, 'p> Tx<'a, 'b, 'p> {
                 };
                 Val::Scalar(self.float_to(r, t))
             }
-            Write => {
+            Write | WriteBytes => {
                 let fd = self.arg_i64(&args[0]);
                 let fd = self.fx.b.ins().ireduce(types::I32, fd);
-                let (p, n) = self.str_parts(&args[1]);
+                let (p, n) = if i == WriteBytes {
+                    let cell = self.arg_val(&args[1]).v();
+                    (self.list_data(cell), self.list_len(cell))
+                } else {
+                    self.str_parts(&args[1])
+                };
                 self.fx.rt(self.be, "vow_io_write", &[fd, p, n]);
                 Val::Zst
             }
+            ReadStdinLine => self.str_out("vow_read_stdin_line", vec![], t),
             ReadStdin => self.str_out("vow_read_stdin_all", vec![], t),
             EnvArgCount => Val::Scalar(self.fx.rt(self.be, "vow_program_arg_count", &[])[0]),
             FsBytes => {

@@ -26,30 +26,380 @@ pub enum JsonError {
 }
 
 impl JsonError {
-    pub fn kind(self) -> ErrorKind
+    pub fn kind(self) -> ErrorKind { ErrorKind.InvalidInput }
     // The JSON path of the failure, when it has one.
-    pub fn path(self) -> Str?
+    pub fn path(self) -> Str? {
+        match self {
+            JsonError.Syntax(_, _, _) => None,
+            JsonError.TypeMismatch(path, _) => Some(path),
+            JsonError.MissingField(path, _) => Some(path),
+            JsonError.UnknownVariant(path, _) => Some(path),
+            JsonError.OutOfRange(path) => Some(path),
+        }
+    }
 }
 
 impl Error for JsonError {}
 
 impl Json {
-    pub fn get(self, key: Str) -> Json?
-    pub fn at(self, index: Int) -> Json?
-    pub fn as_str(self) -> Str?
-    pub fn as_int(self) -> Int?
-    pub fn as_float(self) -> Float?
-    pub fn as_bool(self) -> Bool?
-    pub fn as_array(self) -> [Json]?
-    pub fn as_object(self) -> Map[Str, Json]?
-    pub fn is_null(self) -> Bool
+    pub fn get(self, key: Str) -> Json? {
+        match self { Json.Object(fields) => fields.get(key), _ => None }
+    }
+    pub fn at(self, index: Int) -> Json? {
+        match self { Json.Array(items) => items.get(index), _ => None }
+    }
+    pub fn as_float(self) -> Float? {
+        match self {
+            Json.Number(value) => Some(value),
+            Json.Int(value) => Some(value.to_float()),
+            _ => None,
+        }
+    }
+    pub fn as_str(self) -> Str? {
+        match self { Json.Str(value) => Some(value), _ => None }
+    }
+    pub fn as_int(self) -> Int? {
+        match self { Json.Int(value) => Some(value), _ => None }
+    }
+    pub fn as_bool(self) -> Bool? {
+        match self { Json.Bool(value) => Some(value), _ => None }
+    }
+    pub fn as_array(self) -> [Json]? {
+        match self { Json.Array(value) => Some(value), _ => None }
+    }
+    pub fn as_object(self) -> Map[Str, Json]? {
+        match self { Json.Object(value) => Some(value), _ => None }
+    }
+    pub fn is_null(self) -> Bool {
+        match self { Json.Null => true, _ => false }
+    }
 }
 
-pub fn parse(text: Str) -> Result[Json, JsonError]
-// Compact JSON with no whitespace.
-pub fn stringify(value: Json) -> Str
-// Indented by two spaces.
-pub fn pretty(value: Json) -> Str
+// Accept up to 128 nested containers. Report deeper input as a syntax error.
+pub fn parse(text: Str) -> Result[Json, JsonError] {
+    var reader = Reader { text, bytes: text.bytes(), pos: 0 }
+    let result = reader.value()?
+    reader.space()
+    if reader.pos != reader.bytes.len() { return Err(reader.error("unexpected trailing input")) }
+    Ok(result)
+}
+// Compact JSON with no whitespace. Panics on a non-finite number.
+pub fn stringify(value: Json) -> Str { render(value, false) }
+// Indented by two spaces. Panics on a non-finite number.
+pub fn pretty(value: Json) -> Str { render(value, true) }
 // Typed conversion for any T whose fields are themselves convertible.
 pub fn decode[T](text: Str) -> Result[T, JsonError]
 pub fn encode[T](value: T) -> Str
+
+enum Container {
+    Array([Json]),
+    Object(Map[Str, Json], Str),
+}
+
+struct Reader {
+    text: Str,
+    bytes: [Byte],
+    pos: Int,
+}
+
+impl Reader {
+    fn peek(inout self) -> Int {
+        if self.pos < self.bytes.len() { self.bytes[self.pos].to_int() } else { -1 }
+    }
+    fn take(inout self, byte: Int) -> Bool {
+        if self.peek() != byte { return false }
+        self.pos += 1
+        true
+    }
+    fn space(inout self) {
+        loop {
+            match self.peek() { 32 | 9 | 10 | 13 => { self.pos += 1 }, _ => break }
+        }
+    }
+    fn error(self, message: Str) -> JsonError {
+        self.error_at(self.pos, message)
+    }
+    fn error_at(self, pos: Int, message: Str) -> JsonError {
+        var line = 1
+        var col = 1
+        for i in 0..pos {
+            let b = self.bytes[i]
+            if b == 10 { line += 1; col = 1 } else if b < 128 || b >= 192 { col += 1 }
+        }
+        JsonError.Syntax(message, line, col)
+    }
+    fn literal(inout self, word: Str, value: Json) -> Result[Json, JsonError] {
+        for b in word.bytes() {
+            if !self.take(b.to_int()) { return Err(self.error("invalid literal")) }
+        }
+        Ok(value)
+    }
+    fn number(inout self) -> Result[Json, JsonError] {
+        let start = self.pos
+        let negative = self.take(45)
+        let digits_start = self.pos
+        var magnitude = 0
+        if !self.take(48) {
+            if !digit(self.peek()) { return Err(self.error("expected digit")) }
+            loop {
+                let b = self.peek()
+                if !digit(b) { break }
+                // Every decimal magnitude of at most 18 digits fits in Int.
+                if self.pos - digits_start < 18 { magnitude = magnitude * 10 + (b - 48) }
+                self.pos += 1
+            }
+        }
+        var integral = true
+        if self.take(46) {
+            integral = false
+            if !digit(self.peek()) { return Err(self.error("expected fractional digit")) }
+            while digit(self.peek()) { self.pos += 1 }
+        }
+        if self.take(69) || self.take(101) {
+            integral = false
+            let _ = self.take(43) || self.take(45)
+            if !digit(self.peek()) { return Err(self.error("expected exponent digit")) }
+            while digit(self.peek()) { self.pos += 1 }
+        }
+        if integral && self.pos - digits_start <= 18 {
+            return Ok(Json.Int(if negative { -magnitude } else { magnitude }))
+        }
+        let token = self.text[start..self.pos]
+        if integral {
+            if let Some(n) = token.parse_int() { return Ok(Json.Int(n)) }
+        }
+        if let Some(n) = token.parse_float() && n.is_finite() { return Ok(Json.Number(n)) }
+        Err(self.error_at(start, "number out of range"))
+    }
+    fn hex_quad(inout self) -> Result[Int, JsonError] {
+        var value = 0
+        for _ in 0..4 {
+            let b = self.peek()
+            let d = if digit(b) { b - 48 } else if b >= 65 && b <= 70 { b - 55 }
+                    else if b >= 97 && b <= 102 { b - 87 }
+                    else { return Err(self.error("expected hexadecimal digit")) }
+            value = value * 16 + d
+            self.pos += 1
+        }
+        Ok(value)
+    }
+    fn string(inout self) -> Result[Str, JsonError] {
+        self.pos += 1
+        let start = self.pos
+        var out: [Byte] = []
+        var escaped = false
+        loop {
+            let b = self.peek()
+            if b == 34 {
+                let end = self.pos
+                self.pos += 1
+                if !escaped { return Ok(self.text[start..end]) }
+                return Ok(Str.from_bytes(out).unwrap())
+            }
+            if b < 0 { return Err(self.error("unterminated string")) }
+            if b < 32 { return Err(self.error("unescaped control character")) }
+            self.pos += 1
+            if b != 92 {
+                if escaped { out.push(b.to_uint8()) }
+                continue
+            }
+            if !escaped {
+                out = self.bytes[start..self.pos - 1]
+                escaped = true
+            }
+            let escape = self.peek()
+            if escape < 0 { return Err(self.error("unfinished escape")) }
+            self.pos += 1
+            match escape {
+                34 | 47 | 92 => out.push(escape.to_uint8()),
+                98 => out.push(8),
+                102 => out.push(12),
+                110 => out.push(10),
+                114 => out.push(13),
+                116 => out.push(9),
+                117 => {
+                    let first_escape = self.pos - 2
+                    var cp = self.hex_quad()?
+                    if cp >= 55296 && cp <= 56319 {
+                        let second_escape = self.pos
+                        if !self.take(92) || !self.take(117) { return Err(self.error_at(second_escape, "expected low surrogate")) }
+                        let low = self.hex_quad()?
+                        if low < 56320 || low > 57343 { return Err(self.error_at(second_escape, "invalid low surrogate")) }
+                        cp = 65536 + (cp - 55296) * 1024 + low - 56320
+                    } else if cp >= 56320 && cp <= 57343 { return Err(self.error_at(first_escape, "unexpected low surrogate")) }
+                    append_scalar(inout out, cp)
+                }
+                _ => { self.pos -= 1; return Err(self.error("invalid escape")) }
+            }
+        }
+    }
+    fn key(inout self) -> Result[Str, JsonError] {
+        self.space()
+        if self.peek() != 34 { return Err(self.error("expected object key")) }
+        let key = self.string()?
+        self.space()
+        if !self.take(58) { return Err(self.error("expected colon")) }
+        Ok(key)
+    }
+    fn value(inout self) -> Result[Json, JsonError] {
+        var parents: [Container] = []
+        loop {
+            self.space()
+            let b = self.peek()
+            if (b == 91 || b == 123) && parents.len() >= 128 {
+                return Err(self.error("maximum nesting depth exceeded"))
+            }
+            var item = match b {
+                110 => self.literal("null", Json.Null)?,
+                116 => self.literal("true", Json.Bool(true))?,
+                102 => self.literal("false", Json.Bool(false))?,
+                34 => Json.Str(self.string()?),
+                91 => {
+                    self.pos += 1
+                    self.space()
+                    if !self.take(93) { parents.push(Container.Array([])); continue }
+                    Json.Array([])
+                }
+                123 => {
+                    self.pos += 1
+                    self.space()
+                    if !self.take(125) { parents.push(Container.Object({}, self.key()?)); continue }
+                    Json.Object({})
+                }
+                _ => if b == 45 || digit(b) { self.number()? } else { return Err(self.error("expected JSON value")) },
+            }
+            loop {
+                let Some(parent) = parents.pop() else { return Ok(item) }
+                self.space()
+                match parent {
+                    Container.Array(values) => {
+                        var items = values
+                        items.push(item)
+                        if self.take(93) { item = Json.Array(items); continue }
+                        if !self.take(44) { return Err(self.error("expected comma or closing bracket")) }
+                        parents.push(Container.Array(items))
+                    }
+                    Container.Object(values, key) => {
+                        var fields = values
+                        fields.insert(key, item)
+                        if self.take(125) { item = Json.Object(fields); continue }
+                        if !self.take(44) { return Err(self.error("expected comma or closing brace")) }
+                        parents.push(Container.Object(fields, self.key()?))
+                    }
+                }
+                break
+            }
+        }
+    }
+}
+
+fn digit(b: Int) -> Bool { b >= 48 && b <= 57 }
+
+fn render(value: Json, indented: Bool) -> Str {
+    var out = StrBuilder.new()
+    write_value(inout out, value, indented)
+    out.finish()
+}
+
+fn newline(inout out: StrBuilder, depth: Int) {
+    out.push_str("\n")
+    for _ in 0..depth { out.push_str("  ") }
+}
+
+fn quoted(inout out: StrBuilder, text: Str) {
+    let data = text.bytes()
+    let hex = "0123456789abcdef"
+    var start = 0
+    out.push_str("\"")
+    for i in 0..data.len() {
+        let b = data[i]
+        if b >= 32 && b != 34 && b != 92 { continue }
+        out.push_str(text[start..i])
+        match b {
+            8 => out.push_str("\\b"),
+            9 => out.push_str("\\t"),
+            10 => out.push_str("\\n"),
+            12 => out.push_str("\\f"),
+            13 => out.push_str("\\r"),
+            34 => out.push_str("\\\""),
+            92 => out.push_str("\\\\"),
+            _ => {
+                let hi = b.to_int() / 16
+                let lo = b.to_int() % 16
+                out.push_str("\\u00")
+                out.push_str(hex[hi..hi + 1])
+                out.push_str(hex[lo..lo + 1])
+            }
+        }
+        start = i + 1
+    }
+    out.push_str(text[start..data.len()])
+    out.push_str("\"")
+}
+
+enum Output {
+    Value(Json),
+    Array([Json], Int),
+    Object(Map[Str, Json], [Str], Int),
+}
+
+fn write_value(inout out: StrBuilder, value: Json, indented: Bool) {
+    var work = [Output.Value(value)]
+    while let Some(frame) = work.pop() {
+        match frame {
+            Output.Value(v) => match v {
+                Json.Null => out.push_str("null"),
+                Json.Bool(b) => out.push_str(if b { "true" } else { "false" }),
+                Json.Int(n) => out.push_str(n.to_str()),
+                Json.Number(n) => {
+                    if !n.is_finite() { panic("JSON cannot represent a non-finite number") }
+                    out.push_str(n.to_str())
+                }
+                Json.Str(s) => quoted(inout out, s),
+                Json.Array(items) => { out.push_str("["); work.push(Output.Array(items, 0)) }
+                Json.Object(fields) => { out.push_str(r#"{"#); work.push(Output.Object(fields, fields.keys(), 0)) }
+            },
+            Output.Array(items, i) => {
+                if i == items.len() {
+                    if indented && i > 0 { newline(inout out, work.len()) }
+                    out.push_str("]")
+                } else {
+                    if i > 0 { out.push_str(",") }
+                    if indented { newline(inout out, work.len() + 1) }
+                    work.push(Output.Array(items, i + 1))
+                    work.push(Output.Value(items[i]))
+                }
+            }
+            Output.Object(fields, keys, i) => {
+                if i == keys.len() {
+                    if indented && i > 0 { newline(inout out, work.len()) }
+                    out.push_str("}")
+                } else {
+                    if i > 0 { out.push_str(",") }
+                    if indented { newline(inout out, work.len() + 1) }
+                    let key = keys[i]
+                    quoted(inout out, key)
+                    out.push_str(if indented { ": " } else { ":" })
+                    work.push(Output.Object(fields, keys, i + 1))
+                    work.push(Output.Value(fields.get(key).unwrap()))
+                }
+            }
+        }
+    }
+}
+
+fn append_scalar(inout out: [Byte], cp: Int) {
+    if cp < 128 { out.push(cp.to_uint8()); return }
+    if cp >= 65536 {
+        out.push((240 + cp / 262144).to_uint8())
+        out.push((128 + cp / 4096 % 64).to_uint8())
+    } else if cp >= 2048 {
+        out.push((224 + cp / 4096).to_uint8())
+    } else {
+        out.push((192 + cp / 64).to_uint8())
+        out.push((128 + cp % 64).to_uint8())
+        return
+    }
+    out.push((128 + cp / 64 % 64).to_uint8())
+    out.push((128 + cp % 64).to_uint8())
+}

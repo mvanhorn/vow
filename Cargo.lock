@@ -757,6 +757,7 @@ dependencies = [
  "vow_hir",
  "vow_ir",
  "vow_llvm",
+ "vow_syntax",
  "vow_types",
 ]
 

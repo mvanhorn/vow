@@ -4,9 +4,9 @@ use std::fmt::Write;
 use std::path::Path;
 
 fn main() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let dir = Path::new("std");
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut names: Vec<String> = std::fs::read_dir(&dir)
+    let mut names: Vec<String> = std::fs::read_dir(dir)
         .map(|d| {
             d.filter_map(|e| e.ok())
                 .map(|e| e.file_name().to_string_lossy().into_owned())
@@ -22,8 +22,8 @@ fn main() {
         let stem = n.trim_end_matches(".vow");
         writeln!(
             out,
-            "    ({stem:?}, include_str!({:?})),",
-            path.display().to_string()
+            r#"    ({stem:?}, include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", {:?}))),"#,
+            format!("std/{n}")
         )
         .unwrap();
     }
