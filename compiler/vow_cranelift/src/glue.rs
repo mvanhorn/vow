@@ -389,6 +389,17 @@ pub(crate) fn main(
     fx.b.switch_to_block(entry);
     let ps = fx.b.block_params(entry).to_vec();
     fx.rt(be, "vow_rt_init", &[]);
+    if be.runtime.contains_key("vow_program_arg")
+        || be.runtime.contains_key("vow_program_arg_count")
+    {
+        // The test runner supplies a private test selector after argv[0].
+        let argc = if be.p.tests.is_empty() {
+            ps[0]
+        } else {
+            fx.iconst(types::I32, 1)
+        };
+        fx.rt(be, "vow_rt_set_args", &[argc, ps[1]]);
+    }
     let table = be.table_id();
     let ta = fx.data_addr(be, table);
     fx.rt(be, "vow_rt_set_trace_table", &[ta]);

@@ -666,6 +666,11 @@ fn runtime_sig(name: &str) -> (&'static [K], &'static [K]) {
     use K::*;
     match name {
         "vow_rt_init" => (&[], &[]),
+        "vow_rt_set_args" => (&[I32, P], &[]),
+        "vow_program_arg_count" => (&[], &[I64]),
+        "vow_program_arg" => (&[I64, P], &[]),
+        "vow_fs_text" => (&[I64, P, I64, P, I64, P], &[]),
+        "vow_fs_bytes" => (&[I64, P, I64, P, P], &[]),
         "vow_rt_alloc" => (&[P, I64], &[P]),
         "vow_rt_dup" | "vow_rt_drop" => (&[P], &[]),
         "vow_rt_is_unique" => (&[P], &[I32]),

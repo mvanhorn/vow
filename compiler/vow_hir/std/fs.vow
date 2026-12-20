@@ -22,8 +22,36 @@ pub enum FsError {
 }
 
 impl FsError {
-    pub fn kind(self) -> ErrorKind
-    pub fn path(self) -> Str
+    pub fn kind(self) -> ErrorKind {
+        match self {
+            FsError.NotFound(_) => ErrorKind.NotFound,
+            FsError.PermissionDenied(_) => ErrorKind.PermissionDenied,
+            FsError.AlreadyExists(_) => ErrorKind.AlreadyExists,
+            FsError.NotADirectory(_) => ErrorKind.Other,
+            FsError.IsADirectory(_) => ErrorKind.Other,
+            FsError.DirectoryNotEmpty(_) => ErrorKind.Other,
+            FsError.InvalidPath(_) => ErrorKind.InvalidInput,
+            FsError.InvalidUtf8(_) => ErrorKind.InvalidInput,
+            FsError.Closed(_) => ErrorKind.Other,
+            FsError.Cancelled(_) => ErrorKind.Cancelled,
+            FsError.Other(_, _) => ErrorKind.Other,
+        }
+    }
+    pub fn path(self) -> Str {
+        match self {
+            FsError.NotFound(path) => path,
+            FsError.PermissionDenied(path) => path,
+            FsError.AlreadyExists(path) => path,
+            FsError.NotADirectory(path) => path,
+            FsError.IsADirectory(path) => path,
+            FsError.DirectoryNotEmpty(path) => path,
+            FsError.InvalidPath(path) => path,
+            FsError.InvalidUtf8(path) => path,
+            FsError.Closed(path) => path,
+            FsError.Cancelled(path) => path,
+            FsError.Other(path, _) => path,
+        }
+    }
 }
 
 impl Error for FsError {}
@@ -63,11 +91,46 @@ pub enum FsEvent {
 // A sendable handle to an open file.
 pub type File
 
-pub fn read(path: Str) -> Result[Str, FsError] uses fs
-pub fn read_bytes(path: Str) -> Result[[Byte], FsError] uses fs
-pub fn write(path: Str, text: Str) -> Result[(), FsError] uses fs
-pub fn write_bytes(path: Str, bytes: [Byte]) -> Result[(), FsError] uses fs
-pub fn append(path: Str, text: Str) -> Result[(), FsError] uses fs
+fn __fs_text(op: Int, path: Str, text: Str) -> (Int, Str) uses fs
+fn __fs_bytes(op: Int, path: Str, data: [Byte]) -> (Int, [Byte]) uses fs
+
+fn text_error(code: Int, path: Str, message: Str) -> FsError {
+    match code {
+        1 => FsError.NotFound(path),
+        2 => FsError.PermissionDenied(path),
+        3 => FsError.AlreadyExists(path),
+        4 => FsError.NotADirectory(path),
+        5 => FsError.IsADirectory(path),
+        6 => FsError.DirectoryNotEmpty(path),
+        7 => FsError.InvalidPath(message),
+        8 => FsError.InvalidUtf8(path),
+        _ => FsError.Other(path, message),
+    }
+}
+
+pub fn read(path: Str) -> Result[Str, FsError] uses fs {
+    let (status, value) = __fs_text(0, path, "")
+    if status == 0 { Ok(value) } else { Err(text_error(status, path, value)) }
+}
+pub fn read_bytes(path: Str) -> Result[[Byte], FsError] uses fs {
+    let (status, data) = __fs_bytes(0, path, [])
+    if status == 0 { Ok(data) } else { Err(text_error(status, path, Str.from_bytes(data).unwrap())) }
+}
+fn write_text(op: Int, path: Str, text: Str) -> Result[(), FsError] uses fs {
+    let (status, message) = __fs_text(op, path, text)
+    if status == 0 { Ok(()) } else { Err(text_error(status, path, message)) }
+}
+
+pub fn write(path: Str, text: Str) -> Result[(), FsError] uses fs {
+    write_text(1, path, text)
+}
+pub fn write_bytes(path: Str, bytes: [Byte]) -> Result[(), FsError] uses fs {
+    let (status, message) = __fs_bytes(1, path, bytes)
+    if status == 0 { Ok(()) } else { Err(text_error(status, path, Str.from_bytes(message).unwrap())) }
+}
+pub fn append(path: Str, text: Str) -> Result[(), FsError] uses fs {
+    write_text(2, path, text)
+}
 pub fn exists(path: Str) -> Bool uses fs
 pub fn metadata(path: Str) -> Result[Metadata, FsError] uses fs
 // Entry names, sorted by bytes.
@@ -78,7 +141,10 @@ pub fn create_dir(path: Str) -> Result[(), FsError] uses fs
 pub fn create_dir_all(path: Str) -> Result[(), FsError] uses fs
 pub fn remove(path: Str) -> Result[(), FsError] uses fs
 pub fn remove_dir_all(path: Str) -> Result[(), FsError] uses fs
-pub fn rename(from: Str, to: Str) -> Result[(), FsError] uses fs
+pub fn rename(from: Str, to: Str) -> Result[(), FsError] uses fs {
+    let (status, message) = __fs_text(3, from, to)
+    if status == 0 { Ok(()) } else { Err(text_error(status, from, message)) }
+}
 pub fn copy(from: Str, to: Str) -> Result[(), FsError] uses fs
 pub fn open(path: Str, mode: OpenMode) -> Result[File, FsError] uses fs
 // The system's directory for temporary files.

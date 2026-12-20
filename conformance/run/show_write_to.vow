@@ -38,4 +38,10 @@ fn main() uses io {
     b.push_str(" ")
     b.push("q")
     print(b.finish())
+    var shared = StrBuilder.new()
+    shared.push_str("café")
+    let prefix = shared.finish()
+    shared.push_str(prefix)
+    print(prefix)
+    print(shared.finish())
 }
